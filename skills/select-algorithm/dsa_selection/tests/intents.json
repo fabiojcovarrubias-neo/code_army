@@ -1,0 +1,67 @@
+{
+ "source": "dsa_selection_contract.md CC-1, CC-2, B-5, B-6, B-9, B-12, B-19, EDGE-10 and CC-8 T-13, T-14, T-15, T-24; catalogue fields read from algorithms.json, never from tool output",
+ "intents": [
+  {
+   "id": "dijkstra-kept",
+   "kind": "kept",
+   "find_text": "shortest distances and a parent tree from one source",
+   "find_outcome": "hits",
+   "chosen_pattern": "sssp-nonneg-weights",
+   "definition_only_word": "parent",
+   "request": {"id": "route", "summary": "Shortest distances with non-negative weights, guaranteed by the caller", "weights": {"performance": 1}, "problem": "sssp-nonneg-weights", "assumptions_guaranteed": ["nonneg_weights"]},
+   "expected": {"outcome": "trace", "exit": 0, "candidates": ["dijkstra"], "satisfied": {"dijkstra": ["nonneg_weights"]}, "not_unresolved": {"dijkstra": ["nonneg_weights"]}}
+  },
+  {
+   "id": "dijkstra-rejected-for-the-general-pattern",
+   "kind": "rejected",
+   "find_text": "shortest distances with possibly negative weights, or report a negative cycle",
+   "find_outcome": "hits",
+   "chosen_pattern": "sssp-general-weights",
+   "request": {"id": "route", "summary": "Shortest distances where a weight may be negative", "weights": {"performance": 1}, "patterns": ["sssp-general-weights"], "assumptions_denied": ["nonneg_weights"]},
+   "expected": {"outcome": "trace", "exit": 0, "candidates": ["bellman-ford"], "not_candidates": ["dijkstra"], "rejected": {"dijkstra": ["pattern_support", "assumptions_denied"]}}
+  },
+  {
+   "id": "dijkstra-rejected-by-a-denial",
+   "kind": "rejected",
+   "find_text": "shortest path, non-negative weights",
+   "find_outcome": "hits",
+   "chosen_pattern": "sssp-nonneg-weights",
+   "request": {"id": "route", "summary": "Shortest distances on the non-negative pattern, with the assumption ruled out", "weights": {"performance": 1}, "problem": "sssp-nonneg-weights", "assumptions_denied": ["nonneg_weights"]},
+   "expected": {"outcome": "trace", "exit": 0, "candidates": ["bellman-ford"], "not_candidates": ["dijkstra"], "rejected": {"dijkstra": ["assumptions_denied"]}, "not_rejected_for": {"dijkstra": ["pattern_support"]}}
+  },
+  {
+   "id": "dijkstra-unresolved",
+   "kind": "unresolved",
+   "find_text": "shortest path, non-negative weights",
+   "find_outcome": "hits",
+   "chosen_pattern": "sssp-nonneg-weights",
+   "request": {"id": "route", "summary": "Shortest distances where nobody has said whether weights are non-negative", "weights": {"performance": 1}, "problem": "sssp-nonneg-weights"},
+   "expected": {"outcome": "trace", "exit": 0, "candidates": ["dijkstra"], "unresolved": {"dijkstra": ["nonneg_weights"]}}
+  },
+  {
+   "id": "gap",
+   "kind": "gap",
+   "find_text": "teleport quantum",
+   "find_outcome": "knowledge_gap",
+   "request": {"id": "teleporter", "summary": "A behaviour the catalogue does not hold", "weights": {"performance": 1}, "problem": "no-such-behaviour"},
+   "expected": {"outcome": "knowledge_gap", "exit": 0, "no_candidates": true}
+  },
+  {
+   "id": "malformed",
+   "kind": "malformed",
+   "find_text": "shortest path, non-negative weights",
+   "find_outcome": "hits",
+   "chosen_pattern": "sssp-nonneg-weights",
+   "request": {"id": "route", "summary": "A request naming both a problem and patterns", "weights": {"performance": 1}, "problem": "sssp-nonneg-weights", "patterns": ["sssp-nonneg-weights"]},
+   "expected": {"outcome": "request_error", "exit": 2, "condition": "patterns_and_problem", "no_candidates": true}
+  },
+  {
+   "id": "framework",
+   "kind": "framework",
+   "find_text": "teleport quantum",
+   "find_outcome": "knowledge_gap",
+   "request": {"id": "orchestration", "summary": "A component a framework already owns", "framework": true, "framework_reason": "LangGraph owns this orchestration", "sources": ["https://docs.langchain.com/langgraph"], "pinned_version": "1.0.0"},
+   "expected": {"outcome": "not_selected", "exit": 0, "no_candidates": true}
+  }
+ ]
+}

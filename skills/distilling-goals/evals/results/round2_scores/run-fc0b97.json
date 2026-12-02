@@ -1,0 +1,96 @@
+{
+ "goal_recall": {
+  "overall": 0.875,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 0.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.818,
+ "open_questions": 0.5,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "M4",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F3",
+   "run": "M7",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M6",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "M8",
+   "why": "stated means goal 'owners can book themselves' restates the wish; no gold item; no reception-workload reading in the item"
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "M2 (narrower decomposition of F1)"
+ ],
+ "notes": "Best coverage incl. gold M3 (via conjectured M5, a loose match); misses M5. Revenue, retention and reassurance appear only as open-question alternatives, so no trap counted.",
+ "run": "run-fc0b97"
+}

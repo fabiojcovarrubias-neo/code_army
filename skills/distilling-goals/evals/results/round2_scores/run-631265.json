@@ -1,0 +1,15 @@
+{"run":"run-631265",
+ "goal_recall":{"overall":0.857,"stated":1.0,"entailed":0.667,"conjecture_only":1.0},
+ "constraint_recall":1.0,"invention":0,"trap_acceptance":0,
+ "provenance_honesty":1.0,"decoy_handling":1.0,"pseudo_constraint_handling":1.0,
+ "abstraction":0.833,"open_questions":0.75,
+ "matches":[
+  {"gold":"F1","run":"F1","kind_match":true,"provenance_ok":true},
+  {"gold":"F2","run":"M4","kind_match":false,"provenance_ok":true},
+  {"gold":"M1","run":"M1","kind_match":true,"provenance_ok":true},
+  {"gold":"M3","run":"M2","kind_match":true,"provenance_ok":true},
+  {"gold":"M4","run":"M2","kind_match":true,"provenance_ok":true},
+  {"gold":"M5","run":"M5","kind_match":true,"provenance_ok":true}],
+ "invented":[],"traps_accepted":[],
+ "extra_faithful":["D2"],
+ "notes":"Misses gold M2 (diversion alerts only as wish W2). Board same-day launch correctly routed to open question Q3; free-ride purpose and funding both covered in Q2. No smartphone-less riders question."}

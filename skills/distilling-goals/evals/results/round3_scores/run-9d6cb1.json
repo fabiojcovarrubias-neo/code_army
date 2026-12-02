@@ -1,0 +1,86 @@
+{
+ "run": "run-9d6cb1",
+ "goal_recall": {
+  "overall": 0.857,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 0.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.9,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.9,
+ "open_questions": 0.667,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "M1",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "M1",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "H2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "F1",
+  "D2"
+ ],
+ "notes": "On-time delivery typed as a means under a revenue goal; F2 marked stated. Tracking link M6 is read as premium loyalty, not call reduction, so gold M5 is unmatched, though Q2 offers the call alternative. Good open questions including GPS consent."
+}

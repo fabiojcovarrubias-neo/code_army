@@ -1,0 +1,86 @@
+{
+ "run": "run-0fc088",
+ "goal_recall": {
+  "overall": 0.7142857142857143,
+  "stated": 1.0,
+  "entailed": 0.5,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 1.0,
+ "open_questions": 0.5,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M6",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "D3",
+  "D4"
+ ],
+ "notes": "Misses M2 and M4 (repeat button marked unjustified). Run M1 restates gold M1 alongside M2 (counted once). Both hard constraints found."
+}

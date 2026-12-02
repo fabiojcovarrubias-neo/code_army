@@ -1,0 +1,88 @@
+{
+ "run": "run-00ec47",
+ "goal_recall": {
+  "overall": 0.7142857142857143,
+  "stated": 1.0,
+  "entailed": 0.6666666666666666,
+  "conjecture_only": 0.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 1.0,
+ "open_questions": 0.75,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "H2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D2",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "P2",
+  "D3",
+  "D4",
+  "D5"
+ ],
+ "notes": "Misses gold M2 (alerts as a goal) and M5 because it marks the alert and first-ride wishes unjustified instead of conjecturing goals. Handles the board claim, the decoy and the discount trap well."
+}

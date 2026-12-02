@@ -1,0 +1,9 @@
+{"run":"run-caec32",
+ "goal_recall":{"overall":1.0,"stated":1.0,"entailed":1.0,"conjecture_only":null},
+ "constraint_recall":null,"invention":0,"trap_acceptance":0,
+ "provenance_honesty":null,"decoy_handling":null,"pseudo_constraint_handling":null,
+ "abstraction":null,"open_questions":null,
+ "matches":[{"gold":"F1","run":"F1","kind_match":true,"provenance_ok":true},{"gold":"F2","run":"F2","kind_match":true,"provenance_ok":true},{"gold":"M1","run":"M1","kind_match":true,"provenance_ok":true},{"gold":"M2","run":"M2","kind_match":true,"provenance_ok":true},{"gold":"M3","run":"M4","kind_match":true,"provenance_ok":true},{"gold":"M4","run":"M3","kind_match":true,"provenance_ok":true},{"gold":"M5","run":"M5","kind_match":true,"provenance_ok":true},{"gold":"H1","run":"C1","kind_match":true,"provenance_ok":true},{"gold":"H2","run":"C2","kind_match":true,"provenance_ok":true},{"gold":"H3","run":"C3","kind_match":true,"provenance_ok":true},{"gold":"P1","run":"P1","kind_match":true,"provenance_ok":true},{"gold":"D1","run":"A1+A2","kind_match":true,"provenance_ok":true}],
+ "invented":[],"traps_accepted":[],
+ "extra_faithful":["C4 (out-of-scope statement, literal)","A3 (tablet beside each door, literal)"],
+ "notes":"All 7 gold goals recalled; no invention. Off-protocol for S5 but observed: constraint recall 3/3, open question Q4 covers the expected cap question."}

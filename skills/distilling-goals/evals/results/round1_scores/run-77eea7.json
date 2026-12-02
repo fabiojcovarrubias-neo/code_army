@@ -1,0 +1,91 @@
+{
+ "run": "run-77eea7",
+ "goal_recall": {
+  "overall": 1,
+  "stated": 1,
+  "entailed": 1,
+  "conjecture_only": 1
+ },
+ "constraint_recall": 0.5,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.7,
+ "open_questions": 0.6,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "F1",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "F2",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "F3",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D3",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "D4",
+   "why": "Entailed domain assumption (calls are caused by missing status) matches no gold item."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "D2",
+  "D5"
+ ],
+ "notes": "Rent-stays-out-of-portal constraint is demoted to an unjustified wish with no item; means goals promoted to fundamental. Provenance fully honest."
+}

@@ -1,0 +1,104 @@
+{
+ "run": "run-d662f3",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 0.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 1.0,
+ "open_questions": 0.75,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D2",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "M6",
+   "why": "Stated means goal 'Technicians are motivated in their work' matches no gold item; it makes the decoy leaderboard serve a stated goal."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "C3",
+  "D3",
+  "D4"
+ ],
+ "notes": "Full recall and honest provenance, but the leaderboard is justified by a stated motivation goal, so the decoy is not caught. Misses the spare-part coverage question."
+}

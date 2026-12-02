@@ -1,0 +1,111 @@
+{
+ "run": "run-1259df",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 3,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 0.0,
+ "abstraction": 1.0,
+ "open_questions": 0.75,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M6",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D4",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "C4",
+   "why": "Mobile ticketing is a wish in gold, not a hard constraint."
+  },
+  {
+   "run": "M2",
+   "why": "Knowing where the bus is duplicates gold M1 (trust in arrivals) and matches no other gold item."
+  },
+  {
+   "run": "M9",
+   "why": "Pay-as-you-go riders can afford the app restates preference P1 as an extra entailed goal."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "D2",
+  "D3"
+ ],
+ "notes": "Best structural match (both fundamental goals, correct kinds) but same-day launch was made a hard constraint with the board as imposer, and three extra entailed items were added."
+}

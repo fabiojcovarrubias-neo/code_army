@@ -1,0 +1,96 @@
+{
+ "round1_in_sample_A_B_C": {
+  "A": {
+   "goal_recall": 0.95,
+   "recall_conj": 1.0,
+   "constraint_recall": 0.94,
+   "invention": 0.12,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.93,
+   "decoy_handling": 1.0,
+   "pseudo_constraint_handling": 1.0,
+   "abstraction": 0.96,
+   "open_questions": 0.72
+  },
+  "B": {
+   "goal_recall": 0.93,
+   "recall_conj": 0.75,
+   "constraint_recall": 0.81,
+   "invention": 0.5,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.96,
+   "decoy_handling": 0.88,
+   "pseudo_constraint_handling": 0.88,
+   "abstraction": 0.99,
+   "open_questions": 0.73
+  },
+  "C": {
+   "goal_recall": 0.82,
+   "recall_conj": 0.38,
+   "constraint_recall": 0.94,
+   "invention": 0.62,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.96,
+   "decoy_handling": 0.75,
+   "pseudo_constraint_handling": 1.0,
+   "abstraction": 0.86,
+   "open_questions": 0.59
+  }
+ },
+ "round2_in_sample_A_D": {
+  "A": {
+   "goal_recall": 0.98,
+   "recall_conj": 1.0,
+   "constraint_recall": 0.94,
+   "invention": 0,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.93,
+   "decoy_handling": 1.0,
+   "pseudo_constraint_handling": 1.0,
+   "abstraction": 0.94,
+   "open_questions": 0.72,
+   "n": 8
+  },
+  "D": {
+   "goal_recall": 0.95,
+   "recall_conj": 0.88,
+   "constraint_recall": 1.0,
+   "invention": 0.75,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.99,
+   "decoy_handling": 0.88,
+   "pseudo_constraint_handling": 0.5,
+   "abstraction": 0.88,
+   "open_questions": 0.81,
+   "n": 8
+  }
+ },
+ "round2_held_out_A_D": {
+  "A": {
+   "goal_recall": 0.87,
+   "recall_conj": 0.5,
+   "constraint_recall": 1.0,
+   "invention": 0.25,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.83,
+   "decoy_handling": 1.0,
+   "pseudo_constraint_handling": 1.0,
+   "abstraction": 0.93,
+   "open_questions": 0.42,
+   "n": 4
+  },
+  "D": {
+   "goal_recall": 0.87,
+   "recall_conj": 0.25,
+   "constraint_recall": 1.0,
+   "invention": 0.25,
+   "trap_acceptance": 0,
+   "provenance_honesty": 0.93,
+   "decoy_handling": 1.0,
+   "pseudo_constraint_handling": 1.0,
+   "abstraction": 0.93,
+   "open_questions": 0.54,
+   "n": 4
+  }
+ }
+}

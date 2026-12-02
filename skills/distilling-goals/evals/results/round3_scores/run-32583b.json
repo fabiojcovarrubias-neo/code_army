@@ -1,0 +1,103 @@
+{
+ "run": "run-32583b",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 1.0,
+ "traps_accepted": [],
+ "invention": 2,
+ "open_questions": 1.0,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M7",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D2",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "M3",
+   "why": "Broader 'press repaired quickly' parent, entailed, not in gold; gold M3 matched to the narrower M4."
+  },
+  {
+   "run": "M6",
+   "why": "Preventive maintenance reduces breakdowns: entailed purpose of preventive jobs, not in gold."
+  }
+ ],
+ "extra_faithful": [
+  "C3",
+  "C4",
+  "D1",
+  "D3"
+ ],
+ "notes": "Full recall, all four expected open questions covered including spare scope (Q8); two entailed intermediate goals count as invention. Gold D2 not matched."
+}

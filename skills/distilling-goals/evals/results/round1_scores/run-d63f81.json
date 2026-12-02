@@ -1,0 +1,84 @@
+{
+ "run": "run-d63f81",
+ "goal_recall": {
+  "overall": 0.7142857142857143,
+  "stated": 1.0,
+  "entailed": 0.6666666666666666,
+  "conjecture_only": 0.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.8888888888888888,
+ "open_questions": 0.5,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "M1",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "F1",
+   "why": "Entailed fundamental goal 'keep the county contract' sits above ridership recovery; gold treats ridership as the fundamental goal and has no such item."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "D2"
+ ],
+ "notes": "Makes ridership recovery a means to contract retention, giving one kind mismatch and one invented entailed goal. Misses gold M2 and M5, and covers only two of the four expected open questions."
+}

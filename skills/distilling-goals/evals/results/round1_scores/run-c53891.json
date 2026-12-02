@@ -1,0 +1,65 @@
+{
+ "run": "run-c53891",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": null
+ },
+ "constraint_recall": null,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": null,
+ "decoy_handling": null,
+ "pseudo_constraint_handling": null,
+ "abstraction": null,
+ "open_questions": null,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [],
+ "notes": "Control scenario. Full recall; M5 matched by a conjecture item, which is weaker than gold entailed, so provenance is fine. No invention."
+}

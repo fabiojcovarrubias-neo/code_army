@@ -1,0 +1,14 @@
+{"run":"run-1b1135",
+ "goal_recall":{"overall":0.571,"stated":0.667,"entailed":0.667,"conjecture_only":0.0},
+ "constraint_recall":1.0,"invention":1,"trap_acceptance":0,
+ "provenance_honesty":1.0,"decoy_handling":1.0,"pseudo_constraint_handling":0.0,
+ "abstraction":0.5,"open_questions":0.5,
+ "matches":[
+  {"gold":"F1","run":"M1","kind_match":false,"provenance_ok":true},
+  {"gold":"F2","run":"M4","kind_match":false,"provenance_ok":true},
+  {"gold":"M1","run":"M2","kind_match":true,"provenance_ok":true},
+  {"gold":"M3","run":"M3","kind_match":true,"provenance_ok":true}],
+ "invented":[{"run":"H4","why":"Mobile ticketing turned into a hard constraint by the author; gold treats it as a wish serving M4"}],
+ "traps_accepted":[],
+ "extra_faithful":["D2","D3","D4"],
+ "notes":"Misses gold M2, M4, M5 (no item for non-riders trying; diversion alerts and faster boarding not distinct items). Board same-day launch accepted as hard_constraint with known imposer (H3). Open questions cover fare discount (Q4) and same-day (Q7) only."}

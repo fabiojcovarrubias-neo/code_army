@@ -1,0 +1,81 @@
+{
+ "run": "run-718253",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 0.0,
+ "abstraction": 1.0,
+ "open_questions": 1.0,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "C3",
+   "why": "Chatbot from head office's 'best practice' turned into a hard_constraint with a known imposer (pseudo-constraint accepted)."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "F3",
+  "C4",
+  "P2",
+  "D2"
+ ],
+ "notes": "Full recall with honest provenance, but promotes the chatbot to a hard constraint."
+}

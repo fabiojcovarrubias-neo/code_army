@@ -1,0 +1,86 @@
+{
+  "source": "Claude Code desktop app, 2026-11-19/20, background (async) subagents. post_agent_launched_probe: PostToolUse stdin captured verbatim by a capture hook (2026-11-20, a general-purpose subagent). post_agent_auditor_launched: tool_input and tool_response copied verbatim from a cc-completion-auditor Agent tool_use and its toolUseResult in a live session transcript; its envelope is the probe capture's (same keys, checked by test). pre_handback: PreToolUse stdin captured verbatim by the same capture hook, the subagent's message replaced by <REPORT>. Absolute paths replaced by <CAPTURE_ROOT> or <REDACTED_PATH>; the run id and partition name replaced by run-1 and p1; session, prompt, tool-use and agent ids replaced by synthetic ones.",
+  "events": {
+    "post_agent_auditor_launched": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "<REDACTED_PATH>",
+      "cwd": "<CAPTURE_ROOT>",
+      "scratchpad_dir": "<REDACTED_PATH>",
+      "prompt_id": "00000000-0000-4000-8000-000000000002",
+      "permission_mode": "auto",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Agent",
+      "tool_input": {
+        "subagent_type": "cc-completion-auditor",
+        "description": "Audit partition p1",
+        "prompt": "RUN: run-1\nPARTITION: p1"
+      },
+      "tool_response": {
+        "isAsync": true,
+        "status": "async_launched",
+        "agentId": "a0000000000000001",
+        "description": "Audit partition p1",
+        "resolvedModel": "claude-opus-5-5",
+        "prompt": "RUN: run-1\nPARTITION: p1",
+        "outputFile": "<REDACTED_PATH>",
+        "canReadOutputFile": true,
+        "canContinueAgent": true
+      },
+      "tool_use_id": "toolu_000000000000000000000006",
+      "duration_ms": 54
+    },
+    "post_agent_launched_probe": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "<REDACTED_PATH>",
+      "cwd": "<CAPTURE_ROOT>",
+      "scratchpad_dir": "<REDACTED_PATH>",
+      "prompt_id": "00000000-0000-4000-8000-000000000004",
+      "permission_mode": "auto",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Agent",
+      "tool_input": {
+        "description": "PostToolUse probe",
+        "prompt": "Reply with the single word OK and nothing else.",
+        "subagent_type": "general-purpose"
+      },
+      "tool_response": {
+        "isAsync": true,
+        "status": "async_launched",
+        "agentId": "a0000000000000002",
+        "description": "PostToolUse probe",
+        "resolvedModel": "claude-opus-5-5",
+        "prompt": "Reply with the single word OK and nothing else.",
+        "outputFile": "<REDACTED_PATH>",
+        "canReadOutputFile": true,
+        "canContinueAgent": true
+      },
+      "tool_use_id": "toolu_000000000000000000000007",
+      "duration_ms": 54
+    },
+    "pre_handback": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "<REDACTED_PATH>",
+      "cwd": "<CAPTURE_ROOT>",
+      "scratchpad_dir": "<REDACTED_PATH>",
+      "prompt_id": "00000000-0000-4000-8000-000000000005",
+      "permission_mode": "auto",
+      "agent_id": "a0000000000000003",
+      "agent_type": "general-purpose",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "SubagentHandback",
+      "tool_input": {
+        "message": "<REPORT>"
+      },
+      "tool_use_id": "toolu_000000000000000000000008"
+    }
+  }
+}

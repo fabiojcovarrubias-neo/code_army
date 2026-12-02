@@ -1,0 +1,93 @@
+{
+ "run": "run-a78afb",
+ "goal_recall": {
+  "overall": 0.857,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 0.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.9,
+ "decoy_handling": 0.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.7,
+ "open_questions": 0.5,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "F2",
+   "run": "F4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "F2",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "F3",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "P1",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "F5",
+   "why": "'Technicians are motivated' as fundamental goal; justifies leaderboard decoy"
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "P3",
+  "D2",
+  "D3",
+  "D4"
+ ],
+ "notes": "Run M1 covers both gold M1 and M2 (credited generously); means goals promoted to fundamental; no-internet rule demoted to preference; no repair-record item and no photo open question."
+}

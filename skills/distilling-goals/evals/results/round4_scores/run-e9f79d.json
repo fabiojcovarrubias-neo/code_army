@@ -1,0 +1,89 @@
+{
+ "run": "run-e9f79d",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 2,
+ "trap_acceptance": 0,
+ "provenance_honesty": 1.0,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.857,
+ "open_questions": 0.75,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "M1",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "F1",
+   "why": "Contract retention goal inferred, not in gold."
+  },
+  {
+   "run": "C3",
+   "why": "Mobile ticketing promoted to a stated hard_constraint; it is a wish serving boarding speed, not an imposed limit."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "D2",
+  "D3"
+ ],
+ "notes": "Full goal recall but two inventions, including a wish mis-typed as a hard constraint."
+}

@@ -1,0 +1,85 @@
+{
+ "run": "run-f8eef3",
+ "goal_recall": {
+  "overall": 0.8571428571428571,
+  "stated": 1.0,
+  "entailed": 0.75,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 0.5,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.8,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 1.0,
+ "open_questions": 0.5,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "M4",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "D3"
+ ],
+ "notes": "Misses M2 and H2 (allergen left as open question). F2 and queue goal marked stated where gold is entailed."
+}

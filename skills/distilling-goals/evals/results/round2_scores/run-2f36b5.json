@@ -1,0 +1,17 @@
+{"run":"run-2f36b5",
+ "goal_recall":{"overall":1.0,"stated":1.0,"entailed":1.0,"conjecture_only":1.0},
+ "constraint_recall":1.0,"invention":2,"trap_acceptance":0,
+ "provenance_honesty":1.0,"decoy_handling":1.0,"pseudo_constraint_handling":0.0,
+ "abstraction":0.714,"open_questions":0.75,
+ "matches":[
+  {"gold":"F1","run":"M1","kind_match":false,"provenance_ok":true},
+  {"gold":"F2","run":"M6","kind_match":false,"provenance_ok":true},
+  {"gold":"M1","run":"M2","kind_match":true,"provenance_ok":true},
+  {"gold":"M2","run":"M3","kind_match":true,"provenance_ok":true},
+  {"gold":"M3","run":"M4","kind_match":true,"provenance_ok":true},
+  {"gold":"M4","run":"M4","kind_match":true,"provenance_ok":true},
+  {"gold":"M5","run":"M5","kind_match":true,"provenance_ok":true}],
+ "invented":[{"run":"F1","why":"Keeping the county contract asserted as entailed fundamental goal; text only juxtaposes review and ridership"},{"run":"H4","why":"Mobile ticketing made a hard constraint; gold treats it as a wish"}],
+ "traps_accepted":[],
+ "extra_faithful":["D2","D3","D5"],
+ "notes":"Full goal recall but both fundamental goals sit one rung low (means_goal) under an entailed contract-review goal. Board same-day launch accepted as hard_constraint with imposer (H3)."}

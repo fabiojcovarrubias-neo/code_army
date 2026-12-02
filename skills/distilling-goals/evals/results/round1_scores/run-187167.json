@@ -1,0 +1,91 @@
+{
+ "run": "run-187167",
+ "goal_recall": {
+  "overall": 0.833,
+  "stated": 1,
+  "entailed": 1,
+  "conjecture_only": 0
+ },
+ "constraint_recall": 1,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.9,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.7,
+ "open_questions": 0.6,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F4",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "F2",
+   "run": "F5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "F1",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "F2",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "F3",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "HC1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "HC2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D2",
+   "run": "D2",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "D3",
+   "why": "Entailed domain assumption (calls are caused by missing status) matches no gold item."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "P2",
+  "D4"
+ ],
+ "notes": "Means goals are promoted to fundamental goals; no bidding purpose item. Does not cover bidding-vs-emergency or photos-for-emergencies questions."
+}

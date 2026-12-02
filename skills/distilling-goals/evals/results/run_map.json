@@ -1,0 +1,317 @@
+{
+ "run-f8eef3": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-493a24": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "A",
+  "rep": 2
+ },
+ "run-8afb5d": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "B",
+  "rep": 1
+ },
+ "run-46dd42": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "B",
+  "rep": 2
+ },
+ "run-0fc088": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "C",
+  "rep": 1
+ },
+ "run-4e1802": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "C",
+  "rep": 2
+ },
+ "run-d25ffc": {
+  "scenario": "s2-press-maintenance",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-239890": {
+  "scenario": "s2-press-maintenance",
+  "variant": "A",
+  "rep": 2
+ },
+ "run-d48df9": {
+  "scenario": "s2-press-maintenance",
+  "variant": "B",
+  "rep": 1
+ },
+ "run-daeb24": {
+  "scenario": "s2-press-maintenance",
+  "variant": "B",
+  "rep": 2
+ },
+ "run-a78afb": {
+  "scenario": "s2-press-maintenance",
+  "variant": "C",
+  "rep": 1
+ },
+ "run-e84cd6": {
+  "scenario": "s2-press-maintenance",
+  "variant": "C",
+  "rep": 2
+ },
+ "run-c801b0": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-8e9764": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "A",
+  "rep": 2
+ },
+ "run-58da76": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "B",
+  "rep": 1
+ },
+ "run-cf4196": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "B",
+  "rep": 2
+ },
+ "run-187167": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "C",
+  "rep": 1
+ },
+ "run-77eea7": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "C",
+  "rep": 2
+ },
+ "run-631265": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-526486": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "A",
+  "rep": 2
+ },
+ "run-d63f81": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "B",
+  "rep": 1
+ },
+ "run-ec5bf7": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "B",
+  "rep": 2
+ },
+ "run-9776ec": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "C",
+  "rep": 1
+ },
+ "run-00ec47": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "C",
+  "rep": 2
+ },
+ "run-c53891": {
+  "scenario": "s5-study-room-booking",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-1e2771": {
+  "scenario": "s5-study-room-booking",
+  "variant": "B",
+  "rep": 1
+ },
+ "run-880cf5": {
+  "scenario": "s5-study-room-booking",
+  "variant": "C",
+  "rep": 1
+ },
+ "run-76be51": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-115ab2": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "D",
+  "rep": 2
+ },
+ "run-d662f3": {
+  "scenario": "s2-press-maintenance",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-853460": {
+  "scenario": "s2-press-maintenance",
+  "variant": "D",
+  "rep": 2
+ },
+ "run-9cd485": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-718253": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "D",
+  "rep": 2
+ },
+ "run-2f36b5": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-1b1135": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "D",
+  "rep": 2
+ },
+ "run-caec32": {
+  "scenario": "s5-study-room-booking",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-136b8d": {
+  "scenario": "s6-vet-clinic-software",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-0b317c": {
+  "scenario": "s6-vet-clinic-software",
+  "variant": "A",
+  "rep": 2
+ },
+ "run-fc0b97": {
+  "scenario": "s6-vet-clinic-software",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-098164": {
+  "scenario": "s6-vet-clinic-software",
+  "variant": "D",
+  "rep": 2
+ },
+ "run-30ef1d": {
+  "scenario": "s7-courier-dispatch",
+  "variant": "A",
+  "rep": 1
+ },
+ "run-a88977": {
+  "scenario": "s7-courier-dispatch",
+  "variant": "A",
+  "rep": 2
+ },
+ "run-e7327c": {
+  "scenario": "s7-courier-dispatch",
+  "variant": "D",
+  "rep": 1
+ },
+ "run-79e2db": {
+  "scenario": "s7-courier-dispatch",
+  "variant": "D",
+  "rep": 2
+ },
+ "run-abc9aa": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-b932cf": {
+  "scenario": "s1-bakery-preorders",
+  "variant": "H",
+  "rep": 2
+ },
+ "run-7bd29b": {
+  "scenario": "s2-press-maintenance",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-32583b": {
+  "scenario": "s2-press-maintenance",
+  "variant": "H",
+  "rep": 2
+ },
+ "run-ec17c8": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-9ea581": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "H",
+  "rep": 2
+ },
+ "run-1259df": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-e84c2d": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "H",
+  "rep": 2
+ },
+ "run-ed85ba": {
+  "scenario": "s5-study-room-booking",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-df412c": {
+  "scenario": "s6-vet-clinic-software",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-70051c": {
+  "scenario": "s6-vet-clinic-software",
+  "variant": "H",
+  "rep": 2
+ },
+ "run-9d6cb1": {
+  "scenario": "s7-courier-dispatch",
+  "variant": "H",
+  "rep": 1
+ },
+ "run-859527": {
+  "scenario": "s7-courier-dispatch",
+  "variant": "H",
+  "rep": 2
+ },
+ "run-c5e56a": {
+  "scenario": "s2-press-maintenance",
+  "variant": "H2",
+  "rep": 1
+ },
+ "run-b03206": {
+  "scenario": "s2-press-maintenance",
+  "variant": "H2",
+  "rep": 2
+ },
+ "run-7b7e40": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "H2",
+  "rep": 1
+ },
+ "run-16f4a2": {
+  "scenario": "s3-tenant-repairs",
+  "variant": "H2",
+  "rep": 2
+ },
+ "run-e9f79d": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "H2",
+  "rep": 1
+ },
+ "run-450ade": {
+  "scenario": "s4-bus-rider-app",
+  "variant": "H2",
+  "rep": 2
+ }
+}

@@ -1,0 +1,8 @@
+# Snapshots you rebuild stay local; the shipped one (the folder snapshot/current names) is tracked.
+snapshot/*
+!snapshot/current
+!snapshot/d07aade86316838f8d7a1208976082dec5900d1a63de1f6f485e0e347dfa81c7/
+.venv/
+.build-*/
+__pycache__/
+.pytest_cache/

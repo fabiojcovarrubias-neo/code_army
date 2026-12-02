@@ -1,0 +1,132 @@
+# code_army
+
+A set of Claude Code skills, subagents and hooks for contract-driven development: turn an idea into
+goals, write a development contract a coding agent can implement without guessing, choose the
+algorithms it needs, then drive the implementation to a verified finish under independent audits.
+
+Each skill also works on its own. Install once with `install.py`; it copies everything into your
+Claude Code folder and wires the hooks.
+
+## Contents
+
+### Skills you call
+
+| Skill | What it does | Starts when |
+|---|---|---|
+| [distilling-goals](skills/distilling-goals/SKILL.md) | Questions feature wishes or a product brief down to fundamental goals, hard constraints and architecture choices, from two independent drafts merged and audited. Writes `goal_model.json` and `brief.json`. | You ask for the real goals behind an idea or brief. |
+| [human-semantic-first](skills/human-semantic-first/SKILL.md) | Writes, revises or reviews a development contract, spec or plan so its meaning survives an independent reading. Only an independent reconstruction can declare it ready. | You write, patch, review or call ready a contract for a coding agent. |
+| [select-algorithm](skills/select-algorithm/SKILL.md) | Splits a behaviour into ranked needs, classifies each against a bundled algorithms ontology, and decides each with independent judges, writing a decision record. Runs the bundled `dsa_selection` tool. | A defined behaviour needs algorithms, data structures or agentic methods chosen, with libraries. |
+| [code-commander](skills/code-commander/SKILL.md) | Drives one contract, or one phase of it, to its exit gate: proofs before code, implementation, diagnosis of failed proofs, and a fresh completion audit. | You say "Implement `<contract>` [phase `<id>`]". |
+| [master-coder-ICAA](skills/master-coder-ICAA/SKILL.md) | Production-coding workflow: classifies the change, sizes the run, and reviews it with incremental and cumulative adversarial audits. | You name it, or code-commander's implementer enters it. |
+
+### Supporting skills (used by code-commander, not called directly)
+
+[create-verification](skills/create-verification/SKILL.md),
+[maintain-verification](skills/maintain-verification/SKILL.md) and
+[diagnose-failed-proof](skills/diagnose-failed-proof/SKILL.md). The first two are adapted from
+pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its MIT license file.
+
+### Subagents (`agents/`)
+
+| Agent | Used by |
+|---|---|
+| `goal-drafter`, `goal-model-auditor` | distilling-goals |
+| `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor` | code-commander |
+| `icaa-auditor` | master-coder-ICAA |
+
+## How the skills fit together
+
+1. **distilling-goals** turns an idea into goals and constraints (`brief.json`).
+2. You design the architecture from that brief, with any method you like.
+3. **human-semantic-first** governs writing the development contract.
+4. **select-algorithm** chooses the algorithm and library for each need and records the decision in the contract.
+5. **code-commander** implements the contract; its implementer writes code through **master-coder-ICAA**.
+
+## Requirements
+
+- Claude Code with the Skill, Agent and SendMessage tools.
+- git, and Python 3.10 or later for `install.py` and the hooks (standard library only).
+- select-algorithm's tool: Python 3.12 with `pyarrow`, `duckdb` and `pytest` (pinned in its `requirements.txt`).
+- Optional: `ruff`, for the lint report of the optional master-coder gate; `pytest`, to run the tests.
+
+## Get the repository
+
+On Windows, some files sit about 153 characters deep in the repository, and Windows limits a full
+path to 260 characters. Either clone into a short folder (for example `C:\src\code_army`), or enable
+long paths in git before cloning:
+
+```bash
+git config --global core.longpaths true
+git clone <this repository's URL>
+```
+
+## Install
+
+From a clone of this repository:
+
+```bash
+python install.py --dry-run          # show what would be installed; writes nothing
+python install.py --write-settings   # install into ~/.claude and wire the hooks
+```
+
+- `--project DIR` installs into `DIR/.claude` instead of `~/.claude`. Hook paths then use
+  `$CLAUDE_PROJECT_DIR`, and `--write-settings` writes to `.claude/settings.local.json`, which stays
+  on your machine. The interpreter path is still absolute, so each teammate runs the install. To
+  commit the installed files for a team, add `--python python3` so no machine path is recorded.
+- Without `--write-settings`, the installer prints the `settings.json` hooks block for you to add by
+  hand. With it, the block is merged into the target `settings.json` after a timestamped backup;
+  earlier code_army entries are replaced and everything else is kept.
+- `--with-master-coder-gate` also wires the optional master-coder gate (see Hooks).
+- `--python PATH` sets the interpreter the hooks run with (default: the one running `install.py`).
+- The installer refuses to overwrite a file that differs from the repository's. After you update the
+  clone, re-run with `--force`; replaced files are kept under `code_army/backup-<time>/`.
+
+Restart Claude Code after installing. code_army installs by copying, not as a plugin, because the
+hooks and skills match skill and agent names exactly and plugins prefix them.
+
+What lands in the target folder: `skills/<name>/`, `agents/<name>.md` and `code_army/hooks/`. The
+installer fills the hook and interpreter paths into the installed agent files.
+
+## Using the skills
+
+- **distilling-goals**: give it the idea text. Its checker, `scripts/goal_model.py`, needs only Python 3.
+- **human-semantic-first**: use it whenever a contract or plan is written or revised.
+- **select-algorithm**: the first run creates a venv inside the installed skill's `dsa_selection/`
+  folder (the SKILL.md gives the commands for macOS, Linux and Windows). The ontology snapshot ships
+  with the tool, so no build is needed. On Windows without long paths enabled, keep the install path
+  short: snapshot files sit about 130 characters below the skill folder.
+- **code-commander**: run it inside a git repository. At start it checks that its skills, agents and
+  hooks are installed and stops with instructions if not. It keeps its run state in
+  `.code_commander/`, which it git-ignores.
+- **master-coder-ICAA**: works without any hook; the gate below only enforces its entry.
+
+## Hooks
+
+The hooks run from `code_army/hooks/` through one dispatcher, `global_hooks.py`.
+
+| Hook | Needed by | What it does |
+|---|---|---|
+| Code Commander gates | code-commander (required) | During a run: records the ledger and verdicts, blocks a stop until the exit gate passes, caps questions and repair rounds, enforces the time budget and the auditor's command allowlist, and keeps the implementer on master-coder-ICAA. Outside a run they do nothing. |
+| master-coder gate | nothing (optional) | Denies edits to production Python until master-coder-ICAA is entered in that session, and reports lint results after each edit when `ruff` is installed. Test folders are exempt; add more non-production folders, one per line, in `.claude/master-coder-non-production.txt`. |
+
+## Tests
+
+```bash
+cd hooks && python -m pytest tests -p no:cacheprovider
+python -m pytest skills/distilling-goals/tests
+cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
+```
+
+The hooks tests skip their ruff cases when `ruff` is absent. A few select-algorithm checks skip
+outside a git checkout.
+
+## Known limits
+
+- **Not a plugin.** Install with `install.py`.
+- **Windows path length.** See "Get the repository" and select-algorithm above.
+- **Older Claude Code versions** that name the subagent tool `Task` instead of `Agent` are not supported.
+- **Without `ruff`**, the master-coder gate still gates but gives no lint feedback.
+
+## License
+
+No repository-wide license yet. The pstack-derived skills carry their own MIT license files.

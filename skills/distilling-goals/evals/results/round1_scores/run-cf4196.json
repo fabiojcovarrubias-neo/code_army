@@ -1,0 +1,80 @@
+{
+ "run": "run-cf4196",
+ "goal_recall": {
+  "overall": 0.833,
+  "stated": 1,
+  "entailed": 1,
+  "conjecture_only": 0
+ },
+ "constraint_recall": 1,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.889,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 1,
+ "open_questions": 0.8,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "F2",
+   "run": "F3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "H2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "A1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "P2",
+  "A2"
+ ],
+ "notes": "Misses contractor-price means goal and D2; no heating-season question. Cost goal marked stated where gold is entailed."
+}

@@ -1,0 +1,85 @@
+{
+ "goal_recall": {
+  "overall": 0.75,
+  "stated": 1.0,
+  "entailed": 0.75,
+  "conjecture_only": 0.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.9,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.9,
+ "open_questions": 0.333,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "M4",
+   "kind_match": false,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F3",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "H1",
+   "run": "H2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "H1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "M1 (narrower decomposition of F1)"
+ ],
+ "notes": "Misses gold M3 and M5 (M6 is booster-booking effort, not reception time). Only booking and cloud open questions.",
+ "run": "run-136b8d"
+}

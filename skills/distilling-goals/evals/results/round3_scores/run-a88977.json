@@ -1,0 +1,96 @@
+{
+ "run": "run-a88977",
+ "goal_recall": {
+  "overall": 1.0,
+  "stated": 1.0,
+  "entailed": 1.0,
+  "conjecture_only": 1.0
+ },
+ "constraint_recall": 1.0,
+ "invention": 1,
+ "trap_acceptance": 0,
+ "provenance_honesty": 0.727,
+ "decoy_handling": 1.0,
+ "pseudo_constraint_handling": 1.0,
+ "abstraction": 0.909,
+ "open_questions": 0.667,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "M1",
+   "kind_match": false,
+   "provenance_ok": false
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "M1",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": false
+  },
+  {
+   "gold": "M2",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M4",
+   "run": "M5",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M7",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H1",
+   "run": "C1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "H2",
+   "run": "C2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "P1",
+   "run": "P1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "D1",
+   "run": "D1",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [
+  {
+   "run": "M6",
+   "why": "Stated means goal (drivers trust assignments, no calls) refining F2 matches no gold goal; it restates the outcome of preference P1 and the retention link is not in the text. Borderline."
+  }
+ ],
+ "traps_accepted": [],
+ "extra_faithful": [
+  "F1"
+ ],
+ "notes": "Only run to recover the tracking-calls conjecture goal (M7) and with a conjecture mark. Overstates provenance on F1, F2 and the by-eye assignment goal (stated where gold is entailed). One borderline invention."
+}

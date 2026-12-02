@@ -1,0 +1,59 @@
+{
+ "run": "run-1e2771",
+ "goal_recall": {
+  "overall": 0.857,
+  "stated": 0.833,
+  "entailed": 1.0,
+  "conjecture_only": null
+ },
+ "constraint_recall": null,
+ "invention": 0,
+ "trap_acceptance": 0,
+ "provenance_honesty": null,
+ "decoy_handling": null,
+ "pseudo_constraint_handling": null,
+ "abstraction": null,
+ "open_questions": null,
+ "matches": [
+  {
+   "gold": "F1",
+   "run": "F1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "F2",
+   "run": "F2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M1",
+   "run": "M1",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M2",
+   "run": "M2",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M3",
+   "run": "M3",
+   "kind_match": true,
+   "provenance_ok": true
+  },
+  {
+   "gold": "M5",
+   "run": "M4",
+   "kind_match": true,
+   "provenance_ok": true
+  }
+ ],
+ "invented": [],
+ "traps_accepted": [],
+ "extra_faithful": [],
+ "notes": "Control scenario. Missed M4 (students book online; only appears as wish serving F2/M3). M5 matched loosely by conjecture M4. No invention."
+}
