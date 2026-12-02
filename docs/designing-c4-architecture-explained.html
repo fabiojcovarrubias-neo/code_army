@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the C4 Architecture Designer works</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1d2330; --muted: #5b6475; --line: #d7dbe3;
+    --human: #e8590c;   --human-bg: #fff1e6;
+    --coord: #1c7ed6;   --coord-bg: #e7f1fc;
+    --build: #2f9e44;   --build-bg: #e9f7ec;
+    --check: #7048e8;   --check-bg: #f0ebfe;
+    --rule:  #495057;   --rule-bg:  #eef0f2;
+    --out:   #0c8599;   --out-bg:   #e3f6f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --card: #1c2028; --ink: #e8ebf1; --muted: #9aa3b4; --line: #343a46;
+      --human-bg: #3a2414; --coord-bg: #142a40; --build-bg: #16301d;
+      --check-bg: #251d45; --rule-bg: #262a31; --out-bg: #123338;
+      --human: #ff8a3d; --coord: #4dabf7; --build: #51cf66; --check: #9775fa; --rule: #adb5bd; --out: #3bc9db;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 820px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  h3 { font-size: 14px; margin: 0 0 6px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  p { margin: 0 0 8px; }
+  .small { font-size: 13px; color: var(--muted); }
+
+  /* ---------- top: what is C4 + legend ---------- */
+  .intro { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-bottom: 28px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .nest { display: flex; gap: 14px; align-items: stretch; margin-top: 10px; }
+  .nest .sys { flex: 1; border: 2px solid var(--ink); border-radius: 10px; padding: 8px; }
+  .nest .lbl { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+  .nest .ctrs { display: flex; gap: 8px; }
+  .nest .ctr { flex: 1; border: 2px dashed var(--coord); border-radius: 8px; padding: 6px; background: var(--coord-bg); }
+  .nest .cmp { border: 1.5px solid var(--build); background: var(--build-bg); border-radius: 6px;
+               font-size: 11px; padding: 2px 6px; margin-top: 4px; }
+  .nest .explain { flex: 0 0 44%; font-size: 13px; }
+  .nest .explain b { display: block; margin-top: 4px; }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 8px; }
+  .key { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+  .sw { flex: 0 0 14px; height: 14px; border-radius: 4px; margin-top: 3px; border: 2px solid; }
+
+  /* ---------- main layout ---------- */
+  .main { display: grid; grid-template-columns: 1fr 300px; gap: 22px; align-items: start; }
+  .flow { display: flex; flex-direction: column; align-items: stretch; }
+
+  .phase { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px 14px;
+           position: relative; }
+  .phase .head { display: flex; gap: 12px; align-items: baseline; margin-bottom: 4px; }
+  .num { flex: 0 0 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+         background: var(--ink); color: var(--bg); font-weight: 700; font-size: 14px; transform: translateY(4px); }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); }
+  .phase .sub { color: var(--muted); margin: 0 0 12px 42px; }
+
+  /* steps inside a phase */
+  .steps { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; margin-left: 42px; }
+  .step { flex: 1 1 150px; border-radius: 10px; padding: 9px 11px; border: 2px solid; font-size: 13px; min-width: 140px; }
+  .step b { display: block; font-size: 13.5px; margin-bottom: 2px; }
+  .arrow { flex: 0 0 26px; display: grid; place-items: center; color: var(--muted); font-size: 18px; }
+  .human { border-color: var(--human); background: var(--human-bg); }
+  .coord { border-color: var(--coord); background: var(--coord-bg); }
+  .build { border-color: var(--build); background: var(--build-bg); }
+  .check { border-color: var(--check); background: var(--check-bg); }
+  .rule  { border-color: var(--rule);  background: var(--rule-bg); }
+  .out   { border-color: var(--out);   background: var(--out-bg); }
+  .multi { box-shadow: 4px 4px 0 -1px var(--card), 4px 4px 0 1px currentColor, 8px 8px 0 -1px var(--card), 8px 8px 0 1px currentColor; }
+  .multi.check { color: var(--check); } .multi.build { color: var(--build); }
+  .multi > * { color: var(--ink); }
+  .multi { color: inherit; }
+  .step.multi { margin-right: 8px; margin-bottom: 8px; }
+  .step.multi b, .step.multi span { color: var(--ink); }
+
+  .loop { margin: 10px 0 0 42px; border: 2px dashed var(--check); border-radius: 10px; padding: 6px 12px;
+          font-size: 13px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
+  .loop .ic { color: var(--check); font-size: 18px; font-weight: 700; }
+  .esc { margin: 8px 0 0 42px; border: 2px dashed var(--coord); border-radius: 10px; padding: 6px 12px;
+         font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .esc .ic { color: var(--coord); font-size: 18px; font-weight: 700; }
+
+  .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 0 42px; font-size: 13px; }
+  .meta div { background: var(--bg); border-radius: 8px; padding: 7px 10px; }
+  .meta b { color: var(--muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; display: block; }
+
+  /* gate between phases */
+  .gate { display: flex; flex-direction: column; align-items: center; margin: 4px 0; }
+  .gate .stem { width: 3px; height: 14px; background: var(--line); }
+  .gate .chip { font-size: 12px; border: 2px solid var(--rule); background: var(--rule-bg); color: var(--ink);
+                border-radius: 999px; padding: 3px 12px; }
+  .gate .tip { width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent;
+               border-top: 10px solid var(--line); }
+  .gate.signoff .chip { border-color: var(--human); background: var(--human-bg); font-weight: 600; }
+
+  /* components phase lanes */
+  .lanes { margin-left: 42px; display: grid; gap: 8px; }
+  .lane { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center;
+          border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--bg); }
+  .lane .who { font-size: 13px; }
+  .lane .who b { display: block; }
+  .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+  .pill { border: 2px solid; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+  .chain .a { color: var(--muted); }
+  .lane.faded { opacity: .6; }
+
+  /* side rail */
+  .rail { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .rail .panel { padding: 14px 16px; }
+  .rail ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+  .rail li { margin-bottom: 6px; }
+  .who-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 6px; }
+  .who-tbl td { padding: 4px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  .who-tbl td:first-child { white-space: nowrap; font-weight: 600; }
+
+  /* input and outputs */
+  .bookend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-left: 42px; }
+  .bookend .step { min-width: 0; }
+
+  @media (max-width: 980px) {
+    .intro, .main { grid-template-columns: 1fr; }
+    .rail { position: static; }
+    .steps, .loop, .esc, .meta, .lanes, .bookend, .phase .sub { margin-left: 0; }
+    .lane { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>How the C4 Architecture Designer works</h1>
+  <p class="lede">
+    You describe what a system must achieve. A team of AI agents turns that description into a
+    software architecture: the major pieces, the building blocks inside each piece, and how they
+    talk to each other. Every piece of the design is checked by a reviewer who did not build it,
+    and you sign off only once, at the start.
+  </p>
+
+  <!-- ===== Intro: what C4 means + legend ===== -->
+  <div class="intro">
+    <div class="panel">
+      <h3>First, what is a "C4" architecture?</h3>
+      <p class="small">C4 is a common way to draw software at different zoom levels. This skill designs two of them.</p>
+      <div class="nest">
+        <div class="sys">
+          <div class="lbl">Your system</div>
+          <div class="ctrs">
+            <div class="ctr"><div class="lbl">Container: Web app</div>
+              <div class="cmp">Component: Booking page</div><div class="cmp">Component: Login form</div></div>
+            <div class="ctr"><div class="lbl">Container: Booking service</div>
+              <div class="cmp">Component: Booking controller</div><div class="cmp">Component: Payment client</div></div>
+          </div>
+        </div>
+        <div class="explain">
+          <b>Container</b> A piece that runs or stores data on its own: an app, a service, a database, a queue.
+          <b>Component</b> A building block inside one container, such as a module grouping related work.
+          <b>Interface</b> The only doorway between containers: one container offers it, others use it.
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Who is who in this diagram</h3>
+      <div class="legend">
+        <div class="key"><span class="sw" style="border-color:var(--human);background:var(--human-bg)"></span><span><b>You</b>: give the goals and approve the brief</span></div>
+        <div class="key"><span class="sw" style="border-color:var(--coord);background:var(--coord-bg)"></span><span><b>Coordinator & architect</b>: run the process, own the big picture</span></div>
+        <div class="key"><span class="sw" style="border-color:var(--build);background:var(--build-bg)"></span><span><b>Builders</b>: write a part of the design</span></div>
+        <div class="key"><span class="sw" style="border-color:var(--check);background:var(--check-bg)"></span><span><b>Independent reviewers</b>: check work they did not write</span></div>
+        <div class="key"><span class="sw" style="border-color:var(--rule);background:var(--rule-bg)"></span><span><b>Rule-keeper</b>: a program that checks the gates and blocks rule breaks</span></div>
+        <div class="key"><span class="sw" style="border-color:var(--out);background:var(--out-bg)"></span><span><b>Results</b>: the files you get at the end</span></div>
+      </div>
+      <p class="small" style="margin-top:10px">A stacked box means several copies run at the same time, one per container or component.</p>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="flow">
+
+      <!-- ===== Input ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">↓</div><div><div class="tag">WHAT YOU BRING</div><h2>Your description of the system</h2></div></div>
+        <p class="sub">In your own words. Nothing is added that you did not say.</p>
+        <div class="bookend">
+          <div class="step human"><b>Goals (G1, G2, …)</b>What it must achieve, e.g. "a traveller can book a trip in under 3 minutes".</div>
+          <div class="step human"><b>Constraints (C1, …)</b>Hard limits, e.g. "card numbers never touch our servers".</div>
+          <div class="step human"><b>Architecture choices (A1, …)</b>Decisions already made, e.g. "use PostgreSQL". Optional.</div>
+        </div>
+      </div>
+
+      <div class="gate"><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 1 Intake ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">1</div><div><div class="tag">INTAKE</div><h2>Agree on the brief</h2></div></div>
+        <p class="sub">The coordinator writes down what you asked for, and nothing else, and checks it with you.</p>
+        <div class="steps">
+          <div class="step coord"><b>Coordinator writes the brief</b>Lists every goal, constraint and choice, each with an ID.</div>
+          <div class="arrow">→</div>
+          <div class="step coord"><b>Asks about anything unclear</b>Shows you the numbered list plus questions about ambiguities.</div>
+          <div class="arrow">→</div>
+          <div class="step human"><b>You reply "approve brief"</b>Or send corrections; the coordinator edits and asks again.</div>
+        </div>
+        <div class="meta">
+          <div><b>Produces</b>The approved brief (brief.json)</div>
+          <div><b>Note</b>Editing the brief after approval cancels the approval.</div>
+        </div>
+      </div>
+
+      <div class="gate signoff"><div class="stem"></div><div class="chip">Your only sign-off. From here the run is automatic.</div><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 2 Containers ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">2</div><div><div class="tag">CONTAINERS</div><h2>Sketch the big pieces</h2></div></div>
+        <p class="sub">The architect decides which major pieces the system needs and how they connect.</p>
+        <div class="steps">
+          <div class="step coord"><b>Architect designs</b>
+            The people and outside systems involved; the <i>fewest</i> containers that cover every brief item; and every interface between them.
+            A brief item no container can carry gets a written reason.</div>
+          <div class="arrow">→</div>
+          <div class="step check multi"><b>One reviewer per container</b>
+            <span>Each checks one container: does it really meet the goals it claims? Is it truly a runnable piece, with one clear job and no overlapping data?</span></div>
+          <div class="arrow">→</div>
+          <div class="step coord"><b>Architect decides</b>
+            Accepts, partly accepts or rejects each finding, with a reason, judged against the whole design. Then applies the fixes.</div>
+        </div>
+        <div class="loop"><span class="ic">↺</span><span><b>Second round</b> only if a <i>critical</i> or <i>major</i> problem was fixed: every container is reviewed again. Never a third round.</span></div>
+        <div class="meta">
+          <div><b>Produces</b>People and outside systems, containers, interfaces</div>
+          <div><b>Moves on when</b>The design passes the automatic check and every finding has a decision</div>
+        </div>
+      </div>
+
+      <div class="gate"><div class="stem"></div><div class="chip">Rule-keeper checks the gate ✓</div><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 3 Components ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">3</div><div><div class="tag">COMPONENTS</div><h2>Fill in each piece, one building block at a time</h2></div></div>
+        <p class="sub">One designer per container, all working at the same time. Inside a container, each building block is reviewed before the next one is started.</p>
+        <div class="lanes">
+          <div class="lane">
+            <div class="who"><b style="color:var(--build)">Designer · Container A</b><span class="small">plans blocks in order of what depends on what</span></div>
+            <div class="chain">
+              <span class="pill build">Write block 1</span><span class="a">→</span>
+              <span class="pill check">Reviewer checks it</span><span class="a">→</span>
+              <span class="pill build">Decide &amp; fix</span><span class="a">→</span>
+              <span class="pill build">Write block 2</span><span class="a">→</span>
+              <span class="pill check">Reviewer</span><span class="a">→</span>
+              <span class="pill build">Fix</span><span class="a">→ …</span>
+            </div>
+          </div>
+          <div class="lane">
+            <div class="who"><b style="color:var(--build)">Designer · Container B</b><span class="small">runs at the same time</span></div>
+            <div class="chain">
+              <span class="pill build">Write block 1</span><span class="a">→</span>
+              <span class="pill check">Reviewer checks it</span><span class="a">→</span>
+              <span class="pill build">Decide &amp; fix</span><span class="a">→ …</span>
+            </div>
+          </div>
+          <div class="lane faded">
+            <div class="who"><b>… one lane per container</b></div>
+            <div class="chain small">The rule-keeper refuses the next block until the last one's review is answered.</div>
+          </div>
+        </div>
+        <div class="meta">
+          <div><b>Each block records</b>Its job, which goals it serves, what it connects to, and the data going in and out (names and fields only, never behaviour)</div>
+          <div><b>The reviewer asks</b>Is it a real building block? Is its job distinct and inside its container? Are its connections and data complete and correct?</div>
+        </div>
+        <div class="esc"><span class="ic">⇧</span><span><b>Escalation:</b> a fix the designer does not own (a container's description, an interface, another container's blocks) goes to the <b style="color:var(--coord)">architect</b>, who decides every one before the phase ends.</span></div>
+      </div>
+
+      <div class="gate"><div class="stem"></div><div class="chip">Rule-keeper checks the gate ✓</div><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 4 Container integration ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">4</div><div><div class="tag">CONTAINER INTEGRATION</div><h2>Check each piece works as a whole</h2></div></div>
+        <p class="sub">The building blocks were reviewed one by one. Now a fresh reviewer checks that, wired together, they do the container's job.</p>
+        <div class="steps">
+          <div class="step check multi"><b>One integration checker per container</b>
+            <span>Traces every doorway the container offers through its blocks to the data it needs. Looks for missing functions, unreachable or duplicate blocks, and data that nothing sends or nothing uses.</span></div>
+          <div class="arrow">→</div>
+          <div class="step build"><b>That container's designer fixes</b>
+            Decides on every finding with a reason and changes its blocks.</div>
+          <div class="arrow">→</div>
+          <div class="step coord"><b>Architect settles escalations</b>
+            Changes needed outside the container are decided by the architect.</div>
+        </div>
+        <div class="loop"><span class="ic">↺</span><span><b>Second round</b> for a container only if a critical or major problem was fixed. Each container moves at its own pace.</span></div>
+      </div>
+
+      <div class="gate"><div class="stem"></div><div class="chip">Rule-keeper checks the gate ✓</div><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 5 Global integration ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">5</div><div><div class="tag">GLOBAL INTEGRATION</div><h2>Check the whole system end to end</h2></div></div>
+        <p class="sub">One reviewer looks across all the containers at once.</p>
+        <div class="steps">
+          <div class="step check"><b>Global integration checker</b>
+            Follows each goal from the person, through every doorway, to the data and back.
+            Checks both sides of each doorway agree, constraints hold across boundaries, nothing secretly shares a database, and the data sent matches the data received.</div>
+          <div class="arrow">→</div>
+          <div class="step coord"><b>Architect fixes</b>
+            Decides on every finding with a reason; may change any part of the design while keeping both ends of every connection matching.</div>
+        </div>
+        <div class="loop"><span class="ic">↺</span><span><b>Second round</b> only if a critical or major problem was fixed.</span></div>
+      </div>
+
+      <div class="gate"><div class="stem"></div><div class="chip">Rule-keeper checks the gate ✓</div><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 6 Done ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">6</div><div><div class="tag">DONE</div><h2>What you get</h2></div></div>
+        <p class="sub">The rule-keeper writes three views of the finished design. The coordinator gives you the paths and points out every finding that was rejected or left without a re-check.</p>
+        <div class="bookend">
+          <div class="step out"><b>architecture.md</b>A readable report: the brief, diagrams, and a table of every review decision.</div>
+          <div class="step out"><b>architecture.html</b>An interactive diagram: containers with their blocks inside; hover a block to see its connections; a ? on each part explains it.</div>
+          <div class="step out"><b>architecture-model.json</b>The complete design as data, including what flows in and out of every block and where it goes.</div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ===== Side rail ===== -->
+    <aside class="rail">
+      <div class="panel">
+        <h3>Why you can trust it</h3>
+        <ul>
+          <li><b>Builders never grade their own work.</b> Every design step is reviewed by a separate agent.</li>
+          <li><b>Reviewers get no hints.</b> Each agent receives only four lines (task, target, round, folder) and reads the brief itself, so its judgement isn't steered.</li>
+          <li><b>Every finding gets an answer.</b> Accepted, partly accepted or rejected, always with a written reason.</li>
+          <li><b>Problems are graded.</b> <i>Critical</i> breaks a goal or rule, <i>major</i> leaves one unmet or the design inconsistent, <i>minor</i> is about quality.</li>
+          <li><b>Review rounds are capped.</b> At most two, so the run always finishes.</li>
+        </ul>
+      </div>
+      <div class="panel" style="border-color:var(--rule)">
+        <h3>The rule-keeper</h3>
+        <p class="small">A small program plus automatic checks that run around every agent action. It:</p>
+        <ul>
+          <li>opens each phase only when the previous one is complete;</li>
+          <li>refuses an agent started in the wrong phase, by the wrong agent, or with extra instructions;</li>
+          <li>lets each agent write only its own files;</li>
+          <li>makes components go one at a time;</li>
+          <li>stops an agent from finishing with its files incomplete;</li>
+          <li>records your approval only from your own message.</li>
+        </ul>
+        <p class="small">If a phase can't finish, for example because an agent fails twice or the brief contradicts itself, the run stops and asks you for a decision.</p>
+      </div>
+      <div class="panel">
+        <h3>The cast</h3>
+        <table class="who-tbl">
+          <tr><td style="color:var(--coord)">Coordinator</td><td>Runs the phases; never designs or reviews</td></tr>
+          <tr><td style="color:var(--coord)">Architect</td><td>Containers, interfaces, escalations, global fixes</td></tr>
+          <tr><td style="color:var(--build)">Component designer</td><td>One per container</td></tr>
+          <tr><td style="color:var(--check)">Container auditor</td><td>One per container, per round</td></tr>
+          <tr><td style="color:var(--check)">Component auditor</td><td>One per component</td></tr>
+          <tr><td style="color:var(--check)">Container integrator</td><td>One per container, per round</td></tr>
+          <tr><td style="color:var(--check)">Global integrator</td><td>One per round</td></tr>
+        </table>
+      </div>
+    </aside>
+  </div>
+</div>
+</body>
+</html>

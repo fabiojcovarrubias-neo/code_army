@@ -1,0 +1,893 @@
+"""Behaviour of the designing-c4-architecture gates (c4_model.py) and hooks (c4_hook.py).
+
+Every test drives the real CLI entry points or the hook's `main` over a run folder on disk.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import c4_diagram  # noqa: E402
+import c4_hook  # noqa: E402
+import c4_model  # noqa: E402
+
+BRIEF = {
+    "system": {"name": "Trip Booker", "description": "Book and pay for trips."},
+    "goals": [{"id": "G1", "text": "Book a trip in under 3 minutes."}],
+    "constraints": [{"id": "C1", "text": "Card data never touches our servers."}],
+    "choices": [{"id": "A1", "text": "PostgreSQL for bookings."}],
+}
+CONTEXT = {
+    "actors": [{"id": "traveller", "name": "Traveller", "description": "Books trips."}],
+    "external_systems": [{"id": "stripe", "name": "Stripe", "description": "Card payments."}],
+}
+CONTAINERS = {
+    "containers": [
+        {
+            "id": "web-app",
+            "name": "Web App",
+            "technology": "React",
+            "responsibility": "Booking UI.",
+            "serves": ["G1", "C1"],
+            "data_owned": [],
+        },
+        {
+            "id": "booking-service",
+            "name": "Booking Service",
+            "technology": "FastAPI + PostgreSQL",
+            "responsibility": "Bookings.",
+            "serves": ["G1", "A1"],
+            "data_owned": ["bookings"],
+        },
+    ],
+    "interfaces": [
+        {
+            "id": "booking-ui",
+            "provider": "web-app",
+            "consumers": ["traveller"],
+            "kind": "ui",
+            "description": "Booking screens.",
+        },
+        {
+            "id": "booking-api",
+            "provider": "booking-service",
+            "consumers": ["web-app"],
+            "kind": "sync-api",
+            "description": "Create bookings with a payment token.",
+        },
+        {
+            "id": "stripe-js",
+            "provider": "stripe",
+            "consumers": ["web-app"],
+            "kind": "sync-api",
+            "description": "Tokenises cards.",
+        },
+    ],
+}
+BOOKING_DATA = [
+    {"name": "trip_id", "type": "string"},
+    {"name": "payment_token", "type": "string", "description": "Stripe card token."},
+]
+CARD_DATA = [{"name": "card_number", "type": "string"}]
+TOKEN_DATA = [{"name": "payment_token", "type": "string"}]
+COMPONENTS = {
+    "web-app/booking-page": {
+        "implements": ["booking-ui"],
+        "relations": [
+            {"to": "booking-api", "kind": "calls", "description": "Books."},
+            {"to": "stripe-js", "kind": "calls", "description": "Tokenises."},
+        ],
+        "inputs": [
+            {
+                "name": "card",
+                "from": "traveller",
+                "description": "Card typed in.",
+                "data": CARD_DATA,
+            },
+            {"name": "token", "from": "stripe", "description": "Card token.", "data": TOKEN_DATA},
+        ],
+        "outputs": [
+            {"name": "card", "to": "stripe", "description": "Card to tokenise.", "data": CARD_DATA},
+            {
+                "name": "booking-request",
+                "to": "booking-controller",
+                "description": "The booking to make.",
+                "data": BOOKING_DATA,
+            },
+        ],
+    },
+    "booking-service/booking-controller": {
+        "implements": ["booking-api"],
+        "relations": [{"to": "booking-store", "kind": "calls", "description": "Persists."}],
+        "inputs": [
+            {
+                "name": "booking-request",
+                "from": "booking-page",
+                "description": "The booking to make.",
+                "data": BOOKING_DATA,
+            }
+        ],
+        "outputs": [
+            {"name": "booking", "to": "booking-store", "description": "Row.", "data": BOOKING_DATA}
+        ],
+    },
+    "booking-service/booking-store": {
+        "implements": [],
+        "relations": [],
+        "inputs": [
+            {
+                "name": "booking",
+                "from": "booking-controller",
+                "description": "Row.",
+                "data": BOOKING_DATA,
+            }
+        ],
+        "outputs": [],
+    },
+}
+PASS = {"verdict": "PASS", "findings": []}
+CRITICAL = {
+    "verdict": "FINDINGS",
+    "findings": [
+        {
+            "id": "F1",
+            "severity": "critical",
+            "refs": ["C1"],
+            "issue": "x",
+            "evidence": "y",
+            "proposal": "z",
+        }
+    ],
+}
+
+
+def put(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def cli(*args: str) -> int:
+    return c4_model.main(list(args))
+
+
+def hook(event: dict, monkeypatch) -> dict | None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    assert c4_hook.main() == 0
+    monkeypatch.setattr(sys, "stdout", sys.__stdout__)
+    text = out.getvalue().strip()
+    return json.loads(text) if text else None
+
+
+def denied(response) -> bool:
+    return bool(response) and response["hookSpecificOutput"].get("permissionDecision") == "deny"
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    assert cli("init", "trip") == 0
+    return tmp_path / ".c4_design" / "trip"
+
+
+def phase(run: Path) -> str:
+    return json.loads((run / "state.json").read_text())["phase"]
+
+
+def approve(run: Path, monkeypatch) -> None:
+    put(run / "brief.json", BRIEF)
+    hook({"hook_event_name": "UserPromptSubmit", "prompt": "approve brief"}, monkeypatch)
+    assert cli("advance") == 0
+
+
+def write_containers(run: Path) -> None:
+    put(run / "model" / "context.json", CONTEXT)
+    put(run / "model" / "containers.json", CONTAINERS)
+
+
+def write_components(run: Path) -> None:
+    for key, extra in COMPONENTS.items():
+        container, comp = key.split("/")
+        put(
+            run / "model" / "components" / container / f"{comp}.json",
+            {
+                "id": comp,
+                "container": container,
+                "name": comp,
+                "technology": "t",
+                "responsibility": "r",
+                "serves": ["G1"],
+                **extra,
+            },
+        )
+
+
+def to_components(run: Path, monkeypatch) -> None:
+    approve(run, monkeypatch)
+    write_containers(run)
+    for cid in ("web-app", "booking-service"):
+        put(run / "audits" / "containers" / f"{cid}.r1.json", {"target": cid, "round": 1, **PASS})
+    assert cli("advance") == 0
+
+
+# ---------------------------------------------------------------- intake gate
+
+
+def test_intake_needs_the_humans_approval_of_the_current_brief(run, monkeypatch):
+    put(run / "brief.json", BRIEF)
+    assert cli("advance") == 1
+    response = hook(
+        {"hook_event_name": "UserPromptSubmit", "prompt": "Approve brief."}, monkeypatch
+    )
+    assert "approved" in response["hookSpecificOutput"]["additionalContext"]
+    put(
+        run / "brief.json",
+        {**BRIEF, "goals": BRIEF["goals"] + [{"id": "G2", "text": "Added later."}]},
+    )
+    assert cli("advance") == 1  # the approval was for the earlier brief
+    hook({"hook_event_name": "UserPromptSubmit", "prompt": "approve brief"}, monkeypatch)
+    assert cli("advance") == 0 and phase(run) == "CONTAINERS"
+
+
+def test_an_ordinary_prompt_records_no_approval(run, monkeypatch):
+    put(run / "brief.json", BRIEF)
+    assert (
+        hook(
+            {"hook_event_name": "UserPromptSubmit", "prompt": "I approve brief changes later"},
+            monkeypatch,
+        )
+        is None
+    )
+    assert not (run / "approval.json").exists()
+
+
+def test_an_invalid_brief_is_not_approved(run, monkeypatch):
+    put(run / "brief.json", {**BRIEF, "goals": [{"id": "X1", "text": "bad id"}]})
+    response = hook({"hook_event_name": "UserPromptSubmit", "prompt": "approve brief"}, monkeypatch)
+    assert "NOT recorded" in response["hookSpecificOutput"]["additionalContext"]
+    assert not (run / "approval.json").exists()
+
+
+# ---------------------------------------------------------------- model checks
+
+
+def test_every_brief_id_must_be_served_or_excepted(run):
+    put(run / "brief.json", BRIEF)
+    write_containers(run)
+    doc = json.loads(json.dumps(CONTAINERS))
+    doc["containers"][0]["serves"] = ["G1"]  # nobody serves C1 now
+    put(run / "model" / "containers.json", doc)
+    errors, _ = c4_model.check_model(run, "containers")
+    assert any("no container serves C1" in e for e in errors)
+    doc["coverage_exceptions"] = [{"id": "C1", "reason": "handled by Stripe"}]
+    put(run / "model" / "containers.json", doc)
+    assert c4_model.check_model(run, "containers")[0] == []
+
+
+def test_interfaces_must_connect_known_elements(run):
+    put(run / "brief.json", BRIEF)
+    write_containers(run)
+    doc = json.loads(json.dumps(CONTAINERS))
+    doc["interfaces"][1]["consumers"] = ["ghost"]
+    put(run / "model" / "containers.json", doc)
+    errors, _ = c4_model.check_model(run, "containers")
+    assert any("consumer 'ghost'" in e for e in errors)
+
+
+def test_a_cross_container_relation_must_target_an_interface_not_a_component(run):
+    put(run / "brief.json", BRIEF)
+    write_containers(run)
+    write_components(run)
+    assert c4_model.check_model(run, "components")[0] == []
+    put(
+        run / "model" / "components" / "web-app" / "booking-page.json",
+        {
+            "id": "booking-page",
+            "container": "web-app",
+            "name": "p",
+            "technology": "t",
+            "responsibility": "r",
+            "serves": ["G1"],
+            "implements": ["booking-ui"],
+            "relations": [
+                {"to": "booking-controller", "kind": "calls", "description": "direct"},
+                {"to": "stripe-js", "kind": "calls", "description": "Tokenises."},
+            ],
+        },
+    )
+    errors, _ = c4_model.check_model(run, "components")
+    assert any("crosses containers" in e for e in errors)
+    assert any("consumes booking-api but no component relates to it" in e for e in errors)
+
+
+def test_a_provided_interface_needs_an_implementing_component(run):
+    put(run / "brief.json", BRIEF)
+    write_containers(run)
+    write_components(run)
+    path = run / "model" / "components" / "booking-service" / "booking-controller.json"
+    doc = json.loads(path.read_text())
+    doc["implements"] = []
+    put(path, doc)
+    errors, _ = c4_model.check_model(run, "components")
+    assert any("no component implements its interface booking-api" in e for e in errors)
+
+
+# ---------------------------------------------------------------- review rounds
+
+
+def test_an_accepted_critical_finding_forces_a_second_round(run, monkeypatch):
+    approve(run, monkeypatch)
+    write_containers(run)
+    put(
+        run / "audits" / "containers" / "web-app.r1.json",
+        {"target": "web-app", "round": 1, **CRITICAL},
+    )
+    assert cli("advance") == 1  # booking-service not audited yet
+    put(
+        run / "audits" / "containers" / "booking-service.r1.json",
+        {"target": "booking-service", "round": 1, **PASS},
+    )
+    assert cli("advance") == 1  # no disposition for F1
+    decision = {"review": "audits/containers/web-app.r1.json", "finding": "F1", "rationale": "ok"}
+    put(
+        run / "decisions" / "containers.r1.json",
+        {"round": 1, "dispositions": [{**decision, "decision": "ACCEPTED"}]},
+    )
+    gaps = c4_model.gate(run, "CONTAINERS")
+    assert any("round 2 review needed" in g for g in gaps)
+    for cid in ("web-app", "booking-service"):
+        put(run / "audits" / "containers" / f"{cid}.r2.json", {"target": cid, "round": 2, **PASS})
+    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
+
+
+def test_a_rejected_critical_finding_closes_after_one_round(run, monkeypatch):
+    approve(run, monkeypatch)
+    write_containers(run)
+    put(
+        run / "audits" / "containers" / "web-app.r1.json",
+        {"target": "web-app", "round": 1, **CRITICAL},
+    )
+    put(
+        run / "audits" / "containers" / "booking-service.r1.json",
+        {"target": "booking-service", "round": 1, **PASS},
+    )
+    put(
+        run / "decisions" / "containers.r1.json",
+        {
+            "round": 1,
+            "dispositions": [
+                {
+                    "review": "audits/containers/web-app.r1.json",
+                    "finding": "F1",
+                    "decision": "REJECTED",
+                    "rationale": "A1 rules it out",
+                }
+            ],
+        },
+    )
+    assert cli("advance") == 0
+
+
+def test_a_pass_verdict_with_findings_is_malformed(run, monkeypatch):
+    approve(run, monkeypatch)
+    write_containers(run)
+    for cid in ("web-app", "booking-service"):
+        put(
+            run / "audits" / "containers" / f"{cid}.r1.json",
+            {"target": cid, "round": 1, "verdict": "PASS", "findings": CRITICAL["findings"]},
+        )
+    assert cli("advance") == 1
+
+
+def test_full_run_reaches_done_and_renders(run, monkeypatch):
+    to_components(run, monkeypatch)
+    write_components(run)
+    assert cli("advance") == 1  # components not audited
+    for comp in ("booking-page", "booking-controller", "booking-store"):
+        put(run / "audits" / "components" / f"{comp}.r1.json", {"target": comp, "round": 1, **PASS})
+    assert cli("advance") == 0 and phase(run) == "CONTAINER_INTEGRATION"
+    for cid in ("web-app", "booking-service"):
+        put(run / "integration" / f"{cid}.r1.json", {"target": cid, "round": 1, **PASS})
+    assert cli("advance") == 0
+    put(run / "integration" / "global.r1.json", {"target": "global", "round": 1, **PASS})
+    assert cli("advance") == 0 and phase(run) == "DONE"
+    text = (run / "architecture.md").read_text(encoding="utf-8")
+    assert "Booking Service" in text and "web-app -->" in text and "Model check errors" not in text
+    assert (run / "architecture.html").is_file()
+
+
+# ---------------------------------------------------------------- data in and out
+
+
+def component_file(run: Path, key: str) -> Path:
+    container, comp = key.split("/")
+    return run / "model" / "components" / container / f"{comp}.json"
+
+
+def edit_component(run: Path, key: str, change) -> None:
+    path = component_file(run, key)
+    item = json.loads(path.read_text(encoding="utf-8"))
+    change(item)
+    put(path, item)
+
+
+def validate(*level: str) -> tuple[int, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli("validate", *level)
+    return code, out.getvalue()
+
+
+def test_the_fixture_model_is_valid_at_every_level(run):
+    finished_model(run)
+    assert validate() == (0, "valid\n")
+    assert validate("--level", "global") == (0, "valid\n")
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        (lambda c: c.pop("inputs"), "inputs: must be a list"),
+        (lambda c: c.update(inputs=[], outputs=[]), "has no inputs and no outputs"),
+        (lambda c: c["outputs"][0].update(data=[]), "card: data must list"),
+        (lambda c: c["outputs"][0]["data"][0].pop("type"), "card: data field card_number"),
+        (lambda c: c["outputs"][0].update(to="nowhere"), "'nowhere' is not a component"),
+        (lambda c: c["inputs"][0].pop("from"), "card: from"),
+        (lambda c: c["outputs"].append(dict(c["outputs"][0])), "output card to stripe is listed twice"),
+    ],
+)
+def test_a_component_lists_its_inputs_and_outputs_with_their_data(run, change, expected):
+    finished_model(run)
+    edit_component(run, "web-app/booking-page", change)
+    code, out = validate()
+    assert code == 1 and expected in out
+
+
+def test_an_output_needs_the_matching_input_on_the_receiving_component(run):
+    finished_model(run)
+    edit_component(run, "booking-service/booking-store", lambda c: c.update(inputs=[]))
+    code, out = validate()
+    assert code == 1
+    assert "booking-controller output booking goes to booking-store" in out
+
+
+def test_an_input_needs_the_matching_output_on_the_sending_component(run):
+    finished_model(run)
+    edit_component(run, "booking-service/booking-controller", lambda c: c.update(outputs=[]))
+    code, out = validate()
+    assert code == 1
+    assert "booking-store input booking comes from booking-controller" in out
+
+
+def test_data_sent_and_received_must_have_the_same_structure(run):
+    finished_model(run)
+    edit_component(
+        run,
+        "booking-service/booking-store",
+        lambda c: c["inputs"][0].update(data=[{"name": "trip_id", "type": "integer"}]),
+    )
+    code, out = validate()
+    assert code == 1 and "booking: the data sent and the data received differ" in out
+
+
+def test_flows_between_containers_are_checked_at_global_integration(run, monkeypatch):
+    to_components(run, monkeypatch)
+    write_components(run)
+    edit_component(run, "booking-service/booking-controller", lambda c: c.update(inputs=[]))
+    assert validate() == (0, "valid\n")  # designers work per container
+    code, out = validate("--level", "global")
+    assert code == 1 and "booking-page output booking-request goes to booking-controller" in out
+    for comp in ("booking-page", "booking-controller", "booking-store"):
+        put(run / "audits" / "components" / f"{comp}.r1.json", {"target": comp, "round": 1, **PASS})
+    assert cli("advance") == 0
+    for cid in ("web-app", "booking-service"):
+        put(run / "integration" / f"{cid}.r1.json", {"target": cid, "round": 1, **PASS})
+    assert cli("advance") == 0 and phase(run) == "GLOBAL_INTEGRATION"
+    put(run / "integration" / "global.r1.json", {"target": "global", "round": 1, **PASS})
+    assert cli("advance") == 1 and phase(run) == "GLOBAL_INTEGRATION"
+
+
+def test_a_flow_may_name_the_interface_until_global_integration(run):
+    finished_model(run)
+
+    def via_interface(item):
+        item["outputs"][1]["to"] = "booking-api"
+
+    edit_component(run, "web-app/booking-page", via_interface)
+    edit_component(
+        run,
+        "booking-service/booking-controller",
+        lambda c: c["inputs"][0].update({"from": "booking-ui"}),
+    )
+    assert validate() == (0, "valid\n")
+    code, out = validate("--level", "global")
+    assert code == 1
+    assert "booking-request: to 'booking-api' is an interface; name the component" in out
+    assert "booking-request: from 'booking-ui' is an interface; name the component" in out
+
+
+def test_done_writes_the_model_json_with_descriptions_and_data(run, monkeypatch):
+    finished_model(run)
+    assert cli("render") == 0
+    model = json.loads((run / "architecture-model.json").read_text(encoding="utf-8"))
+    assert set(model) == {"context", "containers", "components"}
+    assert model["context"] == CONTEXT and model["containers"] == CONTAINERS
+    controller = model["components"]["booking-service"]["booking-controller"]
+    assert controller["responsibility"] == "r" and "_file" not in controller
+    assert controller["inputs"] == COMPONENTS["booking-service/booking-controller"]["inputs"]
+    assert controller["outputs"][0]["to"] == "booking-store"
+    assert set(model["components"]["web-app"]) == {"booking-page"}
+
+
+# ---------------------------------------------------------------- the HTML diagram
+
+
+def diagram_parts(page: str) -> tuple[list, dict]:
+    """The edges and help texts embedded in the page's script."""
+    script = page.split("<script>")[1]
+    edges = json.loads(script.split("const E=")[1].split(",H=")[0])
+    help_texts = json.loads(script.split(",H=")[1].split(";\n")[0])
+    return edges, help_texts
+
+
+def finished_model(run: Path) -> None:
+    put(run / "brief.json", BRIEF)
+    write_containers(run)
+    write_components(run)
+
+
+def test_the_diagram_has_a_description_on_every_container_component_and_outside_party(run):
+    finished_model(run)
+    page = c4_diagram.diagram(run)
+    _, help_texts = diagram_parts(page)
+    expected = {
+        "traveller",
+        "stripe",
+        "container:web-app",
+        "container:booking-service",
+        "booking-page",
+        "booking-controller",
+        "booking-store",
+    }
+    assert set(help_texts) == expected
+    assert page.count('class="qm"') == len(expected) and 'class="em"' not in page
+    assert help_texts["container:booking-service"]["parts"][0] == ["Responsibility", "Bookings."]
+
+
+def test_the_diagram_draws_calls_and_labels_cross_container_ones_with_their_interface(run):
+    finished_model(run)
+    edges, _ = diagram_parts(c4_diagram.diagram(run))
+    assert ["booking-api", "booking-page", "booking-controller"] in edges  # via the interface
+    assert ["stripe-js", "booking-page", "stripe"] in edges  # to an external provider
+    assert ["booking-ui", "traveller", "booking-page"] in edges  # a person using the UI
+    assert ["", "booking-controller", "booking-store"] in edges  # inside one container
+    assert len(edges) == 4
+
+
+def test_model_text_cannot_break_out_of_the_diagram(run):
+    finished_model(run)
+    doc = json.loads(json.dumps(CONTAINERS))
+    doc["containers"][1]["responsibility"] = "</script><b>x</b> {{EDGES}}"
+    doc["containers"][1]["name"] = "<i>Bookings</i>"
+    put(run / "model" / "containers.json", doc)
+    page = c4_diagram.diagram(run)
+    assert page.count("</script>") == 1 and "<b>x</b>" not in page
+    markup = page.split("<script>")[0]
+    assert "<i>Bookings</i>" not in markup and "&lt;i&gt;Bookings&lt;/i&gt;" in markup
+    _, help_texts = diagram_parts(page)
+    assert help_texts["container:booking-service"]["parts"][0][1] == "</script><b>x</b> {{EDGES}}"
+
+
+def test_a_finished_run_is_not_shell_guarded(run, monkeypatch):
+    approve(run, monkeypatch)
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "python -c \"open('.c4_design/trip/brief.json')\""},
+    }
+    assert denied(hook(event, monkeypatch))
+    assert cli("block", "stop here") == 0
+    assert hook(event, monkeypatch) is None
+
+
+# ---------------------------------------------------------------- hook: spawns
+
+
+def spawn(agent: str, lines: str, caller: str | None = None) -> dict:
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {"subagent_type": agent, "prompt": lines},
+    }
+    if caller:
+        event["agent_type"] = caller
+    return event
+
+
+def test_spawns_are_held_to_their_phase_spawner_and_task_lines(run, monkeypatch):
+    approve(run, monkeypatch)
+    ok = "C4_TASK: design-containers\nC4_TARGET: containers\nC4_RUN: x"
+    assert hook(spawn("c4-architect", ok), monkeypatch) is None
+    assert denied(hook(spawn("c4-architect", "design the containers please"), monkeypatch))
+    assert denied(
+        hook(
+            spawn("c4-component-designer", "C4_TASK: design-components\nC4_TARGET: web-app"),
+            monkeypatch,
+        )
+    )  # wrong phase
+    audit = "C4_TASK: audit-container\nC4_TARGET: web-app\nC4_ROUND: 1"
+    assert denied(
+        hook(spawn("c4-container-auditor", audit), monkeypatch)
+    )  # the coordinator may not
+    assert hook(spawn("c4-container-auditor", audit, caller="c4-architect"), monkeypatch) is None
+    assert denied(
+        hook(
+            spawn("c4-container-auditor", audit.replace("1", "3"), caller="c4-architect"),
+            monkeypatch,
+        )
+    )  # over the round cap
+    assert denied(
+        hook(
+            spawn(
+                "c4-container-auditor",
+                "C4_TASK: audit-container\nC4_TARGET: web-app",
+                caller="c4-architect",
+            ),
+            monkeypatch,
+        )
+    )  # no round
+    assert hook(spawn("Explore", "anything"), monkeypatch) is None
+
+
+# ---------------------------------------------------------------- hook: writes
+
+
+def write(path: Path, agent: str | None) -> dict:
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(path)},
+    }
+    if agent:
+        event["agent_type"] = agent
+    return event
+
+
+def test_each_agent_writes_only_its_own_files(run, monkeypatch):
+    approve(run, monkeypatch)
+    assert denied(hook(write(run / "model" / "containers.json", None), monkeypatch))
+    assert denied(hook(write(run / "brief.json", None), monkeypatch))  # frozen after intake
+    assert hook(write(run / "model" / "containers.json", "c4-architect"), monkeypatch) is None
+    assert denied(
+        hook(write(run / "audits" / "containers" / "web-app.r1.json", "c4-architect"), monkeypatch)
+    )
+    assert (
+        hook(
+            write(run / "audits" / "containers" / "web-app.r1.json", "c4-container-auditor"),
+            monkeypatch,
+        )
+        is None
+    )
+    assert denied(hook(write(run / "state.json", "c4-architect"), monkeypatch))
+    assert denied(hook(write(run.parent / "current", None), monkeypatch))
+    assert hook(write(run.parent.parent / "notes.md", None), monkeypatch) is None  # outside the run
+
+
+def test_the_next_component_waits_for_the_previous_audit(run, monkeypatch):
+    to_components(run, monkeypatch)
+    folder = run / "model" / "components" / "booking-service"
+    put(
+        folder / "booking-controller.json",
+        {"id": "booking-controller", "container": "booking-service"},
+    )
+    nxt = write(folder / "booking-store.json", "c4-component-designer")
+    assert denied(hook(nxt, monkeypatch))
+    assert (
+        hook(write(folder / "booking-controller.json", "c4-component-designer"), monkeypatch)
+        is None
+    )
+    put(
+        run / "audits" / "components" / "booking-controller.r1.json",
+        {"target": "booking-controller", "round": 1, **CRITICAL},
+    )
+    assert denied(hook(nxt, monkeypatch))  # finding without disposition
+    put(
+        run / "decisions" / "components" / "booking-controller.r1.json",
+        {
+            "round": 1,
+            "dispositions": [
+                {
+                    "review": "audits/components/booking-controller.r1.json",
+                    "finding": "F1",
+                    "decision": "ACCEPTED",
+                    "rationale": "fixed",
+                }
+            ],
+        },
+    )
+    assert hook(nxt, monkeypatch) is None
+    other = write(
+        run / "model" / "components" / "web-app" / "booking-page.json", "c4-component-designer"
+    )
+    assert hook(other, monkeypatch) is None  # containers are independent
+
+
+def test_shell_writes_into_the_run_are_denied(run, monkeypatch):
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "echo '{}' > .c4_design/trip/state.json"},
+    }
+    assert denied(hook(event, monkeypatch))
+    event["tool_input"]["command"] = "python3.12 -I c4_model.py advance"
+    assert hook(event, monkeypatch) is None
+    event["tool_input"]["command"] = "ls .c4_design/trip"
+    assert hook(event, monkeypatch) is None
+
+
+# ---------------------------------------------------------------- hook: stops
+
+
+def test_the_coordinator_cannot_stop_mid_run(run, monkeypatch):
+    assert hook({"hook_event_name": "Stop"}, monkeypatch) is None  # INTAKE waits for the human
+    approve(run, monkeypatch)
+    response = hook({"hook_event_name": "Stop"}, monkeypatch)
+    assert response["decision"] == "block" and "CONTAINERS" in response["reason"]
+    assert hook({"hook_event_name": "Stop", "stop_hook_active": True}, monkeypatch) is None
+    assert cli("block", "brief contradicts itself") == 0
+    assert hook({"hook_event_name": "Stop"}, monkeypatch) is None
+
+
+def test_an_agent_cannot_finish_without_its_output(run, monkeypatch, tmp_path):
+    approve(run, monkeypatch)
+    write_containers(run)
+    transcript = tmp_path / "agent.jsonl"
+    prompt = "C4_TASK: audit-container\nC4_TARGET: web-app\nC4_ROUND: 1\nC4_RUN: x"
+    transcript.write_text(
+        json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n"
+    )
+    event = {
+        "hook_event_name": "SubagentStop",
+        "agent_type": "c4-container-auditor",
+        "agent_transcript_path": str(transcript),
+    }
+    assert hook(event, monkeypatch)["decision"] == "block"
+    put(
+        run / "audits" / "containers" / "web-app.r1.json", {"target": "web-app", "round": 1, **PASS}
+    )
+    assert hook(event, monkeypatch) is None
+
+
+def test_the_architect_cannot_finish_before_the_container_review_closes(run, monkeypatch, tmp_path):
+    approve(run, monkeypatch)
+    write_containers(run)
+    transcript = tmp_path / "architect.jsonl"
+    prompt = "C4_TASK: design-containers\nC4_TARGET: containers\nC4_RUN: x"
+    transcript.write_text(
+        json.dumps({"message": {"content": [{"type": "text", "text": prompt}]}}) + "\n"
+    )
+    event = {
+        "hook_event_name": "SubagentStop",
+        "agent_type": "c4-architect",
+        "agent_transcript_path": str(transcript),
+    }
+    response = hook(event, monkeypatch)
+    assert response["decision"] == "block" and "round 1 review missing" in response["reason"]
+
+
+def test_nothing_is_enforced_without_an_active_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    assert hook({"hook_event_name": "Stop"}, monkeypatch) is None
+    assert hook(write(tmp_path / ".c4_design" / "x" / "state.json", None), monkeypatch) is None
+
+
+def test_the_coordinator_may_wait_while_agents_run_in_the_background(run, monkeypatch):
+    approve(run, monkeypatch)
+    event = {"hook_event_name": "Stop", "background_tasks": [{"id": "a1", "status": "running"}]}
+    assert hook(event, monkeypatch) is None
+    event["background_tasks"] = []
+    assert hook(event, monkeypatch)["decision"] == "block"
+
+
+# ---------------------------------------------------------------- escalations
+
+
+def close_components_with_escalation(run: Path) -> None:
+    write_components(run)
+    for comp in ("booking-page", "booking-controller", "booking-store"):
+        put(run / "audits" / "components" / f"{comp}.r1.json", {"target": comp, "round": 1, **PASS})
+    put(
+        run / "audits" / "components" / "booking-controller.r1.json",
+        {"target": "booking-controller", "round": 1, **CRITICAL},
+    )
+    put(
+        run / "decisions" / "components" / "booking-controller.r1.json",
+        {
+            "round": 1,
+            "dispositions": [
+                {
+                    "review": "audits/components/booking-controller.r1.json",
+                    "finding": "F1",
+                    "decision": "PARTIAL",
+                    "rationale": "needs an interface change",
+                    "change": "x",
+                    "escalate": "architect",
+                }
+            ],
+        },
+    )
+
+
+def test_an_escalation_holds_the_phase_until_the_architect_decides_it(run, monkeypatch):
+    to_components(run, monkeypatch)
+    close_components_with_escalation(run)
+    gaps = c4_model.gate(run, "COMPONENTS")
+    assert gaps and "resolve-escalations" in gaps[0]
+    lines = "C4_TASK: resolve-escalations\nC4_TARGET: escalations\nC4_RUN: x"
+    assert hook(spawn("c4-architect", lines), monkeypatch) is None
+    assert hook(write(run / "model" / "containers.json", "c4-architect"), monkeypatch) is None
+    put(run / "decisions" / "escalations.components.json", {"dispositions": []})
+    assert any("no decision on escalation" in g for g in c4_model.gate(run, "COMPONENTS"))
+    decision = {"decisions": "decisions/components/booking-controller.r1.json", "finding": "F1"}
+    put(
+        run / "decisions" / "escalations.components.json",
+        {"dispositions": [{**decision, "decision": "MAYBE", "rationale": "r"}]},
+    )
+    assert any("must be one of" in g for g in c4_model.gate(run, "COMPONENTS"))
+    put(
+        run / "decisions" / "escalations.components.json",
+        {"dispositions": [{**decision, "decision": "ACCEPTED", "rationale": "r"}]},
+    )
+    assert cli("advance") == 0
+
+
+def test_escalations_are_not_resolved_outside_their_phases(run, monkeypatch):
+    approve(run, monkeypatch)
+    lines = "C4_TASK: resolve-escalations\nC4_TARGET: escalations\nC4_RUN: x"
+    assert denied(hook(spawn("c4-architect", lines), monkeypatch))  # CONTAINERS
+    assert denied(
+        hook(write(run / "decisions" / "escalations.containers.json", "c4-architect"), monkeypatch)
+    )
+
+
+# ---------------------------------------------------------------- messages, --run, render
+
+
+def test_a_missing_decisions_file_is_named_with_its_folder(run, monkeypatch):
+    to_components(run, monkeypatch)
+    write_components(run)
+    for comp in ("booking-page", "booking-controller", "booking-store"):
+        put(run / "audits" / "components" / f"{comp}.r1.json", {"target": comp, "round": 1, **PASS})
+    assert cli("advance") == 0
+    put(run / "integration" / "web-app.r1.json", {"target": "web-app", "round": 1, **CRITICAL})
+    gaps = c4_model.stage_gaps(run, c4_model.integration_stage(run, "web-app"))
+    assert gaps == ["web-app integration: missing decisions/integration/web-app.r1.json"]
+
+
+def test_the_run_option_finds_the_run_from_another_folder(run, tmp_path, monkeypatch, capsys):
+    put(run / "brief.json", BRIEF)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(elsewhere))
+    assert cli("validate", "--level", "brief") == 2
+    assert cli("--run", str(run), "validate", "--level", "brief") == 0
+    assert "valid" in capsys.readouterr().out
+
+
+def test_the_container_diagram_shortens_long_technology_text(run, monkeypatch):
+    put(run / "brief.json", BRIEF)
+    write_containers(run)
+    doc = json.loads(json.dumps(CONTAINERS))
+    doc["containers"][1]["technology"] = "FastAPI service " * 10
+    put(run / "model" / "containers.json", doc)
+    diagram = "\n".join(c4_model.render(run).split("```mermaid")[1:2])
+    assert "FastAPI service " * 3 not in diagram and "…" in diagram

@@ -1,0 +1,54 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}}</title>
+<style>
+:root{--bg:#f7f7f4;--panel:#fff;--ink:#22252a;--mute:#646a73;--line:#d7d9dc;--edge:#7a5cc0;--k0:#2c6fb3;--k1:#2f7d4f;--k2:#b26a00;--k3:#a13ca1;--k4:#0b7f83;--k5:#b23b3b;--ext:#6b6f76}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#17191c;--panel:#212429;--ink:#e8e9eb;--mute:#a2a7ae;--line:#3a3e45;--edge:#a98bf0;--k0:#6fb0ec;--k1:#62c088;--k2:#e0a03c;--k3:#d98ad9;--k4:#4cc9cd;--k5:#ec7a7a;--ext:#a2a7ae}}
+:root[data-theme=dark]{--bg:#17191c;--panel:#212429;--ink:#e8e9eb;--mute:#a2a7ae;--line:#3a3e45;--edge:#a98bf0;--k0:#6fb0ec;--k1:#62c088;--k2:#e0a03c;--k3:#d98ad9;--k4:#4cc9cd;--k5:#ec7a7a;--ext:#a2a7ae}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,Segoe UI,sans-serif}
+header{padding:20px 24px 8px;max-width:1500px;margin:auto}h1{font-size:22px;margin:0 0 6px}header p{margin:4px 0;color:var(--mute);max-width:95ch}
+.brief{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--mute);columns:2 420px}.brief li{margin:0 0 2px;break-inside:avoid}.brief b{color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 0;font-size:12px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.ctrl{margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap}.ctrl input{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);min-width:260px;max-width:100%}
+main{position:relative;max-width:1500px;margin:auto;padding:12px 24px 40px}svg#edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.comp{border:1px solid var(--line);border-top:4px solid var(--c,var(--ext));border-radius:10px;padding:10px 12px 12px;margin:0 0 26px;background:color-mix(in srgb,var(--panel) 45%,transparent)}
+.head{position:relative;padding-right:34px;margin:0 0 8px}.comp h2{font-size:15px;margin:0;letter-spacing:.02em}.cid{font:600 11px ui-monospace,Consolas,monospace;color:var(--c,var(--mute));margin-left:6px}.ctech{margin:2px 0 0;font-size:12px;color:var(--mute)}
+.head .qm{top:0;right:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;align-items:start}
+.unit{position:relative;z-index:3;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:7px;padding:8px 10px;cursor:pointer}.unit.hot{outline:2px solid var(--edge)}.unit.frozen{outline-width:3px;box-shadow:0 0 0 3px color-mix(in srgb,var(--edge) 28%,transparent)}.unit.dim{opacity:.35}
+.qm{position:absolute;top:6px;right:6px;z-index:4;width:22px;height:22px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--ink);font:700 12px/1 system-ui,sans-serif;cursor:pointer}.qm:hover,.qm:focus-visible{border-color:var(--edge);color:var(--edge)}
+.unit h3{margin:0;font-size:13.5px;padding-right:26px}.id{font:600 11px ui-monospace,Consolas,monospace;color:var(--c)}.tech{font-size:12px;color:var(--mute);margin:3px 0 4px}.impl,.serves,.adj{font-size:11.5px;margin:0 0 3px}.adj,.serves{color:var(--mute)}.hide{display:none}
+dialog#help{max-width:640px;width:calc(100% - 32px);max-height:min(80vh,760px);border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:18px 20px}dialog#help::backdrop{background:rgba(0,0,0,.45)}
+#help h2{margin:2px 28px 2px 0;font-size:17px}#helpKind{font:600 11px ui-monospace,Consolas,monospace;color:var(--edge)}#help h4{margin:12px 0 3px;font-size:12.5px;color:var(--mute)}#help p{margin:0;font-size:14px;line-height:1.55;white-space:pre-line}
+#helpClose{position:absolute;top:10px;right:10px;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--mute);font-size:18px;cursor:pointer}
+@media(max-width:640px){header,main{padding-left:16px;padding-right:16px}svg#edges{display:none}}
+</style></head><body><header><h1>{{TITLE}}</h1>
+<p>{{DESCRIPTION}} {{SUMMARY}}</p>
+<p>Hover a block to show its connections as purple lines, with arrows for direction. A line between containers is labelled with the interface it goes through; lines inside a container are unlabelled. Click a block to freeze the selection, then click it again, click empty space or press Esc to release it. The <b>?</b> on a block or a container shows its description.</p>
+<ul class="brief">{{BRIEF}}</ul>
+<div class="legend">{{LEGEND}}</div><div class="ctrl"><input id="q" placeholder="Find a component, interface or id" aria-label="Find a component, interface or id"></div></header>
+<main id="m"><svg id="edges" aria-hidden="true"></svg>{{SECTIONS}}</main>
+<dialog id="help" aria-labelledby="helpTitle"><button id="helpClose" type="button" aria-label="Close">×</button><span id="helpKind"></span><h2 id="helpTitle"></h2><div id="helpBody"></div></dialog>
+<script>
+const E={{EDGES}},H={{HELP}};
+const m=document.getElementById('m'),svg=document.getElementById('edges'),U=[...document.querySelectorAll('.unit')];
+let frozen=null,hovered=null;
+const out=u=>(u.dataset.adj||'').split(' ').filter(Boolean);
+function links(u){const r=[];for(const id of out(u)){const t=document.getElementById(id);if(t)r.push([u,t,false])}
+for(const x of U){if(x!==u&&out(x).includes(u.id)){const hit=r.find(l=>l[1]===x);if(hit)hit[2]=true;else r.push([x,u,false])}}return r}
+function border(a,b,box){const dx=b.x-a.x,dy=b.y-a.y;if(!dx&&!dy)return a;const s=Math.min(dx?(box.width/2)/Math.abs(dx):1e9,dy?(box.height/2)/Math.abs(dy):1e9);return{x:a.x+dx*s,y:a.y+dy*s}}
+function draw(){const b=m.getBoundingClientRect();svg.setAttribute('viewBox',`0 0 ${b.width} ${b.height}`);svg.innerHTML='<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--edge)"/></marker></defs>';
+const active=frozen||hovered;U.forEach(x=>x.classList.remove('dim','hot','frozen'));if(!active||active.classList.contains('hide'))return;
+const near=new Set([active]);for(const[f,t,two]of links(active)){near.add(f);near.add(t);if(f.classList.contains('hide')||t.classList.contains('hide'))continue;
+const r=f.getBoundingClientRect(),q=t.getBoundingClientRect(),c1={x:r.left+r.width/2-b.left,y:r.top+r.height/2-b.top},c2={x:q.left+q.width/2-b.left,y:q.top+q.height/2-b.top},p1=border(c1,c2,r),p2=border(c2,c1,q),my=(p1.y+p2.y)/2;
+const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',`M${p1.x} ${p1.y} C${p1.x} ${my},${p2.x} ${my},${p2.x} ${p2.y}`);p.setAttribute('fill','none');p.setAttribute('stroke','var(--edge)');p.setAttribute('stroke-width','1.8');p.setAttribute('marker-end','url(#ah)');if(two)p.setAttribute('marker-start','url(#ah)');svg.appendChild(p);
+const names=[...new Set(E.filter(([n,a,c])=>n&&((a===f.id&&c===t.id)||(a===t.id&&c===f.id))).map(e=>e[0]))].join(', ');if(names){const n=document.createElementNS('http://www.w3.org/2000/svg','text');n.setAttribute('x',(p1.x+p2.x)/2+4);n.setAttribute('y',my-3);n.setAttribute('fill','var(--edge)');n.setAttribute('font-size','11');n.setAttribute('font-weight','700');n.setAttribute('paint-order','stroke');n.setAttribute('stroke','var(--bg)');n.setAttribute('stroke-width','3');n.textContent=names;svg.appendChild(n)}}
+U.forEach(x=>{x.classList.toggle('dim',!near.has(x));x.classList.toggle('hot',x===active)});if(frozen)frozen.classList.add('frozen')}
+addEventListener('resize',draw);addEventListener('load',draw);
+document.getElementById('q').oninput=e=>{const v=e.target.value.trim().toLowerCase();U.forEach(u=>u.classList.toggle('hide',!!v&&!u.textContent.toLowerCase().includes(v)));document.querySelectorAll('.comp').forEach(c=>c.classList.toggle('hide',!!v&&!c.querySelector('.unit:not(.hide)')&&!c.querySelector('.head').textContent.toLowerCase().includes(v)));draw()};
+U.forEach(u=>{u.onmouseenter=()=>{hovered=u;if(!frozen)draw()};u.onmouseleave=()=>{hovered=null;if(!frozen)draw()};u.onclick=e=>{if(e.target.closest('.qm'))return;frozen=frozen===u?null:u;draw();e.stopPropagation()}});
+document.addEventListener('click',e=>{if(frozen&&!e.target.closest('.unit')&&!e.target.closest('.ctrl')&&!e.target.closest('dialog')){frozen=null;draw()}});
+const dlg=document.getElementById('help');
+function showHelp(id){const h=H[id];if(!h)return;document.getElementById('helpKind').textContent=h.kind+' · '+id.replace('container:','');document.getElementById('helpTitle').textContent=h.title;const body=document.getElementById('helpBody');body.innerHTML='';for(const[head,text]of h.parts){const t=document.createElement('h4');t.textContent=head;body.appendChild(t);if(text){const p=document.createElement('p');p.textContent=text;body.appendChild(p)}}dlg.showModal()}
+document.querySelectorAll('.qm').forEach(b=>b.onclick=e=>{e.stopPropagation();showHelp(b.dataset.u)});
+document.getElementById('helpClose').onclick=()=>dlg.close();dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dlg.open&&frozen){frozen=null;draw()}});
+</script></body></html>

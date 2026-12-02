@@ -14,6 +14,7 @@ Claude Code folder and wires the hooks.
 | Skill | What it does | Starts when |
 |---|---|---|
 | [distilling-goals](skills/distilling-goals/SKILL.md) | Questions feature wishes or a product brief down to fundamental goals, hard constraints and architecture choices, from two independent drafts merged and audited. Writes `goal_model.json` and `brief.json`. | You ask for the real goals behind an idea or brief. |
+| [designing-c4-architecture](skills/designing-c4-architecture/SKILL.md) | Designs a system's architecture at the C4 container and component levels from its goals, constraints and architecture choices, with every container, component and integration reviewed by an independent agent. Its hooks enforce the phase gates. Writes `architecture.md`, `architecture.html` and `architecture-model.json`. How it works, for any reader: [docs/designing-c4-architecture-explained.html](docs/designing-c4-architecture-explained.html). | You ask for a system's architecture to be designed from its goals and constraints. |
 | [human-semantic-first](skills/human-semantic-first/SKILL.md) | Writes, revises or reviews a development contract, spec or plan so its meaning survives an independent reading. Only an independent reconstruction can declare it ready. | You write, patch, review or call ready a contract for a coding agent. |
 | [select-algorithm](skills/select-algorithm/SKILL.md) | Splits a behaviour into ranked needs, classifies each against a bundled algorithms ontology, and decides each with independent judges, writing a decision record. Runs the bundled `dsa_selection` tool. | A defined behaviour needs algorithms, data structures or agentic methods chosen, with libraries. |
 | [code-commander](skills/code-commander/SKILL.md) | Drives one contract, or one phase of it, to its exit gate: proofs before code, implementation, diagnosis of failed proofs, and a fresh completion audit. | You say "Implement `<contract>` [phase `<id>`]". |
@@ -31,13 +32,14 @@ pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its 
 | Agent | Used by |
 |---|---|
 | `goal-drafter`, `goal-model-auditor` | distilling-goals |
+| `c4-architect`, `c4-container-auditor`, `c4-component-designer`, `c4-component-auditor`, `c4-container-integrator`, `c4-global-integrator` | designing-c4-architecture |
 | `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor` | code-commander |
 | `icaa-auditor` | master-coder-ICAA |
 
 ## How the skills fit together
 
 1. **distilling-goals** turns an idea into goals and constraints (`brief.json`).
-2. You design the architecture from that brief, with any method you like.
+2. **designing-c4-architecture** designs the containers and components from those goals and constraints, or you use any method you like.
 3. **human-semantic-first** governs writing the development contract.
 4. **select-algorithm** chooses the algorithm and library for each need and records the decision in the contract.
 5. **code-commander** implements the contract; its implementer writes code through **master-coder-ICAA**.
@@ -90,6 +92,13 @@ installer fills the hook and interpreter paths into the installed agent files.
 ## Using the skills
 
 - **distilling-goals**: give it the idea text. Its checker, `scripts/goal_model.py`, needs only Python 3.
+- **designing-c4-architecture**: give it the goals, constraints and any architecture choices, then
+  reply `approve brief` once the brief it shows you is right; that is the only sign-off, and the
+  rest runs on its own. Its gates are hooks declared in its own `SKILL.md`, so they need no
+  settings entry and are active only while the skill runs. Scripts need only the Python 3 standard
+  library. It keeps each run in `<project>/.c4_design/<run-id>/`. The installed skill and its agents
+  name the install folder by absolute path, so after a `--project` install each teammate runs the
+  install rather than committing the installed files.
 - **human-semantic-first**: use it whenever a contract or plan is written or revised.
 - **select-algorithm**: the first run creates a venv inside the installed skill's `dsa_selection/`
   folder (the SKILL.md gives the commands for macOS, Linux and Windows). The ontology snapshot ships
@@ -114,6 +123,7 @@ The hooks run from `code_army/hooks/` through one dispatcher, `global_hooks.py`.
 ```bash
 cd hooks && python -m pytest tests -p no:cacheprovider
 python -m pytest skills/distilling-goals/tests
+python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
 cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
 ```
 
