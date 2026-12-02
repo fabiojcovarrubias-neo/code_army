@@ -129,4 +129,5 @@ outside a git checkout.
 
 ## License
 
-No repository-wide license yet. The pstack-derived skills carry their own MIT license files.
+MIT. See [LICENSE](LICENSE). The three adapted supporting skills keep their upstream MIT license
+files.
