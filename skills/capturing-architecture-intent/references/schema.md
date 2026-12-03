@@ -36,6 +36,8 @@
   fenced block. A message typed while a window question is pending is headed
   `## H<n>: message while Q<m> was pending (not its answer …)`: it is logged, but the question
   still waits for its window.
+- **Confirmation answers:** in CONFIRMATION, a reply is headed
+  `## H<n>: answer to Q<m> (about GQ2)`, where `GQ<n>` is the GCHS file's open question `Q<n>`.
 - **Lookups** are `## L<n> (about R1)` sections: facts, not the human's words, each with its
   source.
 - **Citations:** cite the idea as `[idea]`, a message as `[H<n>]` and a lookup as `[L<n>]`. A

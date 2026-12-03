@@ -38,9 +38,11 @@ from pathlib import Path
 
 ROOT = ".specs/architecture"
 POINTER = ".intent_current"
-PHASES = ("INTAKE", "EVALUATION", "GRILLING", "DESCRIPTION", "GCHS", "DONE")
+PHASES = ("INTAKE", "EVALUATION", "GRILLING", "DESCRIPTION", "GCHS", "CONFIRMATION", "DONE")
 STOPPABLE = frozenset({"INTAKE", "DONE", "BLOCKED"})
-LOGGED_PHASES = frozenset({"EVALUATION", "GRILLING", "DESCRIPTION", "GCHS"})
+LOGGED_PHASES = frozenset({"EVALUATION", "GRILLING", "DESCRIPTION", "GCHS", "CONFIRMATION"})
+QUESTION_PHASES = frozenset({"GRILLING", "CONFIRMATION"})  # phases where questions are asked
+CONFIRM_CAP = 3  # times the GCHS open questions go back to the human
 ROUND_CAP = 10  # author-auditor and evaluator-auditor rounds
 DEFAULT_EVERY = 3  # human messages between re-evaluations
 IDEA = "idea.md"
@@ -268,7 +270,7 @@ def record_choice(run: Path, question: str, answer: str) -> str:
     """Log the human's reply to the pending question given in the question window."""
     data = state(run)
     pending = data.get("pending")
-    if data["phase"] != "GRILLING" or not pending or normalise(question) != normalise(
+    if data["phase"] not in QUESTION_PHASES or not pending or normalise(question) != normalise(
             pending["text"]):
         return "the question window did not carry the pending question; nothing was recorded"
     return record_prompt(run, answer, via="the question window") or ""
@@ -285,8 +287,12 @@ def record_prompt(run: Path, prompt: str, via: str = "") -> str | None:
     if phase not in LOGGED_PHASES:
         return None
     pending = data.get("pending")
-    if phase == "GRILLING" and normalise(prompt).rstrip(".!") == END_QUESTIONS:
-        data.update(ended_by_human=True, pending=None)
+    if phase in QUESTION_PHASES and normalise(prompt).rstrip(".!") == END_QUESTIONS:
+        if phase == "GRILLING":
+            data["ended_by_human"] = True
+        else:
+            data["confirm"]["ended"] = True
+        data["pending"] = None
         _append(run, RESPONSES, "\n## The human ended the questions\n\n" + _fenced(prompt) + "\n")
         write_state(run, data)
         return "the human ended the questions; run `intent_run.py advance`"
@@ -309,9 +315,14 @@ def record_prompt(run: Path, prompt: str, via: str = "") -> str | None:
     else:
         head = f"\n## {hid}: message in phase {phase}, no question pending\n\n**Verbatim:**\n\n"
     _append(run, RESPONSES, head + _fenced(prompt) + "\n")
+    if pending and phase == "CONFIRMATION":
+        answered = data["confirm"]["answered"]
+        answered += [i for i in pending["about"] if i not in answered]
     data["pending"] = None
     write_state(run, data)
-    if phase == "GRILLING":
+    if phase == "CONFIRMATION":
+        after = "ask the next open GCHS question with `intent_run.py ask`, or run `advance`"
+    elif phase == "GRILLING":
         after = (
             "re-evaluation is due: run `intent_run.py eval-round` and start both evaluators"
             if answers_since(data) >= data["every"]
@@ -613,6 +624,14 @@ def reopen_description(run: Path) -> tuple[bool, str]:
         return False, "both gchs reviews of the latest round must finish first"
     if not description_findings(run):
         return False, "no critical or major gchs finding targets the description"
+    cycle = archive_gchs(run, data)
+    write_state(run, data)
+    return True, (f"GCHS archived to superseded/cycle{cycle}; phase DESCRIPTION. Start "
+                  "intent-description-author with the next round")
+
+
+def archive_gchs(run: Path, data: dict) -> int:
+    """Move this GCHS cycle's files aside and send the run back to DESCRIPTION; `data` is updated."""
     cycle = data.get("cycles", 0) + 1
     archive = run / "superseded" / f"cycle{cycle}"
     archive.mkdir(parents=True)
@@ -625,9 +644,46 @@ def reopen_description(run: Path) -> tuple[bool, str]:
     for name in ("gchs-author", *GCHS_REVIEWERS):
         spawned.pop(name, None)
     data.update(phase="DESCRIPTION", cycles=cycle, reopen=f"superseded/cycle{cycle}/reviews")
-    write_state(run, data)
-    return True, (f"GCHS archived to superseded/cycle{cycle}; phase DESCRIPTION. Start "
-                  "intent-description-author with the next round")
+    return cycle
+
+
+# ---------------------------------------------------------------- confirmation
+
+
+def gchs_open_questions(run: Path) -> dict[str, str]:
+    """The current goal model's open questions, as `GQ<n>` ids for the confirmation phase."""
+    model = load(run / GCHS_DIR / "goal_model.json")
+    return {f"G{q['id']}": q["question"] for q in model.get("open_questions", [])
+            if isinstance(q, dict) and _text(q.get("question"))}
+
+
+def confirm_state(data: dict) -> dict:
+    return data.setdefault("confirm", {"open": {}, "answered": [], "ended": False, "cycles": 0})
+
+
+def unasked(data: dict) -> dict[str, str]:
+    confirm = confirm_state(data)
+    return {k: v for k, v in confirm["open"].items() if k not in confirm["answered"]}
+
+
+def leave_gchs(run: Path, data: dict) -> str:
+    """Where a closed GCHS goes: its open questions back to the human, or DONE."""
+    confirm = confirm_state(data)
+    open_now = gchs_open_questions(run)
+    if open_now and not confirm["ended"] and confirm["cycles"] < CONFIRM_CAP:
+        confirm.update(open=open_now, answered=[])
+        return "CONFIRMATION"
+    return "DONE"
+
+
+def leave_confirmation(run: Path, data: dict) -> str:
+    """Answers go back through the description and GCHS; with none, the run is done."""
+    confirm = confirm_state(data)
+    if not confirm["answered"]:
+        return "DONE"
+    confirm["cycles"] += 1
+    archive_gchs(run, data)
+    return "DESCRIPTION"
 
 
 # ---------------------------------------------------------------- spawn order
@@ -752,6 +808,12 @@ def gate(run: Path, phase: str) -> list[str]:
     if phase == "GCHS":
         errors = gchs_gaps(run)
         return errors or closure_gaps(run, GCHS_REVIEWERS, digest(run / GCHS_MD), "gchs")
+    if phase == "CONFIRMATION":
+        if data.get("pending"):
+            return [f"{data['pending']['id']} is waiting for the human's answer"]
+        if confirm_state(data)["ended"]:
+            return []
+        return [f"{gid} is not yet put to the human: {text}" for gid, text in unasked(data).items()]
     return [f"phase {phase} has no exit"]
 
 
@@ -774,7 +836,12 @@ def advance(run: Path) -> tuple[bool, str]:
         )
     if phase == "DESCRIPTION":
         data["reopen"] = None
-    data["phase"] = PHASES[PHASES.index(phase) + 1]
+    if phase == "GCHS":
+        data["phase"] = leave_gchs(run, data)
+    elif phase == "CONFIRMATION":
+        data["phase"] = leave_confirmation(run, data)
+    else:
+        data["phase"] = PHASES[PHASES.index(phase) + 1]
     write_state(run, data)
     return True, f"{phase} -> {data['phase']}"
 
@@ -842,19 +909,30 @@ def pause(run: Path, reason: str) -> tuple[bool, str]:
     return True, "paused; the human's next message resumes the run"
 
 
-def ask(run: Path, about: str, text: str, typed: bool = False) -> tuple[bool, str]:
-    data = state(run)
+def askable(run: Path, data: dict) -> tuple[str, dict[str, str]]:
+    """Why no question may be asked now (empty when one may), and the ids it may cite."""
+    if data["phase"] == "CONFIRMATION":
+        if confirm_state(data)["ended"]:
+            return "the human ended the questions", {}
+        return "", unasked(data)
     if data["phase"] != "GRILLING" or data.get("ended_by_human"):
-        return False, "questions are asked only in GRILLING, before the human ends them"
-    if data.get("pending"):
-        return False, f"{data['pending']['id']} is still waiting for the human's answer"
+        return "questions are asked only in GRILLING and CONFIRMATION, before the human ends them", {}
     record = latest_round(data)
     if round_gaps(run, record):
-        return False, f"round {record['round']} is still open; wait for both evaluators"
+        return f"round {record['round']} is still open; wait for both evaluators", {}
     if answers_since(data) >= data["every"]:
-        return False, "re-evaluation is due; run `intent_run.py eval-round` first"
+        return "re-evaluation is due; run `intent_run.py eval-round` first", {}
+    return "", open_uncertainties(run, record)
+
+
+def ask(run: Path, about: str, text: str, typed: bool = False) -> tuple[bool, str]:
+    data = state(run)
+    if data.get("pending"):
+        return False, f"{data['pending']['id']} is still waiting for the human's answer"
+    refusal, still = askable(run, data)
+    if refusal:
+        return False, refusal
     ids = [i.strip() for i in about.split(",") if i.strip()]
-    still = open_uncertainties(run, record)
     unknown = [i for i in ids if i not in still]
     if not ids or unknown or not text.strip():
         return False, (f"cite open uncertainties ({', '.join(still) or 'none'}) and give the "
@@ -885,6 +963,9 @@ def print_status(run: Path) -> int:
         if not round_gaps(run, record):
             for uid, text in open_uncertainties(run, record).items():
                 print(f"- open {uid}: {text}")
+    if phase == "CONFIRMATION":
+        for gid, text in unasked(data).items():
+            print(f"- open {gid}: {text}")
     if data.get("reopen"):
         print(f"- reopened: the description author must address {data['reopen']}")
     gaps = gate(run, phase)

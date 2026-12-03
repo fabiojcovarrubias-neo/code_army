@@ -897,7 +897,9 @@ def test_gchs_closes_on_both_reviews_clean_for_the_current_file(project, monkeyp
     put_review(project, "gchs-auditor", 2, sha2, ["minor"])
     code, out = cli("advance")
     assert code == 0, out
-    assert state(project)["phase"] == "DONE"
+    assert state(project)["phase"] == "CONFIRMATION"  # GOAL_MODEL still has an open question
+    say("end questions", monkeypatch)
+    assert cli("advance")[0] == 0 and state(project)["phase"] == "DONE"
     assert hook({"hook_event_name": "Stop"}, monkeypatch) is None
 
 
@@ -948,6 +950,108 @@ def test_gchs_reviews_need_a_target(project, monkeypatch):
         (run / "reviews" / f"{name}.r1.json").write_text(
             json.dumps(review(1, sha, ["minor"])), "utf-8")  # findings without target
     assert cli("advance")[0] == 1
+
+
+def close_gchs(project: Path, monkeypatch, model: dict = GOAL_MODEL) -> tuple[Path, int, str]:
+    """A run whose GCHS file is clean; returns (run, exit code of `advance`, its output)."""
+    run = to_gchs(project, monkeypatch)
+    sha = write_gchs(project, run, model)
+    put_review(project, "gchs-evaluator", 1, sha, [])
+    put_review(project, "gchs-auditor", 1, sha, [])
+    code, out = cli("advance")
+    return run, code, out
+
+
+def test_a_clean_gchs_with_open_questions_goes_to_confirmation(project, monkeypatch):
+    run, code, out = close_gchs(project, monkeypatch)
+    assert code == 0 and "CONFIRMATION" in out
+    assert state(project)["phase"] == "CONFIRMATION"
+    code, out = cli("status")
+    assert "GQ1" in out and "Peak hours?" in out
+    assert cli("advance")[0] == 1  # GQ1 not yet put to the human
+
+
+def test_a_clean_gchs_without_open_questions_is_done(project, monkeypatch):
+    _, code, out = close_gchs(project, monkeypatch, dict(GOAL_MODEL, open_questions=[]))
+    assert code == 0 and state(project)["phase"] == "DONE"
+
+
+def test_confirmation_asks_only_open_gchs_questions(project, monkeypatch):
+    close_gchs(project, monkeypatch)
+    assert cli("ask", "--about", "B1", "Anything?")[0] == 1
+    assert cli("ask", "--about", "GQ9", "Anything?")[0] == 1
+    assert cli("ask", "--about", "GQ1", "When are the peak hours?")[0] == 0
+
+
+def test_a_confirmation_answer_reopens_the_description(project, monkeypatch, tmp_path):
+    run, _, _ = close_gchs(project, monkeypatch)
+    cli("ask", "--about", "GQ1", "When are the peak hours?")
+    event = shell("ls")
+    event["transcript_path"] = transcript(tmp_path, "c", window_records(
+        "When are the peak hours?", "Weekday evenings", "toolu_c", "2999-01-01T00:00:00.000Z"))
+    hook(event, monkeypatch)  # the window answer is logged
+    assert "Weekday evenings" in responses(project)
+    assert state(project)["confirm"]["answered"] == ["GQ1"]
+    code, out = cli("advance")
+    assert code == 0 and "DESCRIPTION" in out
+    data = state(project)
+    assert data["phase"] == "DESCRIPTION" and data["reopen"] and data["confirm"]["cycles"] == 1
+    assert (run / "superseded" / "cycle1" / "gchs" / "goal_model.json").is_file()
+    author = "intent-description-author"
+    assert hook(spawn(author, "write-description", 2, run), monkeypatch) is None
+
+
+def test_ending_the_confirmation_questions_finishes_the_run(project, monkeypatch):
+    close_gchs(project, monkeypatch)
+    say("end questions", monkeypatch)
+    code, out = cli("advance")
+    assert code == 0 and state(project)["phase"] == "DONE"
+    assert "ended the questions" in responses(project)
+
+
+def test_confirmation_stops_after_its_cycle_cap(project, monkeypatch):
+    run, _, _ = close_gchs(project, monkeypatch)
+    data = state(project)
+    data["confirm"]["cycles"] = intent_run.CONFIRM_CAP
+    data["phase"] = "GCHS"
+    (run / "state.json").write_text(json.dumps(data), encoding="utf-8")
+    code, out = cli("advance")
+    assert code == 0 and state(project)["phase"] == "DONE"
+
+
+def test_after_the_human_ended_confirmation_a_later_gchs_is_not_asked_again(
+        project, monkeypatch):
+    run, _, _ = close_gchs(project, monkeypatch)
+    data = state(project)
+    data["confirm"]["ended"] = True
+    data["phase"] = "GCHS"
+    (run / "state.json").write_text(json.dumps(data), encoding="utf-8")
+    assert cli("advance")[0] == 0 and state(project)["phase"] == "DONE"
+
+
+def test_an_answered_gchs_question_is_not_asked_again(project, monkeypatch):
+    two = dict(GOAL_MODEL, open_questions=[
+        {"id": "Q1", "question": "Peak hours?", "alternatives": ["a", "b"], "affects": ["F1"]},
+        {"id": "Q2", "question": "Seasonal items?", "alternatives": ["a", "b"], "affects": []}])
+    close_gchs(project, monkeypatch, two)
+    cli("ask", "--typed", "--about", "GQ1", "Peak hours?")
+    say("Weekday evenings", monkeypatch)
+    assert cli("ask", "--about", "GQ1", "Peak hours, again?")[0] == 1
+    assert cli("ask", "--about", "GQ2", "Seasonal items?")[0] == 0
+
+
+def test_stop_in_confirmation_needs_a_question_or_a_pause(project, monkeypatch):
+    close_gchs(project, monkeypatch)
+    assert blocked(hook({"hook_event_name": "Stop"}, monkeypatch))
+    cli("pause", "asking the human about the run")
+    assert hook({"hook_event_name": "Stop"}, monkeypatch) is None
+
+
+def test_a_confirmation_window_must_carry_the_registered_question(project, monkeypatch):
+    close_gchs(project, monkeypatch)
+    cli("ask", "--about", "GQ1", "When are the peak hours?")
+    assert denied(hook(window("Something else?"), monkeypatch))
+    assert hook(window("When are the peak hours?"), monkeypatch) is None
 
 
 def test_a_hand_edited_gchs_file_fails_the_gate(project, monkeypatch):

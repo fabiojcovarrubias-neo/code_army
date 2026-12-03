@@ -344,7 +344,7 @@ def check_question(event: dict, run: Path, phase: str) -> dict | None:
         return None
     pending = m.state(run).get("pending")
     questions = (event.get("tool_input") or {}).get("questions") or []
-    if phase != "GRILLING" or not pending:
+    if phase not in m.QUESTION_PHASES or not pending:
         return deny("register the question first with `intent_run.py ask`; only a registered "
                     "question may be put to the human in a question window")
     if pending.get("channel") == "typed":
@@ -430,7 +430,7 @@ def sweep_window_answer(event: dict, run: Path) -> str | None:
 
 
 def on_post_tool(event: dict, run: Path, phase: str) -> dict | None:
-    if event.get("tool_name") != QUESTION_TOOL or phase != "GRILLING":
+    if event.get("tool_name") != QUESTION_TOOL or phase not in m.QUESTION_PHASES:
         return None
     pending = m.state(run).get("pending")
     if not pending:
@@ -483,7 +483,7 @@ def on_stop(event: dict, run: Path, phase: str) -> dict | None:
     pending = m.state(run).get("pending")
     if m.state(run).get("paused"):
         return None
-    if phase == "GRILLING" and pending:
+    if phase in m.QUESTION_PHASES and pending:
         path = event.get("transcript_path")
         if pending.get("channel", "typed") == "window":
             shown = [m.normalise(q) for q in last_turn_windows(path)]
@@ -498,6 +498,8 @@ def on_stop(event: dict, run: Path, phase: str) -> dict | None:
     if phase == "GRILLING" and gaps:
         todo = ["ask the next question with `intent_run.py ask`, or run `intent_run.py "
                 "eval-round` when answers are unevaluated", *gaps]
+    elif phase == "CONFIRMATION" and gaps:
+        todo = ["put the next open GCHS question to the human with `intent_run.py ask`", *gaps]
     else:
         todo = gaps or ["the exit gate holds; run `intent_run.py advance`"]
     return block(f"the run is in phase {phase}; continue it, or record a blocker with "
@@ -516,7 +518,7 @@ def main() -> int:
     try:
         phase = m.state(run)["phase"]
         name = event.get("hook_event_name")
-        if phase == "GRILLING" and not (name == "PostToolUse"
+        if phase in m.QUESTION_PHASES and not (name == "PostToolUse"
                                         and event.get("tool_name") == QUESTION_TOOL):
             swept = sweep_window_answer(event, run)
             if swept:

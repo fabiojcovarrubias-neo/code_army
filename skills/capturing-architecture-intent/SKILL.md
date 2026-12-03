@@ -61,6 +61,7 @@ folder is `<project>/.specs/architecture/<run-id>/`.
 | GRILLING | Ask one registered question at a time, in a question window. Re-evaluate every N messages. | a round that has seen every message and lookup leaves nothing open, or the human says `end questions` |
 | DESCRIPTION | Alternate `intent-description-author` and `intent-description-auditor`. | the latest audit, of the current description and every message, has no critical or major finding |
 | GCHS | `intent-gchs-author`, then `intent-gchs-evaluator` and `intent-gchs-auditor` in one message; repeat while either has a critical or major finding. | both latest reviews, of the current `architecture_design_gchs.md` and every message, are clean |
+| CONFIRMATION | Put each of the GCHS file's open questions to the human, one registered question at a time. | every open question was put to the human, or they said `end questions`. With answers, `advance` reopens the description; with none, the run is done. |
 | DONE | Report, then stop. | — |
 
 After each step run `status`; when it says the gate holds, run `advance`.
@@ -139,12 +140,23 @@ INTENT_RUN: <run folder>
    - Otherwise, start the author with the next round (it fixes the goal model and records a
      disposition for each finding), then both reviewers with that round.
 
-   `advance` once both reviews are clean.
-6. **Done.** Report:
+   `advance` once both reviews are clean. If the GCHS file lists open questions, the run goes
+   to CONFIRMATION; otherwise it is done.
+6. **Confirmation.** `status` lists the open questions as `GQ<n>`.
+   - Ask each with `ask --about GQ1 "<question>"` and a question window. Build its options from
+     the alternatives the GCHS file gives.
+   - Then `advance`:
+     - With any answer, the GCHS work is archived and the run returns to DESCRIPTION. The
+       author writes the answers in, and steps 4 and 5 run again.
+     - With none (the human replied `end questions` before answering), the run is done.
+   - The open questions of the next GCHS file come back here, up to 3 times. After the third
+     cycle, or once the human ended the questions, a clean GCHS file ends the run.
+7. **Done.** Report:
    - the run folder;
    - the three files: `user_architecture_design_responses.md`,
      `architecture_general_description.md` and `architecture_design_gchs.md`;
-   - the open questions the GCHS file lists, and any choices it marks unjustified.
+   - the open questions the GCHS file still lists (the human declined them, or the cap was
+     reached), and any choices it marks unjustified.
 
    Then stop. Never start the design.
 

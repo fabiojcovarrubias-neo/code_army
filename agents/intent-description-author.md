@@ -38,7 +38,9 @@ human sent after that audit (it records `answers_seen`).
   with `"target": "description"` say where the description lost or changed the human's intent.
   Fix each one from the answer log.
 - Fix every critical and major finding in the description, from the sources.
-- Bring in what the new messages say.
+- Bring in what the new messages say. A message headed `about GQ<n>` answers an open question
+  of an earlier GCHS file: write the answer where it belongs (a goal, a constraint, a choice),
+  cite it, and drop that question from Open points.
 - Fix minor findings when the fix is clear.
 - If you judge a finding wrong, leave the text and add one line to Open points naming the
   finding id and the reason.
