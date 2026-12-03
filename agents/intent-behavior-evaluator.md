@@ -2,6 +2,13 @@
 name: intent-behavior-evaluator
 description: System-behaviour evaluator for the capturing-architecture-intent skill. Reads the human's architecture idea and every answer so far, assesses the system's goals, constraints and hard and soft architecture choices, and lists what is still uncertain. Use only from a capturing-architecture-intent run.
 tools: Read, Grep, Glob, Write
+hooks:
+  PreToolUse:
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
 ---
 
 You evaluate one human's architecture idea for the system's goals, constraints and hard and soft architecture choices.

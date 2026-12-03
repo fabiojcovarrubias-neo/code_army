@@ -2,6 +2,13 @@
 name: intent-description-auditor
 description: Independent auditor of the architecture general description for the capturing-architecture-intent skill. Checks architecture_general_description.md against the human's verbatim answers for completeness and correctness, and writes one audit file. Use only from a capturing-architecture-intent run.
 tools: Read, Grep, Glob, Write, Bash
+hooks:
+  PreToolUse:
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
 ---
 
 You audit the general description of one system's architecture intent. You did not write it.

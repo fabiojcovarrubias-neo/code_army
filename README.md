@@ -105,14 +105,16 @@ installer fills the hook and interpreter paths into the installed agent files.
 - **capturing-architecture-intent**: give it your idea, then reply `approve idea` once the `idea.md` it shows
   you is your text. Answer its questions one at a time; reply `end questions` to stop being asked. Every
   message you send during the run is logged verbatim. Its gates are hooks in its own `SKILL.md`, active only
-  while the skill runs. It needs distilling-goals installed. A run lives in
+  while the skill runs; each of its agents (and `goal-drafter`) declares the same PreToolUse hook, because
+  skill hooks do not run inside subagents. It needs distilling-goals installed. A run lives in
   `<project>/.specs/architecture/<run-id>/` and ends with the goals, constraints and choices; it never starts
   the design.
 - **distilling-goals**: give it the idea text. Its checker, `scripts/goal_model.py`, needs only Python 3.
 - **designing-c4-architecture**: give it the goals, constraints and any architecture choices, then
   reply `approve brief` once the brief it shows you is right; that is the only sign-off, and the
   rest runs on its own. Its gates are hooks declared in its own `SKILL.md`, so they need no
-  settings entry and are active only while the skill runs. Scripts need only the Python 3 standard
+  settings entry and are active only while the skill runs; its `c4-*` agents declare the same
+  PreToolUse hook, because skill hooks do not run inside subagents. Scripts need only the Python 3 standard
   library. It keeps each run in `<project>/.c4_design/<run-id>/`. The installed skill and its agents
   name the install folder by absolute path, so after a `--project` install each teammate runs the
   install rather than committing the installed files.
@@ -155,6 +157,9 @@ outside a git checkout.
 - **Windows path length.** See "Get the repository" and select-algorithm above.
 - **Older Claude Code versions** that name the subagent tool `Task` instead of `Agent` are not supported.
 - **Without `ruff`**, the master-coder gate still gates but gives no lint feedback.
+- **Agent hooks need a trusted folder.** Claude Code skips the hooks in an agent file that comes from
+  a project it has not trusted. After a `--project` install, start Claude Code there once and accept
+  the trust prompt, or the capture and C4 agents run without their gates.
 
 ## License
 

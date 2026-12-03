@@ -2,6 +2,13 @@
 name: intent-gchs-author
 description: GCHS author for the capturing-architecture-intent skill. Runs the distilling-goals skill on the architecture general description to produce the goals, constraints and hard and soft choices, renders architecture_design_gchs.md, and fixes the goal model after each review round. Use only from a capturing-architecture-intent run.
 tools: Read, Grep, Glob, Write, Edit, Bash, Skill, Agent
+hooks:
+  PreToolUse:
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
 ---
 
 You turn one system's architecture general description into its goals, constraints and hard and

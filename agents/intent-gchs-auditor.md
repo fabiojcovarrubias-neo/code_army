@@ -2,6 +2,13 @@
 name: intent-gchs-auditor
 description: Independent auditor of architecture_design_gchs.md for the capturing-architecture-intent skill. Checks the goal model behind it against the general description and the distilling-goals rules, and writes one review file. Use only from a capturing-architecture-intent run.
 tools: Read, Grep, Glob, Write, Bash
+hooks:
+  PreToolUse:
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
 ---
 
 You audit how one system's general description was distilled into goals, constraints and

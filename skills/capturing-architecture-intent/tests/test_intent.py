@@ -1161,3 +1161,34 @@ def test_a_hand_edited_gchs_file_fails_the_gate(project, monkeypatch):
     put_review(project, "gchs-evaluator", 1, sha, [])
     put_review(project, "gchs-auditor", 1, sha, [])
     assert cli("advance")[0] == 1
+
+
+# ---------------------------------------------------------------- hooks inside subagents
+
+
+def _pre_tool_use_entry(markdown: Path) -> str:
+    """The PreToolUse block of a file's YAML frontmatter, as text; empty when it has none."""
+    front = markdown.read_text(encoding="utf-8").split("---", 2)[1]
+    block, inside = [], False
+    for line in front.splitlines():
+        if line.strip() == "PreToolUse:":
+            inside = True
+        elif inside and line.startswith("  ") and not line.startswith("    ") and line.strip():
+            break  # the next hook event
+        elif inside and line and not line.startswith(" "):
+            break  # the next top-level key
+        if inside:
+            block.append(line.strip())
+    return "\n".join(block)
+
+
+def test_every_gated_agent_declares_the_skills_pretooluse_hook():
+    # Skill frontmatter hooks do not run inside subagents (Claude Code 2.1.332, probed
+    # 2026-12-03), so each agent the hook gates carries the same PreToolUse entry itself.
+    skill = Path(__file__).resolve().parents[1]
+    agents = skill.parents[1] / "agents"
+    expected = _pre_tool_use_entry(skill / "SKILL.md")
+    gated = sorted(set(intent_hook.OWNERSHIP) - {intent_hook.MAIN})
+    assert expected and "intent_hook.py" in expected
+    missing = [a for a in gated if _pre_tool_use_entry(agents / f"{a}.md") != expected]
+    assert not missing, f"agents without the skill's PreToolUse hook: {missing}"

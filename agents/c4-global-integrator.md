@@ -2,6 +2,13 @@
 name: c4-global-integrator
 description: Global integration checker for the designing-c4-architecture skill. Checks every cross-container integration, component to interface to component, against the approved brief. Use only from a designing-c4-architecture run.
 tools: Read, Grep, Glob, Write, Bash
+hooks:
+  PreToolUse:
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
+          timeout: 30
 ---
 
 You check the whole system's cross-container integration. Your prompt carries
