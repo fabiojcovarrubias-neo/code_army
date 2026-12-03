@@ -1,0 +1,359 @@
+{
+  "system": {
+    "name": "trial-grocery-list",
+    "description": "A shared grocery list for a household of four, filled from members' phones during the week and ticked off at the shop."
+  },
+  "wishes": [
+    {
+      "id": "W1",
+      "text": "One list is shared by the four members of the household.",
+      "quote": "One list shared by the four members of the household",
+      "serves": [
+        "M3"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "W2",
+      "text": "Each member adds items from their own phone during the week.",
+      "quote": "Each member adds items from their own phone during the week",
+      "serves": [
+        "M1"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "W3",
+      "text": "Whoever is at the shop ticks items off as they go.",
+      "quote": "Whoever is at the shop ticks items off as they go",
+      "serves": [
+        "M2"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "W4",
+      "text": "In a later version, the app suggests items the household buys every week.",
+      "quote": "the app suggests items the household buys every week",
+      "serves": [
+        "P1"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "W5",
+      "text": "The app need not show who added or ticked an item.",
+      "quote": "The app does not need to show who added or ticked an item",
+      "serves": [
+        "F2"
+      ],
+      "unjustified": false
+    }
+  ],
+  "architecture_choices": [
+    {
+      "id": "A1",
+      "kind": "soft",
+      "text": "The shared list is hosted on the free tier of a cloud service.",
+      "evidence": [
+        "Hosting on a free cloud tier",
+        "A free tier of a cloud service is acceptable"
+      ],
+      "left_open": [
+        "which cloud service",
+        "which of its features hold the shared list",
+        "what happens if the free tier's limits or terms change"
+      ],
+      "serves": [
+        "M3",
+        "C2"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "A2",
+      "kind": "soft",
+      "text": "The client is a web app used on the household's mixed-platform phones; distribution through an app store is not required.",
+      "evidence": [
+        "A web app used on mixed phones",
+        "a web app is fine; distribution through an app store is not required"
+      ],
+      "left_open": [
+        "how it is installed or opened on the phones",
+        "how adds and tick-offs made without a connection are kept on the phone and synced later"
+      ],
+      "serves": [
+        "M4"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "A3",
+      "kind": "soft",
+      "text": "When two people change the same item while offline, the latest change wins.",
+      "evidence": [
+        "When two people change the same item while offline, the latest change wins"
+      ],
+      "left_open": [
+        "how \"latest\" is determined",
+        "at what granularity a change applies",
+        "whether an overwritten change is shown to anyone"
+      ],
+      "serves": [
+        "M3",
+        "C1"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "A4",
+      "kind": "soft",
+      "text": "Weekly suggestions are derived by counting past buys, in a later version.",
+      "evidence": [
+        "Weekly suggestions come from counting past buys, in a later version"
+      ],
+      "left_open": [
+        "what counts as a buy",
+        "how many past weeks are counted",
+        "what makes an item a suggestion",
+        "whether the first version must already record dated buys"
+      ],
+      "serves": [
+        "P1"
+      ],
+      "unjustified": false
+    },
+    {
+      "id": "A5",
+      "kind": "soft",
+      "text": "Members get into the list with one shared code rather than personal sign-ins, and items carry no names.",
+      "evidence": [
+        "Members get into the list with one shared code, not a personal sign-in each",
+        "Access by one shared code, with no names on items"
+      ],
+      "left_open": [
+        "how the code is created",
+        "how the code is shared and entered",
+        "whether the code can be changed if it leaks"
+      ],
+      "serves": [
+        "F2"
+      ],
+      "unjustified": false
+    }
+  ],
+  "items": [
+    {
+      "id": "F1",
+      "kind": "fundamental_goal",
+      "text": "The household comes home from each shop with the groceries it needed.",
+      "provenance": "conjecture",
+      "evidence": [
+        "Everyone adds items from their phone during the week, and whoever is at the shop ticks them off as they go"
+      ],
+      "inference": "A grocery list filled all week and worked through at the shop most plausibly exists so that needed items get bought and none are forgotten; the competing reading (avoiding duplicate purchases) is in Q6.",
+      "refines": [],
+      "stop_reason": "valued_in_itself"
+    },
+    {
+      "id": "F2",
+      "kind": "fundamental_goal",
+      "text": "Using the list takes the household as little effort as possible.",
+      "provenance": "conjecture",
+      "evidence": [
+        "The app does not need to show who added or ticked an item",
+        "one shared code, not a personal sign-in each"
+      ],
+      "inference": "One shared code instead of personal sign-ins and no names on items most plausibly aim at low effort for a family; the competing reading (privacy between members) is in Q2.",
+      "refines": [],
+      "stop_reason": "no_further_evidence"
+    },
+    {
+      "id": "M1",
+      "kind": "means_goal",
+      "text": "Any member can capture a needed item from their own phone whenever they notice it during the week.",
+      "provenance": "entailed",
+      "evidence": [
+        "Each member adds items from their own phone during the week"
+      ],
+      "inference": "Adding from one's own phone during the week means an item is recorded when noticed, so it is not forgotten by shop time.",
+      "refines": [
+        "F1"
+      ]
+    },
+    {
+      "id": "M2",
+      "kind": "means_goal",
+      "text": "The shopper can see, during the shop, which items are still to buy.",
+      "provenance": "conjecture",
+      "evidence": [
+        "whoever is at the shop ticks them off as they go"
+      ],
+      "inference": "Ticking off as they go most plausibly tracks what remains to be bought; the competing reading (telling the rest of the household what was bought) is in Q1.",
+      "refines": [
+        "F1"
+      ]
+    },
+    {
+      "id": "M3",
+      "kind": "means_goal",
+      "text": "Every member and the shopper work on the same, up-to-date list.",
+      "provenance": "entailed",
+      "evidence": [
+        "One list shared by the four members of the household"
+      ],
+      "inference": "Items added by one member reach the shopper only if all phones share one list.",
+      "refines": [
+        "M1",
+        "M2"
+      ]
+    },
+    {
+      "id": "M4",
+      "kind": "means_goal",
+      "text": "The list runs on every member's phone, whatever its platform.",
+      "provenance": "entailed",
+      "evidence": [
+        "The household's phones are a mix of platforms"
+      ],
+      "inference": "Each member adds from their own phone, so the list must run on all of the household's mixed phones.",
+      "refines": [
+        "M1",
+        "M2"
+      ]
+    },
+    {
+      "id": "P1",
+      "kind": "preference",
+      "text": "The household is reminded of items it buys every week (not needed in the first version).",
+      "provenance": "stated",
+      "evidence": [
+        "Preference: the app suggests items the household buys every week",
+        "The suggestions are not needed in the first version; they come later"
+      ],
+      "refines": [
+        "F1"
+      ]
+    },
+    {
+      "id": "C1",
+      "kind": "hard_constraint",
+      "text": "The list keeps working in the store, where reception is bad, without relying on a connection there.",
+      "provenance": "stated",
+      "evidence": [
+        "the list has to keep working in the store, where reception is bad",
+        "Must: the list has to keep working in the store, where reception is bad"
+      ],
+      "refines": [
+        "M2"
+      ]
+    },
+    {
+      "id": "C2",
+      "kind": "hard_constraint",
+      "text": "No monthly fee is paid for hosting; a free tier of a cloud service is acceptable.",
+      "provenance": "stated",
+      "evidence": [
+        "I don't want to pay a monthly fee for hosting",
+        "A free tier of a cloud service is acceptable"
+      ],
+      "refines": []
+    },
+    {
+      "id": "D1",
+      "kind": "domain_assumption",
+      "text": "The household's phones are a mix of platforms.",
+      "provenance": "stated",
+      "evidence": [
+        "The household's phones are a mix of platforms"
+      ],
+      "refines": []
+    },
+    {
+      "id": "D2",
+      "kind": "domain_assumption",
+      "text": "Mobile reception in the store is bad.",
+      "provenance": "stated",
+      "evidence": [
+        "in the store, where reception is bad"
+      ],
+      "refines": []
+    },
+    {
+      "id": "D3",
+      "kind": "domain_assumption",
+      "text": "One household of four shares one list; no growth beyond the household is stated.",
+      "provenance": "stated",
+      "evidence": [
+        "One household of four people sharing one list",
+        "No growth beyond the household is stated",
+        "a household of four"
+      ],
+      "refines": []
+    }
+  ],
+  "authority_claims": [],
+  "open_questions": [
+    {
+      "id": "Q1",
+      "question": "Is ticking off meant to show the shopper what remains to buy, or to tell the rest of the household what has been bought (e.g. to avoid double buying)?",
+      "alternatives": [
+        "show the shopper what remains",
+        "tell other members what was bought"
+      ],
+      "affects": [
+        "M2",
+        "W3"
+      ]
+    },
+    {
+      "id": "Q2",
+      "question": "Are one shared code and no names chosen for low effort, or to keep members' actions private from each other?",
+      "alternatives": [
+        "low effort for the household",
+        "privacy between members",
+        "not storing personal data"
+      ],
+      "affects": [
+        "F2",
+        "W5",
+        "A5"
+      ]
+    },
+    {
+      "id": "Q3",
+      "question": "Must the first version already keep ticked items with their dates, so that later suggestions have past buys to count?",
+      "alternatives": [
+        "record dated buys from the first version",
+        "start recording only when suggestions are built"
+      ],
+      "affects": [
+        "P1",
+        "A4",
+        "W4"
+      ]
+    },
+    {
+      "id": "Q4",
+      "question": "Must the shared code be changeable or revocable, for example if it leaks?",
+      "alternatives": [
+        "a fixed code is acceptable for a household list",
+        "the code must be changeable or revocable"
+      ],
+      "affects": [
+        "A5"
+      ]
+    },
+    {
+      "id": "Q6",
+      "question": "Is the shared list mainly meant to make sure nothing needed is forgotten, or to stop two members buying the same thing?",
+      "alternatives": [
+        "nothing needed is forgotten",
+        "no duplicate purchases"
+      ],
+      "affects": [
+        "F1"
+      ]
+    }
+  ]
+}

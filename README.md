@@ -13,6 +13,7 @@ Claude Code folder and wires the hooks.
 
 | Skill | What it does | Starts when |
 |---|---|---|
+| [use-code-army](skills/use-code-army/SKILL.md) | Takes an idea all the way to a C4 design: runs capturing-architecture-intent, then hands its result to designing-c4-architecture. The handoff script derives the C4 brief from the capture's checked goal model, so domain assumptions and open questions reach the design, and refuses to start while either skill's run is mid-phase. You still approve the brief with `approve brief`. | You want to be interviewed about an idea and then get its architecture designed. |
 | [capturing-architecture-intent](skills/capturing-architecture-intent/SKILL.md) | Captures the whole intent behind a system architecture idea. Two evaluators assess it (goals, constraints, hard and soft choices; scale, deployment, integrations, trade-offs), then it questions you one registered question at a time until a fresh evaluation leaves nothing open. An author-auditor pair writes the general description, and distilling-goals turns that into goals, constraints and choices, reviewed against your own words. Its hooks enforce every step and log your answers verbatim. Writes `user_architecture_design_responses.md`, `architecture_general_description.md` and `architecture_design_gchs.md` in `.specs/architecture/<run-id>/`. | You have a system idea and want to be interviewed until its intent is complete. |
 | [distilling-goals](skills/distilling-goals/SKILL.md) | Questions feature wishes or a product brief down to fundamental goals, hard constraints and architecture choices, from two independent drafts merged and audited. Writes `goal_model.json` and `brief.json`. | You ask for the real goals behind an idea or brief. |
 | [designing-c4-architecture](skills/designing-c4-architecture/SKILL.md) | Designs a system's architecture at the C4 container and component levels from its goals, constraints and architecture choices, with every container, component and integration reviewed by an independent agent. Its hooks enforce the phase gates. Writes `architecture.md`, `architecture.html` and `architecture-model.json`. How it works, for any reader: [docs/designing-c4-architecture-explained.html](docs/designing-c4-architecture-explained.html). | You ask for a system's architecture to be designed from its goals and constraints. |
@@ -44,6 +45,7 @@ pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its 
    **distilling-goals** for the goals, constraints and choices. Or run **distilling-goals** alone on a
    one-off text: it turns an idea into goals and constraints (`brief.json`).
 2. **designing-c4-architecture** designs the containers and components from those goals and constraints, or you use any method you like.
+   **use-code-army** runs steps 1 and 2 as one chain.
 3. **human-semantic-first** governs writing the development contract.
 4. **select-algorithm** chooses the algorithm and library for each need and records the decision in the contract.
 5. **code-commander** implements the contract; its implementer writes code through **master-coder-ICAA**.
@@ -95,6 +97,11 @@ installer fills the hook and interpreter paths into the installed agent files.
 
 ## Using the skills
 
+- **use-code-army**: give it your idea. You go through the capture as below, then see the C4 brief
+  derived from it and reply `approve brief`; the design then runs on its own. Both runs use one
+  run id: `.specs/architecture/<run-id>/` and `.c4_design/<run-id>/`. It needs
+  capturing-architecture-intent, distilling-goals and designing-c4-architecture installed, and it
+  declares no hooks of its own.
 - **capturing-architecture-intent**: give it your idea, then reply `approve idea` once the `idea.md` it shows
   you is your text. Answer its questions one at a time; reply `end questions` to stop being asked. Every
   message you send during the run is logged verbatim. Its gates are hooks in its own `SKILL.md`, active only
@@ -135,6 +142,7 @@ cd hooks && python -m pytest tests -p no:cacheprovider
 python -m pytest skills/distilling-goals/tests
 python -m pytest skills/capturing-architecture-intent/tests -p no:cacheprovider
 python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
+python -m pytest skills/use-code-army/tests -p no:cacheprovider
 cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
 ```
 

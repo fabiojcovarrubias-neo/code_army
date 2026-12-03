@@ -165,7 +165,8 @@ INTENT_RUN: <run folder>
    - the open questions the GCHS file still lists (the human declined them, or the cap was
      reached), and any choices it marks unjustified.
 
-   Then stop. Never start the design.
+   Then stop. Never start the design yourself. If use-code-army started this run, go back to
+   it: it hands the run to designing-c4-architecture.
 
 ## Red flags
 

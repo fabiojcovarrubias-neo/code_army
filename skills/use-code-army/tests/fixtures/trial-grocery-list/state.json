@@ -1,0 +1,47 @@
+{
+  "run_id": "trial-grocery-list",
+  "phase": "DONE",
+  "every": 3,
+  "answers": 8,
+  "lookups": 0,
+  "questions": 7,
+  "pending": null,
+  "rounds": [
+    {
+      "round": 0,
+      "answers_seen": 0,
+      "lookups_seen": 0
+    },
+    {
+      "round": 1,
+      "answers_seen": 3,
+      "lookups_seen": 0
+    },
+    {
+      "round": 2,
+      "answers_seen": 6,
+      "lookups_seen": 0
+    },
+    {
+      "round": 3,
+      "answers_seen": 7,
+      "lookups_seen": 0
+    },
+    {
+      "round": 4,
+      "answers_seen": 8,
+      "lookups_seen": 0
+    }
+  ],
+  "ended_by_human": false,
+  "spawned": {
+    "description-author": 1,
+    "description": 1,
+    "gchs-author": 2,
+    "gchs-evaluator": 2,
+    "gchs-auditor": 2
+  },
+  "cycles": 0,
+  "reopen": null,
+  "idea_sha256": "8aa9cb5eb300ba8f0e4df2e66a147ed95ee245080cca902e59c2b1dac7b4c190"
+}
