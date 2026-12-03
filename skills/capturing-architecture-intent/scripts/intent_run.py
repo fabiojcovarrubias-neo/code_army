@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = ".specs/architecture"
@@ -263,7 +264,17 @@ def record_approval(run: Path) -> str:
     return f"the human approved the current {IDEA}; run `intent_run.py advance`"
 
 
-def record_prompt(run: Path, prompt: str) -> str | None:
+def record_choice(run: Path, question: str, answer: str) -> str:
+    """Log the human's reply to the pending question given in the question window."""
+    data = state(run)
+    pending = data.get("pending")
+    if data["phase"] != "GRILLING" or not pending or normalise(question) != normalise(
+            pending["text"]):
+        return "the question window did not carry the pending question; nothing was recorded"
+    return record_prompt(run, answer, via="the question window") or ""
+
+
+def record_prompt(run: Path, prompt: str, via: str = "") -> str | None:
     """Log one human message verbatim; return a note for the coordinator, or None to ignore it."""
     if INJECTED.match(prompt or ""):
         return None
@@ -284,7 +295,8 @@ def record_prompt(run: Path, prompt: str) -> str | None:
     if pending:
         about = ", ".join(pending["about"])
         head = f"\n## {hid}: answer to {pending['id']} (about {about})\n\n"
-        head += f"**Question {pending['id']}:** {pending['text']}\n\n**Answer, verbatim:**\n\n"
+        source = f", given in {via}" if via else ""
+        head += f"**Question {pending['id']}:** {pending['text']}\n\n**Answer, verbatim{source}:**\n\n"
     else:
         head = f"\n## {hid}: message in phase {phase}, no question pending\n\n**Verbatim:**\n\n"
     _append(run, RESPONSES, head + _fenced(prompt) + "\n")
@@ -825,7 +837,9 @@ def ask(run: Path, about: str, text: str) -> tuple[bool, str]:
         return False, (f"cite open uncertainties ({', '.join(still) or 'none'}) and give the "
                        f"question; not open: {', '.join(unknown)}")
     data["questions"] += 1
-    data["pending"] = {"id": f"Q{data['questions']}", "text": text.strip(), "about": ids}
+    asked_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    data["pending"] = {"id": f"Q{data['questions']}", "text": text.strip(), "about": ids,
+                       "asked_at": asked_at}
     write_state(run, data)
     return True, f"Q{data['questions']} registered; show it to the human exactly as written"
 

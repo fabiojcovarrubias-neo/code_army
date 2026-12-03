@@ -35,6 +35,7 @@ ANOMALY = "INTENT_HOOK_ANOMALY"
 MAIN = "main"
 SKILL = "capturing-architecture-intent"
 TASK_LINE = re.compile(r"^INTENT_(TASK|ROUND|RUN):[ \t]*(\S+)[ \t]*$", re.MULTILINE)
+QUESTION_TOOL = "AskUserQuestion"
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 SHELL_WRITES = re.compile(  # matched against the lower-cased command
@@ -153,8 +154,21 @@ def last_turn_text(path: str | None) -> str:
         if record.get("type") == "user" and texts:
             said = []
         elif record.get("type") == "assistant":
-            said += texts
+            said += texts + window_questions(record)
     return "\n".join(said)
+
+
+def window_questions(record: dict) -> list[str]:
+    """The questions an assistant record put to the human in a question window."""
+    content = (record.get("message") or {}).get("content")
+    return [
+        str(q.get("question", ""))
+        for block in (content if isinstance(content, list) else [])
+        if isinstance(block, dict) and block.get("type") == "tool_use"
+        and block.get("name") == QUESTION_TOOL
+        for q in (block.get("input") or {}).get("questions", [])
+        if isinstance(q, dict)
+    ]
 
 
 def spawn_prompt(path: str | None) -> str:
@@ -297,7 +311,9 @@ def check_shell(event: dict, run: Path) -> dict | None:
     command = str((event.get("tool_input") or {}).get("command", "")).replace("\\", "/")
     low = command.lower()
     agent = event.get("agent_type") or MAIN
-    if re.search(r"import\s+intent_|intent_hook|record_prompt|write_state|record_spawn", low):
+    runs_python = re.search(r"""(?:^|[\s;&|(/"'])(?:py|python[\d.]*)(?:\.exe)?(?=[\s"']|$)""", low)
+    if runs_python and re.search(
+            r"import\s+intent_|intent_hook|record_(prompt|choice|spawn|approval)|write_state", low):
         return deny("the run's state changes only through the intent_run.py commands")
     call = script_call(command)
     if call is not None:
@@ -311,8 +327,115 @@ def check_shell(event: dict, run: Path) -> dict | None:
     return None
 
 
+def check_question(event: dict, run: Path, phase: str) -> dict | None:
+    """A question window carries exactly the pending question, so its answer can be logged."""
+    if phase in m.STOPPABLE:
+        return None
+    pending = m.state(run).get("pending")
+    questions = (event.get("tool_input") or {}).get("questions") or []
+    if phase != "GRILLING" or not pending:
+        return deny("register the question first with `intent_run.py ask`; only a registered "
+                    "question may be put to the human in a question window")
+    if len(questions) != 1 or m.normalise(str(questions[0].get("question", ""))) != m.normalise(
+            pending["text"]):
+        return deny(f"the window must hold one question, worded exactly as {pending['id']}: "
+                    f"{pending['text']}")
+    return None
+
+
+def _pairs(text: str) -> dict[str, str]:
+    """`"question"="answer"` pairs from a question window's text result."""
+    return {
+        q.replace('\\"', '"'): a.replace('\\"', '"')
+        for q, a in re.findall(r'"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"', text, re.DOTALL)
+    }
+
+
+def window_answer(event: dict, question: str) -> str | None:
+    """The human's answer to `question` in a finished question window, with any notes."""
+    tool_input = event.get("tool_input") or {}
+    response = event.get("tool_response")
+    answers: dict = {}
+    notes: dict = {}
+    for source in (response, tool_input):
+        if isinstance(source, dict):
+            answers = answers or source.get("answers") or {}
+            notes = notes or source.get("annotations") or {}
+    if not answers and isinstance(response, (str, list)):
+        text = response if isinstance(response, str) else json.dumps(response)
+        answers = _pairs(text)
+    wanted = m.normalise(question)
+    answer = next((str(a) for q, a in answers.items() if m.normalise(str(q)) == wanted), None)
+    if answer is None:
+        return None
+    note = next((n for q, n in notes.items() if m.normalise(str(q)) == wanted), None)
+    if isinstance(note, dict) and str(note.get("notes", "")).strip():
+        answer += f"\n\nNotes: {note['notes']}"
+    return answer
+
+
+def _result_text(block: dict) -> str:
+    content = block.get("content")
+    if isinstance(content, list):
+        return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return str(content or "")
+
+
+def sweep_window_answer(event: dict, run: Path) -> str | None:
+    """Log the pending question's answer from the transcript, when a window already returned it.
+
+    Claude Code may not run the window's own hooks (a skill's hooks are fixed when it first
+    loads in a session), so any hook event checks the transcript too. Only a window opened after
+    the question was registered, carrying exactly its text, counts.
+    """
+    pending = m.state(run).get("pending")
+    if not pending:
+        return None
+    wanted = m.normalise(pending["text"])
+    since = pending.get("asked_at", "")
+    windows: list[str] = []
+    results: dict[str, str] = {}
+    for record in _records(event.get("transcript_path")):
+        content = (record.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if (block.get("type") == "tool_use" and block.get("name") == QUESTION_TOOL
+                    and str(record.get("timestamp", "")) >= since
+                    and any(m.normalise(str(q.get("question", ""))) == wanted
+                            for q in (block.get("input") or {}).get("questions", [])
+                            if isinstance(q, dict))):
+                windows.append(str(block.get("id")))
+            elif block.get("type") == "tool_result":
+                results[str(block.get("tool_use_id"))] = _result_text(block)
+    for use_id in reversed(windows):
+        answers = {m.normalise(q): a for q, a in _pairs(results.get(use_id, "")).items()}
+        if wanted in answers:
+            return m.record_choice(run, pending["text"], answers[wanted])
+    return None
+
+
+def on_post_tool(event: dict, run: Path, phase: str) -> dict | None:
+    if event.get("tool_name") != QUESTION_TOOL or phase != "GRILLING":
+        return None
+    pending = m.state(run).get("pending")
+    if not pending:
+        return None
+    answer = window_answer(event, pending["text"])
+    if answer is None:
+        note = (f"the answer to {pending['id']} could not be read from the question window, so "
+                "it was NOT recorded; ask the human to type their answer")
+        print(f"{ANOMALY}: {note}", file=sys.stderr)
+    else:
+        note = m.record_choice(run, pending["text"], answer)
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                   "additionalContext": f"{SKILL}: {note}"}}
+
+
 def on_pre_tool(event: dict, run: Path, phase: str) -> dict | None:
     tool = event.get("tool_name")
+    if tool == QUESTION_TOOL:
+        return check_question(event, run, phase)
     if tool in ("Agent", "Task"):
         return check_spawn(event, run, phase)
     if tool in WRITE_TOOLS:
@@ -371,11 +494,18 @@ def main() -> int:
     try:
         phase = m.state(run)["phase"]
         name = event.get("hook_event_name")
+        if phase == "GRILLING" and not (name == "PostToolUse"
+                                        and event.get("tool_name") == QUESTION_TOOL):
+            swept = sweep_window_answer(event, run)
+            if swept:
+                print(f"{SKILL}: {swept}", file=sys.stderr)
         response = (
             on_prompt(event, run, phase)
             if name == "UserPromptSubmit"
             else on_pre_tool(event, run, phase)
             if name == "PreToolUse"
+            else on_post_tool(event, run, phase)
+            if name == "PostToolUse"
             else on_subagent_stop(event, run)
             if name == "SubagentStop"
             else on_stop(event, run, phase)

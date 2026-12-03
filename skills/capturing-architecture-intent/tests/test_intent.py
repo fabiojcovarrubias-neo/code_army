@@ -463,6 +463,120 @@ def test_a_message_with_no_question_pending_is_still_recorded(project, monkeypat
     assert state(project)["answers"] == 1
 
 
+def window(question: str, phase_event: str = "PreToolUse", response=None) -> dict:
+    tool_input = {"questions": [{"question": question, "header": "Hosting", "multiSelect": False,
+                                 "options": [{"label": "Free tier (Recommended)",
+                                              "description": "d"},
+                                             {"label": "Home server", "description": "d"}]}]}
+    event = {"hook_event_name": phase_event, "tool_name": "AskUserQuestion",
+             "tool_input": tool_input}
+    if response is not None:
+        event["tool_response"] = response
+    return event
+
+
+def test_a_question_window_must_carry_the_pending_question(project, monkeypatch):
+    start(project, monkeypatch)
+    assert denied(hook(window("Anything?"), monkeypatch))  # nothing registered
+    cli("ask", "--about", "B1", "Where does the list live?")
+    assert denied(hook(window("Where does the list live, and who pays?"), monkeypatch))
+    two = window("Where does the list live?")
+    two["tool_input"]["questions"].append(two["tool_input"]["questions"][0])
+    assert denied(hook(two, monkeypatch))
+    assert hook(window("Where does the  list live?"), monkeypatch) is None
+
+
+@pytest.mark.parametrize("response", [
+    {"answers": {"Where does the list live?": "Free tier (Recommended)"},
+     "annotations": {"Where does the list live?": {"notes": "Firebase is fine"}}},
+    'User has answered your questions: "Where does the list live?"="Free tier (Recommended)". '
+    "You can now continue with the user's answers in mind.",
+])
+def test_a_window_answer_is_logged_verbatim(project, monkeypatch, response):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    out = hook(window("Where does the list live?", "PostToolUse", response), monkeypatch)
+    assert "H1" in out["hookSpecificOutput"]["additionalContext"]
+    text = responses(project)
+    assert "Free tier (Recommended)" in text and "question window" in text
+    if isinstance(response, dict):
+        assert "Firebase is fine" in text
+    assert state(project)["pending"] is None and state(project)["answers"] == 1
+
+
+def window_records(question: str, answer: str, use_id: str, when: str) -> list[dict]:
+    """A question window and its result as Claude Code writes them to the session transcript."""
+    use = {"type": "assistant", "timestamp": when, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": use_id, "name": "AskUserQuestion",
+         "input": window(question)["tool_input"]}]}}
+    result = {"type": "user", "timestamp": when, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": use_id,
+         "content": f'Your questions have been answered: "{question}"="{answer}". '
+                    "You can now continue with these answers in mind."}]}}
+    return [use, result]
+
+
+def test_a_window_answer_is_found_in_the_transcript_without_its_own_hook(
+        project, monkeypatch, tmp_path):
+    """Claude Code may not run the window's hooks; any later hook event still logs the answer."""
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    old = window_records("Where does the list live?", "Home server", "toolu_old",
+                         "2998-01-01T00:00:00.000Z")  # shown again after a first window
+    new = window_records("Where does the list live?", "Free cloud tier (Recommended)",
+                         "toolu_new", "2999-01-01T00:00:00.000Z")
+    path = transcript(tmp_path, "main", old + new)
+    event = shell("ls")
+    event["transcript_path"] = path
+    hook(event, monkeypatch)
+    text = responses(project)
+    assert "Free cloud tier (Recommended)" in text and "Home server" not in text
+    assert state(project)["pending"] is None and state(project)["answers"] == 1
+    hook(event, monkeypatch)  # the same window is never logged twice
+    assert state(project)["answers"] == 1
+
+
+def test_a_window_from_before_the_question_was_registered_is_ignored(
+        project, monkeypatch, tmp_path):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    path = transcript(tmp_path, "main", window_records(
+        "Where does the list live?", "Home server", "toolu_old", "2000-01-01T00:00:00.000Z"))
+    event = shell("ls")
+    event["transcript_path"] = path
+    hook(event, monkeypatch)
+    assert state(project)["answers"] == 0 and state(project)["pending"]
+
+
+def test_a_window_for_another_question_is_not_taken_as_the_answer(project, monkeypatch, tmp_path):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    path = transcript(tmp_path, "main", window_records("Which phones?", "iPhone", "toolu_x",
+                                                       "2999-01-01T00:00:00.000Z"))
+    event = shell("ls")
+    event["transcript_path"] = path
+    hook(event, monkeypatch)
+    assert state(project)["answers"] == 0 and state(project)["pending"]
+
+
+def test_an_unreadable_window_answer_is_reported_not_invented(project, monkeypatch):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    out = hook(window("Where does the list live?", "PostToolUse", "no answer here"), monkeypatch)
+    assert "NOT recorded" in out["hookSpecificOutput"]["additionalContext"]
+    assert state(project)["answers"] == 0 and state(project)["pending"]
+
+
+def test_a_question_shown_in_a_window_counts_as_shown(project, monkeypatch, tmp_path):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    use = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "name": "AskUserQuestion",
+         "input": window("Where does the list live?")["tool_input"]}]}}
+    shown = transcript(tmp_path, "w", [use])
+    assert hook({"hook_event_name": "Stop", "transcript_path": shown}, monkeypatch) is None
+
+
 def test_injected_messages_are_not_answers(project, monkeypatch):
     start(project, monkeypatch)
     cli("ask", "--about", "B1", "How many?")
@@ -572,6 +686,7 @@ def test_shell_writes_into_the_run_are_denied(project, monkeypatch):
         (f"{script} --run {folder} advance", "intent-description-auditor", False),
         (f"{script} block 'agent gave up'", "intent-gchs-author", False),
         (f"cat {folder}/state.json", None, True),
+        ("grep -n 'def record_prompt' scripts/intent_run.py", None, True),
         ('"C:/Program Files/Py 3/python.exe" -I "C:/My Files/.claude/skills/x/scripts/'
          f'intent_run.py" --run "{folder}" validate', "intent-description-author", True),
         ('& "C:/Program Files/Py 3/python.exe" -I "C:/a b/intent_run.py" status', None, True),

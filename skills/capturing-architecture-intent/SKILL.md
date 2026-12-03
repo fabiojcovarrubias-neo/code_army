@@ -13,7 +13,13 @@ hooks:
           command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
           timeout: 30
   PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
+  PostToolUse:
+    - matcher: "AskUserQuestion"
       hooks:
         - type: command
           command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
@@ -51,7 +57,7 @@ folder is `<project>/.specs/architecture/<run-id>/`.
 |---|---|---|
 | INTAKE | Get the idea into `idea.md` verbatim; the human replies `approve idea`. | the human approved the current `idea.md` |
 | EVALUATION | `eval-round`, then start both evaluators in one message. | both round-0 evaluations are valid |
-| GRILLING | Ask one registered question per message. Re-evaluate every N messages. | a round that has seen every message and lookup leaves nothing open, or the human says `end questions` |
+| GRILLING | Ask one registered question at a time, in a question window. Re-evaluate every N messages. | a round that has seen every message and lookup leaves nothing open, or the human says `end questions` |
 | DESCRIPTION | Alternate `intent-description-author` and `intent-description-auditor`. | the latest audit, of the current description and every message, has no critical or major finding |
 | GCHS | `intent-gchs-author`, then `intent-gchs-evaluator` and `intent-gchs-auditor` in one message; repeat while either has a critical or major finding. | both latest reviews, of the current `architecture_design_gchs.md` and every message, are clean |
 | DONE | Report, then stop. | — |
@@ -95,9 +101,18 @@ INTENT_RUN: <run folder>
    - Never ask the human for a fact you can look up in the project or the docs. Look it up and
      record it with `note --about R1 "<fact, and where it comes from>"`. The evaluators read it
      as `L<n>`.
-   - Register exactly one question with `ask --about B2,R1 "<question>"`. Show it to the human
-     as written, followed by your recommended answer, and ask nothing else in that message.
-   - The hook logs the human's reply in `user_architecture_design_responses.md`, verbatim.
+   - Register exactly one question with `ask --about B2,R1 "<question>"`.
+   - Put it to the human with the AskUserQuestion tool:
+     - one question, worded exactly as registered;
+     - 2 to 4 options, your recommended answer first, its label ending in "(Recommended)";
+     - each option's description says what choosing it means for the system.
+
+     The human can always type their own answer instead. If the tool is unavailable, show the
+     question as written, followed by your recommended answer, and ask nothing else in that
+     message.
+   - The hook logs the human's reply in `user_architecture_design_responses.md`, verbatim,
+     whether it is chosen in the window or typed.
+   - If the reply does not answer the question, register the question again and ask it again.
    - When `ask` refuses because re-evaluation is due, or no uncertainty is left to ask about, run
      `eval-round` and start both evaluators with the new round. They return a fresh list of open
      uncertainties.
