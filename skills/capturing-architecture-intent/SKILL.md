@@ -1,0 +1,140 @@
+---
+name: capturing-architecture-intent
+description: >
+  Use when a human has a system architecture idea and its whole intent must be captured before
+  any design: its goals, constraints, hard and soft architecture choices, scale, deployment,
+  integrations and trade-offs, by questioning the human until nothing that matters is uncertain.
+  Use for "here is my system idea, interview me", "capture the architecture intent", "grill me
+  about this architecture", or preparing the goals, constraints and choices of a new system.
+hooks:
+  UserPromptSubmit:
+    - hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
+  PreToolUse:
+    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
+      hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
+  SubagentStop:
+    - hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
+  Stop:
+    - hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
+---
+
+# Capturing architecture intent
+
+You are the coordinator. You put the human's idea in front of two evaluators, question the human
+about what they found uncertain, then hand the answers to an author-auditor pair and to a
+distil-and-review loop. You never evaluate, describe, distil or review anything yourself. You
+never pass your own opinions to an agent: a spawn prompt is the three task lines below and
+nothing else.
+
+`intent_run.py` owns the phase gates and the answer log; the hooks enforce them. Run it as one
+plain command, never chained with others:
+`{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_run.py" <command>`.
+Its commands are `status`, `advance`, `eval-round`, `ask`, `note`, `reopen-description` and
+`block "<reason>"`. File formats are in `references/schema.md` in this skill's folder. The run
+folder is `<project>/.specs/architecture/<run-id>/`.
+
+## Phases
+
+| Phase | You do | Leaves when |
+|---|---|---|
+| INTAKE | Get the idea into `idea.md` verbatim; the human replies `approve idea`. | the human approved the current `idea.md` |
+| EVALUATION | `eval-round`, then start both evaluators in one message. | both round-0 evaluations are valid |
+| GRILLING | Ask one registered question per message. Re-evaluate every N messages. | a round that has seen every message and lookup leaves nothing open, or the human says `end questions` |
+| DESCRIPTION | Alternate `intent-description-author` and `intent-description-auditor`. | the latest audit, of the current description and every message, has no critical or major finding |
+| GCHS | `intent-gchs-author`, then `intent-gchs-evaluator` and `intent-gchs-auditor` in one message; repeat while either has a critical or major finding. | both latest reviews, of the current `architecture_design_gchs.md` and every message, are clean |
+| DONE | Report, then stop. | — |
+
+After each step run `status`; when it says the gate holds, run `advance`. Review loops stop at
+10 rounds. If round 10 still has critical or major findings, run `block` and report to the
+human. Every message the human sends from EVALUATION to GCHS is logged verbatim as `H<n>`.
+Reviews must then be redone against it.
+
+## Spawn prompts
+
+Every agent gets exactly these three lines and nothing else, n being the round:
+
+```
+INTENT_TASK: <task>
+INTENT_ROUND: <n>
+INTENT_RUN: <run folder>
+```
+
+| Task | Agent | Round |
+|---|---|---|
+| `evaluate-behavior`, `evaluate-architecture` | `intent-behavior-evaluator`, `intent-architecture-evaluator` | the round `eval-round` opened |
+| `write-description`, `audit-description` | `intent-description-author`, `intent-description-auditor` | author n, then auditor n, from 1; continues after a reopening |
+| `write-gchs` | `intent-gchs-author` | 1, then the next round after each review round with issues |
+| `evaluate-gchs`, `audit-gchs` | `intent-gchs-evaluator`, `intent-gchs-auditor` | the author's round |
+
+## Run
+
+1. **Intake.** Pick a short run id (`lowercase-with-hyphens`) and run
+   `init <run-id> [--every N] [--idea-file <path>]`. N defaults to 3. If the idea is in a file,
+   pass it with `--idea-file`. Otherwise write `idea.md` with the Write tool, holding the human's
+   own words: each paragraph must appear in one of their messages. Show the human `idea.md` and
+   ask them to reply `approve idea`. Then `advance`.
+2. **Evaluation.** `eval-round` opens round 0. Start both evaluators in one message, then
+   `advance`. Tell the human that they can reply `end questions` at any point to stop being
+   asked.
+3. **Grilling.** Repeat:
+   - Read `status`. It lists the open uncertainties: `B<n>` from the behaviour evaluator, `R<n>`
+     from the architecture evaluator.
+   - Work the uncertainties as a design tree: ask first what other answers depend on.
+   - Never ask the human for a fact you can look up in the project or the docs. Look it up and
+     record it with `note --about R1 "<fact, and where it comes from>"`. The evaluators read it
+     as `L<n>`.
+   - Register exactly one question with `ask --about B2,R1 "<question>"`. Show it to the human
+     as written, followed by your recommended answer, and ask nothing else in that message.
+   - The hook logs the human's reply in `user_architecture_design_responses.md`, verbatim.
+   - When `ask` refuses because re-evaluation is due, or no uncertainty is left to ask about, run
+     `eval-round` and start both evaluators with the new round. They return a fresh list of open
+     uncertainties.
+   - The phase ends when a round that has seen every message and lookup has nothing open, or
+     when the human replies `end questions`. In that case the open uncertainties go into the
+     description's open points. Then `advance`.
+4. **Description.** Start the author with round 1, then the auditor with round 1. While the
+   latest audit has critical or major findings, or the human has written since it, start the
+   author with the next round and then the auditor with it. `advance` once clean.
+5. **GCHS.** Start the author with round 1: it runs distilling-goals on the description and
+   renders `architecture_design_gchs.md`. Then start both reviewers with round 1 in one message.
+   The evaluator checks the file against the human's answers and the description. The auditor
+   checks it against the distilling-goals rules and the answers. After a round with issues:
+   - If a critical or major finding targets the description, run `reopen-description`. The GCHS
+     work is archived and the run returns to DESCRIPTION. Continue from step 4 with the author's
+     next round; the author reads the archived findings.
+   - Otherwise, start the author with the next round (it fixes the goal model and records a
+     disposition for each finding), then both reviewers with that round.
+
+   `advance` once both reviews are clean.
+6. **Done.** Report:
+   - the run folder;
+   - the three files: `user_architecture_design_responses.md`,
+     `architecture_general_description.md` and `architecture_design_gchs.md`;
+   - the open questions the GCHS file lists, and any choices it marks unjustified.
+
+   Then stop. Never start the design.
+
+## Red flags
+
+| Thought | Reality |
+|---|---|
+| "I'll batch three questions to save time" | One registered question per message. Each answer is logged against its question. |
+| "I'll tidy up the idea before writing idea.md" | The hook refuses it, and the human must approve the file. |
+| "This uncertainty is obviously settled; skip re-evaluation" | Only an evaluator round closes uncertainties. |
+| "I'll tell the evaluator what I think the gaps are" | The prompt is the three task lines. Agents read the files. |
+| "Small fix; I'll edit the description or the gchs file myself" | You own no file after intake. Start the author's next round. |
+| "The gchs finding is really about the description; I'll let the gchs author work around it" | Run `reopen-description`. |
+| "Round 10 still has a major finding; one more round" | Block and report. The cap is the human's. |
+| "Next I'll design the containers" | Stop at DONE. Design is another skill's job. |

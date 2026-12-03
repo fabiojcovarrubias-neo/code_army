@@ -13,6 +13,7 @@ Claude Code folder and wires the hooks.
 
 | Skill | What it does | Starts when |
 |---|---|---|
+| [capturing-architecture-intent](skills/capturing-architecture-intent/SKILL.md) | Captures the whole intent behind a system architecture idea. Two evaluators assess it (goals, constraints, hard and soft choices; scale, deployment, integrations, trade-offs), then it questions you one registered question at a time until a fresh evaluation leaves nothing open. An author-auditor pair writes the general description, and distilling-goals turns that into goals, constraints and choices, reviewed against your own words. Its hooks enforce every step and log your answers verbatim. Writes `user_architecture_design_responses.md`, `architecture_general_description.md` and `architecture_design_gchs.md` in `.specs/architecture/<run-id>/`. | You have a system idea and want to be interviewed until its intent is complete. |
 | [distilling-goals](skills/distilling-goals/SKILL.md) | Questions feature wishes or a product brief down to fundamental goals, hard constraints and architecture choices, from two independent drafts merged and audited. Writes `goal_model.json` and `brief.json`. | You ask for the real goals behind an idea or brief. |
 | [designing-c4-architecture](skills/designing-c4-architecture/SKILL.md) | Designs a system's architecture at the C4 container and component levels from its goals, constraints and architecture choices, with every container, component and integration reviewed by an independent agent. Its hooks enforce the phase gates. Writes `architecture.md`, `architecture.html` and `architecture-model.json`. How it works, for any reader: [docs/designing-c4-architecture-explained.html](docs/designing-c4-architecture-explained.html). | You ask for a system's architecture to be designed from its goals and constraints. |
 | [human-semantic-first](skills/human-semantic-first/SKILL.md) | Writes, revises or reviews a development contract, spec or plan so its meaning survives an independent reading. Only an independent reconstruction can declare it ready. | You write, patch, review or call ready a contract for a coding agent. |
@@ -31,14 +32,17 @@ pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its 
 
 | Agent | Used by |
 |---|---|
-| `goal-drafter`, `goal-model-auditor` | distilling-goals |
+| `intent-behavior-evaluator`, `intent-architecture-evaluator`, `intent-description-author`, `intent-description-auditor`, `intent-gchs-author`, `intent-gchs-evaluator`, `intent-gchs-auditor` | capturing-architecture-intent |
+| `goal-drafter`, `goal-model-auditor` | distilling-goals, also run by capturing-architecture-intent |
 | `c4-architect`, `c4-container-auditor`, `c4-component-designer`, `c4-component-auditor`, `c4-container-integrator`, `c4-global-integrator` | designing-c4-architecture |
 | `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor` | code-commander |
 | `icaa-auditor` | master-coder-ICAA |
 
 ## How the skills fit together
 
-1. **distilling-goals** turns an idea into goals and constraints (`brief.json`).
+1. **capturing-architecture-intent** interviews you about a system idea and records its whole intent, using
+   **distilling-goals** for the goals, constraints and choices. Or run **distilling-goals** alone on a
+   one-off text: it turns an idea into goals and constraints (`brief.json`).
 2. **designing-c4-architecture** designs the containers and components from those goals and constraints, or you use any method you like.
 3. **human-semantic-first** governs writing the development contract.
 4. **select-algorithm** chooses the algorithm and library for each need and records the decision in the contract.
@@ -91,6 +95,12 @@ installer fills the hook and interpreter paths into the installed agent files.
 
 ## Using the skills
 
+- **capturing-architecture-intent**: give it your idea, then reply `approve idea` once the `idea.md` it shows
+  you is your text. Answer its questions one at a time; reply `end questions` to stop being asked. Every
+  message you send during the run is logged verbatim. Its gates are hooks in its own `SKILL.md`, active only
+  while the skill runs. It needs distilling-goals installed. A run lives in
+  `<project>/.specs/architecture/<run-id>/` and ends with the goals, constraints and choices; it never starts
+  the design.
 - **distilling-goals**: give it the idea text. Its checker, `scripts/goal_model.py`, needs only Python 3.
 - **designing-c4-architecture**: give it the goals, constraints and any architecture choices, then
   reply `approve brief` once the brief it shows you is right; that is the only sign-off, and the
@@ -123,6 +133,7 @@ The hooks run from `code_army/hooks/` through one dispatcher, `global_hooks.py`.
 ```bash
 cd hooks && python -m pytest tests -p no:cacheprovider
 python -m pytest skills/distilling-goals/tests
+python -m pytest skills/capturing-architecture-intent/tests -p no:cacheprovider
 python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
 cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
 ```
