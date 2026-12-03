@@ -47,8 +47,9 @@ nothing else.
 `intent_run.py` owns the phase gates and the answer log; the hooks enforce them. Run it as one
 plain command, never chained with others:
 `{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_run.py" <command>`.
-Its commands are `status`, `advance`, `eval-round`, `ask`, `note`, `reopen-description` and
-`block "<reason>"`. File formats are in `references/schema.md` in this skill's folder. The run
+Its commands are `status`, `advance`, `eval-round`, `ask`, `note`, `reopen-description`,
+`pause "<reason>"` and `block "<reason>"`. Pass `--run <run folder>` when your working
+directory is not the project. File formats are in `references/schema.md` in this skill's folder. The run
 folder is `<project>/.specs/architecture/<run-id>/`.
 
 ## Phases
@@ -62,8 +63,13 @@ folder is `<project>/.specs/architecture/<run-id>/`.
 | GCHS | `intent-gchs-author`, then `intent-gchs-evaluator` and `intent-gchs-auditor` in one message; repeat while either has a critical or major finding. | both latest reviews, of the current `architecture_design_gchs.md` and every message, are clean |
 | DONE | Report, then stop. | — |
 
-After each step run `status`; when it says the gate holds, run `advance`. Review loops stop at
-10 rounds. If round 10 still has critical or major findings, run `block` and report to the
+After each step run `status`; when it says the gate holds, run `advance`.
+
+The hooks block you from stopping mid-run. To stop and talk with the human about something
+outside the interview (a defect, a choice about the run itself), first run
+`pause "<reason>"`. Their next message is logged as usual and resumes the run.
+
+Review loops stop at 10 rounds. If round 10 still has critical or major findings, run `block` and report to the
 human. Every message the human sends from EVALUATION to GCHS is logged verbatim as `H<n>`.
 Reviews must then be redone against it.
 
@@ -107,12 +113,13 @@ INTENT_RUN: <run folder>
      - 2 to 4 options, your recommended answer first, its label ending in "(Recommended)";
      - each option's description says what choosing it means for the system.
 
-     The human can always type their own answer instead. If the tool is unavailable, show the
+     The human can always type their own answer in the window's free-text option.
+   - The hook logs the window's answer in `user_architecture_design_responses.md`, verbatim.
+   - A message the human types while a window question is pending is logged verbatim too, but
+     it is not the answer. Respond to it, then put the same question in a window again.
+   - Only if the AskUserQuestion tool is unavailable, register with `ask --typed`. Then show the
      question as written, followed by your recommended answer, and ask nothing else in that
-     message.
-   - The hook logs the human's reply in `user_architecture_design_responses.md`, verbatim,
-     whether it is chosen in the window or typed.
-   - If the reply does not answer the question, register the question again and ask it again.
+     message: the human's next typed message is the answer.
    - When `ask` refuses because re-evaluation is due, or no uncertainty is left to ask about, run
      `eval-round` and start both evaluators with the new round. They return a fresh list of open
      uncertainties.

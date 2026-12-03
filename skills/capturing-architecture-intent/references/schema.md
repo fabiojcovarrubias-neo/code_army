@@ -33,7 +33,9 @@
 - **The answer log** starts with the idea. Each message the human sends from EVALUATION to GCHS
   becomes a section `## H<n>: …`. In GRILLING, a reply to the pending question is headed
   `## H<n>: answer to Q<m> (about B2, R1)` and holds the question, then the reply verbatim in a
-  fenced block.
+  fenced block. A message typed while a window question is pending is headed
+  `## H<n>: message while Q<m> was pending (not its answer …)`: it is logged, but the question
+  still waits for its window.
 - **Lookups** are `## L<n> (about R1)` sections: facts, not the human's words, each with its
   source.
 - **Citations:** cite the idea as `[idea]`, a message as `[H<n>]` and a lookup as `[L<n>]`. A

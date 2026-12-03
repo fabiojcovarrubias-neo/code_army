@@ -71,7 +71,7 @@ TASK_NAMES = {
     "audit-gchs": "gchs-auditor",
 }
 COORDINATOR_COMMANDS = frozenset(
-    {"init", "advance", "block", "eval-round", "ask", "note", "reopen-description"}
+    {"init", "advance", "block", "eval-round", "ask", "note", "reopen-description", "pause"}
 )
 DESCRIPTION_SECTIONS = (
     "System purpose",
@@ -292,6 +292,15 @@ def record_prompt(run: Path, prompt: str, via: str = "") -> str | None:
         return "the human ended the questions; run `intent_run.py advance`"
     data["answers"] += 1
     hid = f"H{data['answers']}"
+    data["paused"] = None  # any human message resumes a paused run
+    if pending and pending.get("channel", "typed") == "window" and not via:
+        head = (f"\n## {hid}: message while {pending['id']} was pending (not its answer: it is "
+                "answered in the question window)\n\n**Verbatim:**\n\n")
+        _append(run, RESPONSES, head + _fenced(prompt) + "\n")
+        write_state(run, data)
+        return (f"recorded the human's message as {hid} in {RESPONSES}, not its answer to "
+                f"{pending['id']}, which still waits for the question window. Respond to the "
+                f"message, then put {pending['id']} to the human again in a window")
     if pending:
         about = ", ".join(pending["about"])
         head = f"\n## {hid}: answer to {pending['id']} (about {about})\n\n"
@@ -819,7 +828,21 @@ def open_round(run: Path) -> tuple[bool, str]:
                   f"INTENT_ROUND: {number}")
 
 
-def ask(run: Path, about: str, text: str) -> tuple[bool, str]:
+def pause(run: Path, reason: str) -> tuple[bool, str]:
+    """Let the coordinator stop to talk with the human; their next message resumes the run."""
+    data = state(run)
+    if data["phase"] not in LOGGED_PHASES:
+        return False, f"no pause is needed in phase {data['phase']}: the coordinator may stop"
+    if not reason.strip():
+        return False, "give the reason for pausing"
+    at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    data["paused"] = {"reason": reason.strip(), "at": at, "phase": data["phase"]}
+    data.setdefault("pauses", []).append(data["paused"])
+    write_state(run, data)
+    return True, "paused; the human's next message resumes the run"
+
+
+def ask(run: Path, about: str, text: str, typed: bool = False) -> tuple[bool, str]:
     data = state(run)
     if data["phase"] != "GRILLING" or data.get("ended_by_human"):
         return False, "questions are asked only in GRILLING, before the human ends them"
@@ -838,10 +861,13 @@ def ask(run: Path, about: str, text: str) -> tuple[bool, str]:
                        f"question; not open: {', '.join(unknown)}")
     data["questions"] += 1
     asked_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    channel = "typed" if typed else "window"
     data["pending"] = {"id": f"Q{data['questions']}", "text": text.strip(), "about": ids,
-                       "asked_at": asked_at}
+                       "asked_at": asked_at, "channel": channel}
     write_state(run, data)
-    return True, f"Q{data['questions']} registered; show it to the human exactly as written"
+    how = ("show it as text; the human's next typed message is its answer" if typed
+           else "put it to the human in an AskUserQuestion window, worded exactly as registered")
+    return True, f"Q{data['questions']} registered; {how}"
 
 
 def print_status(run: Path) -> int:
@@ -873,7 +899,8 @@ def run_command(run: Path, args: argparse.Namespace) -> int:
     actions = {
         "advance": lambda: advance(run),
         "eval-round": lambda: open_round(run),
-        "ask": lambda: ask(run, args.about, args.question),
+        "ask": lambda: ask(run, args.about, args.question, args.typed),
+        "pause": lambda: pause(run, args.reason),
         "note": lambda: add_lookup(run, args.about, args.fact),
         "reopen-description": lambda: reopen_description(run),
     }
@@ -930,7 +957,10 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("eval-round")
     question = sub.add_parser("ask")
     question.add_argument("--about", required=True, help="open uncertainty ids, comma-separated")
+    question.add_argument("--typed", action="store_true",
+                          help="answered by the next typed message; only when no window tool")
     question.add_argument("question")
+    sub.add_parser("pause").add_argument("reason")
     note = sub.add_parser("note")
     note.add_argument("--about", required=True, help="open uncertainty ids, comma-separated")
     note.add_argument("fact", help="the fact and where it comes from")

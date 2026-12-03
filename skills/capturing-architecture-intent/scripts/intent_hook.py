@@ -158,6 +158,17 @@ def last_turn_text(path: str | None) -> str:
     return "\n".join(said)
 
 
+def last_turn_windows(path: str | None) -> list[str]:
+    """The questions put in question windows since the human's last own message."""
+    asked: list[str] = []
+    for record in _records(path):
+        if record.get("type") == "user" and _texts(record):
+            asked = []
+        elif record.get("type") == "assistant":
+            asked += window_questions(record)
+    return asked
+
+
 def window_questions(record: dict) -> list[str]:
     """The questions an assistant record put to the human in a question window."""
     content = (record.get("message") or {}).get("content")
@@ -336,6 +347,9 @@ def check_question(event: dict, run: Path, phase: str) -> dict | None:
     if phase != "GRILLING" or not pending:
         return deny("register the question first with `intent_run.py ask`; only a registered "
                     "question may be put to the human in a question window")
+    if pending.get("channel") == "typed":
+        return deny(f"{pending['id']} was registered with --typed; ask it as text, or register "
+                    "it again without --typed")
     if len(questions) != 1 or m.normalise(str(questions[0].get("question", ""))) != m.normalise(
             pending["text"]):
         return deny(f"the window must hold one question, worded exactly as {pending['id']}: "
@@ -467,9 +481,17 @@ def on_stop(event: dict, run: Path, phase: str) -> dict | None:
     if phase in m.STOPPABLE or event.get("stop_hook_active") or event.get("background_tasks"):
         return None
     pending = m.state(run).get("pending")
+    if m.state(run).get("paused"):
+        return None
     if phase == "GRILLING" and pending:
-        shown = m.normalise(last_turn_text(event.get("transcript_path")))
-        if m.normalise(pending["text"]) in shown:
+        path = event.get("transcript_path")
+        if pending.get("channel", "typed") == "window":
+            shown = [m.normalise(q) for q in last_turn_windows(path)]
+            if m.normalise(pending["text"]) in shown:
+                return None
+            return block(f"put {pending['id']} to the human in an AskUserQuestion window, worded "
+                         f"exactly as registered: {pending['text']}")
+        if m.normalise(pending["text"]) in m.normalise(last_turn_text(path)):
             return None
         return block(f"show {pending['id']} to the human exactly as registered: {pending['text']}")
     gaps = m.gate(run, phase)

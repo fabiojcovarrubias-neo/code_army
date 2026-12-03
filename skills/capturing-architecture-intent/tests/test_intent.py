@@ -229,7 +229,7 @@ def start(project: Path, monkeypatch, every: int = 3) -> Path:
 
 
 def answer(project: Path, monkeypatch, text: str, about: str = "B1") -> None:
-    assert cli("ask", "--about", about, f"Question about {about}?")[0] == 0
+    assert cli("ask", "--typed", "--about", about, f"Question about {about}?")[0] == 0
     say(text, monkeypatch)
 
 
@@ -446,7 +446,7 @@ def test_ask_cites_only_open_uncertainties_one_question_at_a_time(project, monke
 
 def test_an_answer_is_recorded_verbatim_against_its_question(project, monkeypatch):
     start(project, monkeypatch)
-    cli("ask", "--about", "B1", "How many members?")
+    cli("ask", "--typed", "--about", "B1", "How many members?")
     reply = "About 200 members.\n\n```\nweird ``` fence\n```\nThanks"
     response = say(reply, monkeypatch)
     assert "H1" in response["hookSpecificOutput"]["additionalContext"]
@@ -629,7 +629,7 @@ def test_ask_waits_for_an_open_round_to_finish(project, monkeypatch):
 def test_stop_in_grilling_needs_the_registered_question_shown(project, monkeypatch, tmp_path):
     start(project, monkeypatch)
     assert blocked(hook({"hook_event_name": "Stop"}, monkeypatch))  # nothing asked
-    cli("ask", "--about", "B1", "How many  members\nwill book?")
+    cli("ask", "--typed", "--about", "B1", "How many  members\nwill book?")
     shown = transcript(tmp_path, "s1", [assistant_record("Q1: How many members will book?")])
     assert hook({"hook_event_name": "Stop", "transcript_path": shown}, monkeypatch) is None
     hidden = transcript(tmp_path, "s2", [assistant_record("Let me think.")])
@@ -658,6 +658,57 @@ def test_a_message_after_a_clean_round_must_be_evaluated_too(project, monkeypatc
     say("Oh, and it must run offline.", monkeypatch)
     code, out = cli("advance")
     assert code == 1 and "eval-round" in out
+
+
+def test_a_typed_message_does_not_answer_a_window_question(project, monkeypatch):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    out = say("Can you show the options as buttons?", monkeypatch)
+    assert "not its answer" in out["hookSpecificOutput"]["additionalContext"]
+    text = responses(project)
+    assert "Can you show the options as buttons?" in text and "not its answer" in text
+    assert state(project)["pending"]["id"] == "Q1"  # still waiting for the window
+    assert state(project)["answers"] == 1  # but logged, and the evaluators will read it
+
+
+def test_a_window_question_must_be_shown_in_a_window(project, monkeypatch, tmp_path):
+    start(project, monkeypatch)
+    cli("ask", "--about", "B1", "Where does the list live?")
+    as_text = transcript(tmp_path, "t", [assistant_record("Where does the list live?")])
+    assert blocked(hook({"hook_event_name": "Stop", "transcript_path": as_text}, monkeypatch))
+    use = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "name": "AskUserQuestion",
+         "input": window("Where does the list live?")["tool_input"]}]}}
+    in_window = transcript(tmp_path, "w2", [use])
+    assert hook({"hook_event_name": "Stop", "transcript_path": in_window}, monkeypatch) is None
+
+
+def test_a_typed_question_cannot_be_put_in_a_window(project, monkeypatch):
+    start(project, monkeypatch)
+    cli("ask", "--typed", "--about", "B1", "Where does the list live?")
+    assert denied(hook(window("Where does the list live?"), monkeypatch))
+
+
+def test_pause_lets_the_coordinator_talk_and_the_next_message_resumes(project, monkeypatch):
+    start(project, monkeypatch)
+    assert blocked(hook({"hook_event_name": "Stop"}, monkeypatch))
+    assert cli("pause", "   ")[0] == 1  # a reason is required
+    assert cli("pause", "asking whether to fix a skill defect first")[0] == 0
+    assert hook({"hook_event_name": "Stop"}, monkeypatch) is None
+    assert "fix a skill defect" in state(project)["pauses"][-1]["reason"]
+    say("Fix it first", monkeypatch)
+    assert state(project)["paused"] is None
+    assert blocked(hook({"hook_event_name": "Stop"}, monkeypatch))
+
+
+def test_pause_is_the_coordinators_only_and_only_mid_run(project, monkeypatch):
+    run = init_with_idea(project)
+    assert cli("pause", "why not")[0] == 1  # INTAKE can stop anyway
+    say("approve idea", monkeypatch)
+    cli("advance")
+    script = "python3.12 -I C:/x/scripts/intent_run.py"
+    agent = "intent-behavior-evaluator"
+    assert denied(hook(shell(f"{script} --run {run.as_posix()} pause 'tired'", agent), monkeypatch))
 
 
 def test_the_human_can_end_the_questions(project, monkeypatch):
