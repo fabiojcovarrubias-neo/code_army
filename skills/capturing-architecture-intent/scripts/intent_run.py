@@ -63,7 +63,8 @@ ACTIONS = ("fixed", "rejected")
 CARRIED_ACTIONS = ("avoided", "not-applicable")
 EVALUATORS = {
     "behavior": ("B", ("goals", "constraints", "hard_choices", "soft_choices")),
-    "architecture": ("R", ("scale", "deployment", "integrations", "trade_offs")),
+    "architecture": ("R", ("scale", "deployment", "integrations", "trade_offs", "data_storage",
+                           "compute", "capacity")),
 }
 GCHS_REVIEWERS = ("gchs-evaluator", "gchs-auditor")
 # task -> the name its rounds are recorded under

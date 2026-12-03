@@ -68,8 +68,8 @@
 - `evaluator` is either:
   - `behavior`: assessment keys `goals`, `constraints`, `hard_choices`, `soft_choices`; ids
     `B<n>`;
-  - `architecture`: assessment keys `scale`, `deployment`, `integrations`, `trade_offs`; ids
-    `R<n>`.
+  - `architecture`: assessment keys `scale`, `deployment`, `integrations`, `trade_offs`,
+    `data_storage`, `compute`, `capacity`; ids `R<n>`.
 - `answers_seen` is the value `state.json` records for this round under `rounds`.
 - `uncertainties` lists only what is still open after every message and lookup the round covers.
   An uncertainty that stays open keeps its id from round to round. A new one takes the next

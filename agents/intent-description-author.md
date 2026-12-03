@@ -26,6 +26,7 @@ lists, in its order.
   it. A "must" or "never" that limits the solution is a constraint; an "I'd like" is a
   preference. A named library, service or algorithm to use as is is a hard choice. A described
   mechanism that leaves much open is a soft choice, with what it leaves open.
+- Put what the sources say about data storage, compute and initial capacity under Scale.
 - Cite each statement's source as `[idea]`, `[H<n>]` or `[L<n>]`.
 - Add nothing the sources do not say. If you must interpret, write the interpretation as an open
   point.

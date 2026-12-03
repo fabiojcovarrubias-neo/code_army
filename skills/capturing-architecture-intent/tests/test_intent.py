@@ -21,7 +21,8 @@ import intent_run  # noqa: E402
 
 IDEA = "A booking app for a small climbing gym.\n\nMembers reserve a wall slot from their phone."
 BEHAVIOR_KEYS = ("goals", "constraints", "hard_choices", "soft_choices")
-ARCH_KEYS = ("scale", "deployment", "integrations", "trade_offs")
+ARCH_KEYS = ("scale", "deployment", "integrations", "trade_offs", "data_storage", "compute",
+             "capacity")
 REVIEW_TASKS = {"description": "audit-description", "gchs-evaluator": "evaluate-gchs",
                 "gchs-auditor": "audit-gchs"}
 
@@ -412,6 +413,21 @@ def test_an_evaluator_cannot_finish_without_a_valid_evaluation(project, monkeypa
     assert blocked(hook(stop, monkeypatch))
     put_eval(project, "behavior", 0, 0, ["B1"])
     assert hook(stop, monkeypatch) is None
+
+
+def test_the_architecture_evaluation_covers_storage_compute_and_capacity(project, monkeypatch):
+    run = to_evaluation(project, monkeypatch)
+    cli("eval-round")
+    put_eval(project, "behavior", 0, 0, [])
+    old = evaluation("architecture", 0, 0, [])
+    del old["assessments"]["capacity"]
+    (run / "evaluations" / "architecture.r0.json").write_text(json.dumps(old), "utf-8")
+    code, out = cli("advance")
+    assert code == 1 and "capacity" in out
+    open_capacity = evaluation("architecture", 0, 0, ["R1"])
+    open_capacity["uncertainties"][0]["area"] = "capacity"
+    (run / "evaluations" / "architecture.r0.json").write_text(json.dumps(open_capacity), "utf-8")
+    assert cli("advance")[0] == 0
 
 
 def test_evaluation_ids_carry_their_evaluators_prefix(project, monkeypatch):

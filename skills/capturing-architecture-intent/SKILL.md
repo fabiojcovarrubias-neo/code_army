@@ -3,7 +3,8 @@ name: capturing-architecture-intent
 description: >
   Use when a human has a system architecture idea and its whole intent must be captured before
   any design: its goals, constraints, hard and soft architecture choices, scale, deployment,
-  integrations and trade-offs, by questioning the human until nothing that matters is uncertain.
+  integrations, trade-offs, data storage, compute and initial capacity, by questioning the human
+  until nothing that matters is uncertain.
   Use for "here is my system idea, interview me", "capture the architecture intent", "grill me
   about this architecture", or preparing the goals, constraints and choices of a new system.
 hooks:
