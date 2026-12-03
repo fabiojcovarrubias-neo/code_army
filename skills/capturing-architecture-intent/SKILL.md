@@ -140,10 +140,16 @@ INTENT_RUN: <run folder>
    - Otherwise, start the author with the next round (it fixes the goal model and records a
      disposition for each finding), then both reviewers with that round.
 
-   `advance` once both reviews are clean. If the GCHS file lists open questions, the run goes
+   In a later GCHS cycle, the author's round 1 must also account in `gchs/carried.json` for
+   every earlier cycle's GCHS finding, so fixed mistakes do not come back.
+   `advance` once both reviews are clean. If there are open questions (step 6), the run goes
    to CONFIRMATION; otherwise it is done.
-6. **Confirmation.** `status` lists the open questions as `GQ<n>`.
-   - Ask each with `ask --about GQ1 "<question>"` and a question window. Build its options from
+6. **Confirmation.** `status` lists the open questions:
+   - `GQ<n>`: the GCHS file's own open questions.
+   - `RQ<n>`: reviewer findings with `"target": "human"`, from the latest description audit and
+     GCHS reviews. They turn on how the human's words should be read, so they never hold a
+     review loop; only the human settles them.
+   - Ask each with `ask --about GQ1 "<question>"` (or `RQ1`) and a question window. Build its options from
      the alternatives the GCHS file gives.
    - Then `advance`:
      - With any answer, the GCHS work is archived and the run returns to DESCRIPTION. The

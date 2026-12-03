@@ -57,8 +57,10 @@ RUN_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SHA = re.compile(r"^[0-9a-f]{64}$")
 SEVERITIES = ("critical", "major", "minor")
 SERIOUS = frozenset({"critical", "major"})
-TARGETS = ("gchs", "description")
+HUMAN = "human"  # a finding only the human can settle: it turns on how their words are read
+TARGETS = ("gchs", "description", HUMAN)
 ACTIONS = ("fixed", "rejected")
+CARRIED_ACTIONS = ("avoided", "not-applicable")
 EVALUATORS = {
     "behavior": ("B", ("goals", "constraints", "hard_choices", "soft_choices")),
     "architecture": ("R", ("scale", "deployment", "integrations", "trade_offs")),
@@ -402,13 +404,23 @@ def check_review(path: Path, rnd: int, gchs: bool) -> tuple[list[str], dict]:
             continue
         if item.get("severity") not in SEVERITIES:
             errors.append(f"{where}: {item['id']} severity must be one of {', '.join(SEVERITIES)}")
-        if gchs and item.get("target") not in TARGETS:
-            errors.append(f"{where}: {item['id']} target must be one of {', '.join(TARGETS)}")
-    serious = any(isinstance(f, dict) and f.get("severity") in SERIOUS for f in findings)
+        allowed = TARGETS if gchs else (None, HUMAN)
+        if item.get("target") not in allowed:
+            names = ", ".join(t for t in allowed if t)
+            errors.append(f"{where}: {item['id']} target must be {names}")
+        if item.get("target") == HUMAN and not _text(item.get("question")):
+            errors.append(f"{where}: {item['id']} targets the human, so it needs the question "
+                          "to put to them")
+    serious = any(isinstance(f, dict) and blocking(f) for f in findings)
     verdict = "ISSUES" if serious else "CLEAN"
     if doc.get("verdict") != verdict:
         errors.append(f"{where}: verdict must be {verdict}")
     return errors, doc
+
+
+def blocking(finding: dict) -> bool:
+    """A critical or major finding holds its loop, unless only the human can settle it."""
+    return finding.get("severity") in SERIOUS and finding.get("target") != HUMAN
 
 
 def review_doc(run: Path, name: str, rnd: int) -> dict:
@@ -454,8 +466,55 @@ def serious_findings(run: Path, rnd: int) -> list[tuple[str, dict]]:
         (name, f)
         for name in GCHS_REVIEWERS
         for f in review_doc(run, name, rnd).get("findings", [])
-        if isinstance(f, dict) and f.get("severity") in SERIOUS
+        if isinstance(f, dict) and blocking(f)
     ]
+
+
+def reviewer_questions(run: Path) -> dict[str, str]:
+    """Questions the latest description audit and gchs reviews leave to the human, as RQ<n>."""
+    docs = [review_doc(run, "description", last_round(run, "description"))]
+    rnd = max(last_round(run, n) for n in GCHS_REVIEWERS)
+    docs += [review_doc(run, n, rnd) for n in GCHS_REVIEWERS]
+    asked = [str(f["question"]) for doc in docs for f in doc.get("findings", [])
+             if isinstance(f, dict) and f.get("target") == HUMAN and _text(f.get("question"))]
+    return {f"RQ{n}": q for n, q in enumerate(dict.fromkeys(asked), 1)}
+
+
+def carried_findings(run: Path) -> list[tuple[int, str, int, str]]:
+    """(cycle, reviewer, round, finding) of every blocking gchs finding of an archived cycle."""
+    found = []
+    for path in sorted((run / "superseded").glob("cycle*/reviews/*.r*.json")):
+        match = re.fullmatch(r"([a-z-]+)\.r(\d+)\.json", path.name)
+        cycle = re.fullmatch(r"cycle(\d+)", path.parent.parent.name)
+        if not match or not cycle:
+            continue
+        try:
+            doc = load(path)
+        except IntentError:
+            continue
+        found += [(int(cycle.group(1)), match.group(1), int(match.group(2)), str(f.get("id")))
+                  for f in doc.get("findings", [])
+                  if isinstance(f, dict) and blocking(f) and f.get("target") == "gchs"]
+    return found
+
+
+def carried_gaps(run: Path) -> list[str]:
+    """A new GCHS cycle says, for every earlier blocking gchs finding, how it is avoided."""
+    owed = carried_findings(run)
+    if not owed:
+        return []
+    where = f"{GCHS_DIR}/carried.json"
+    try:
+        doc = load(run / GCHS_DIR / "carried.json")
+    except IntentError as exc:
+        return [f"{where}: {exc}; account for {len(owed)} finding(s) of earlier cycles"]
+    answered = {
+        (d.get("cycle"), d.get("review"), d.get("round"), d.get("finding"))
+        for d in doc.get("dispositions", [])
+        if isinstance(d, dict) and d.get("action") in CARRIED_ACTIONS and _text(d.get("note"))
+    }
+    return [f"{where}: no disposition (avoided or not-applicable, with a note) for cycle {c} "
+            f"{name} round {r} {fid}" for c, name, r, fid in owed if (c, name, r, fid) not in answered]
 
 
 # ---------------------------------------------------------------- description
@@ -669,7 +728,7 @@ def unasked(data: dict) -> dict[str, str]:
 def leave_gchs(run: Path, data: dict) -> str:
     """Where a closed GCHS goes: its open questions back to the human, or DONE."""
     confirm = confirm_state(data)
-    open_now = gchs_open_questions(run)
+    open_now = gchs_open_questions(run) | reviewer_questions(run)
     if open_now and not confirm["ended"] and confirm["cycles"] < CONFIRM_CAP:
         confirm.update(open=open_now, answered=[])
         return "CONFIRMATION"
@@ -736,6 +795,9 @@ def spawn_gaps(run: Path, task: str, rnd: int) -> list[str]:
         if rnd > max(spawned_round(run, "gchs-author"), 1) or (
                 rnd > 1 and fixes_gaps(run, rnd)):
             return [f"the gchs author's round {rnd} must finish first"]
+        if rnd == 1 and carried_gaps(run):
+            return ["the gchs author must first account for earlier cycles' findings in "
+                    f"{GCHS_DIR}/carried.json"]
         errors = gchs_gaps(run)
         if errors:
             return errors
@@ -759,7 +821,7 @@ def output_gaps(run: Path, task: str, rnd: int) -> list[str]:
             errors.append(f"the description is unchanged since audit round {rnd - 1}")
         return errors
     if task == "write-gchs":
-        return gchs_gaps(run) + (fixes_gaps(run, rnd) if rnd > 1 else [])
+        return gchs_gaps(run) + (fixes_gaps(run, rnd) if rnd > 1 else carried_gaps(run))
     name = TASK_NAMES[task]
     target = DESCRIPTION if name == "description" else GCHS_MD
     errors, doc = check_review(review_path(run, name, rnd), rnd, name != "description")

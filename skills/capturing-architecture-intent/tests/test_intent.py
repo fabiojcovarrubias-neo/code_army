@@ -167,8 +167,10 @@ def review(rnd: int, sha: str, severities: list[str], answers_seen: int = 1,
                    "evidence": "e", "fix": "f"}
         if target:
             finding["target"] = target
+        if target == "human":
+            finding["question"] = f"Which reading of the human's words is meant ({i})?"
         findings.append(finding)
-    clean = not any(s in ("critical", "major") for s in severities)
+    clean = target == "human" or not any(s in ("critical", "major") for s in severities)
     return {"round": rnd, "reviewed_sha256": sha, "answers_seen": answers_seen,
             "findings": findings, "verdict": "CLEAN" if clean else "ISSUES"}
 
@@ -1052,6 +1054,86 @@ def test_a_confirmation_window_must_carry_the_registered_question(project, monke
     cli("ask", "--about", "GQ1", "When are the peak hours?")
     assert denied(hook(window("Something else?"), monkeypatch))
     assert hook(window("When are the peak hours?"), monkeypatch) is None
+
+
+def test_an_interpretation_dispute_does_not_block_and_goes_to_the_human(project, monkeypatch):
+    run = to_gchs(project, monkeypatch)
+    sha = write_gchs(project, run, dict(GOAL_MODEL, open_questions=[]))
+    put_review(project, "gchs-evaluator", 1, sha, ["major"], target="human")
+    put_review(project, "gchs-auditor", 1, sha, [])
+    code, out = cli("advance")
+    assert code == 0, out
+    assert state(project)["phase"] == "CONFIRMATION"  # no goal-model questions, yet asked
+    code, out = cli("status")
+    assert "RQ1" in out and "Which reading" in out
+    assert cli("ask", "--about", "RQ1", "Which reading is meant?")[0] == 0
+
+
+def test_a_human_target_finding_needs_its_question(project, monkeypatch):
+    run = to_gchs(project, monkeypatch)
+    sha = write_gchs(project, run)
+    put_review(project, "gchs-evaluator", 1, sha, ["major"], target="human")
+    path = intent_run.review_path(run, "gchs-evaluator", 1)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    del doc["findings"][0]["question"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    put_review(project, "gchs-auditor", 1, sha, [])
+    code, out = cli("advance")
+    assert code == 1 and "question" in out
+
+
+def test_a_description_dispute_is_asked_at_confirmation(project, monkeypatch):
+    run = to_description(project, monkeypatch)
+    put_review(project, "description", 1, describe(project), ["major"], target="human")
+    assert cli("advance")[0] == 0  # the dispute does not hold the description
+    sha = write_gchs(project, run, dict(GOAL_MODEL, open_questions=[]))
+    put_review(project, "gchs-evaluator", 1, sha, [])
+    put_review(project, "gchs-auditor", 1, sha, [])
+    assert cli("advance")[0] == 0 and state(project)["phase"] == "CONFIRMATION"
+    assert "RQ1" in state(project)["confirm"]["open"]
+
+
+def test_a_description_audit_may_only_target_the_human(project, monkeypatch):
+    to_description(project, monkeypatch)
+    put_review(project, "description", 1, describe(project), ["minor"], target="gchs")
+    code, out = cli("advance")
+    assert code == 1 and "target" in out
+
+
+def reopened_with_a_fixed_finding(project, monkeypatch) -> Path:
+    """A run whose first GCHS cycle had a serious gchs finding, then reopened the description."""
+    run = to_gchs(project, monkeypatch)
+    sha = write_gchs(project, run)
+    put_review(project, "gchs-evaluator", 1, sha, ["major"])  # target gchs
+    put_review(project, "gchs-auditor", 1, sha, ["major"], target="description")
+    assert cli("reopen-description")[0] == 0
+    (run / intent_run.DESCRIPTION).write_text(DESCRIPTION + "\nRestored [H1].\n", "utf-8")
+    put_review(project, "description", 2, cli("digest", "description")[1].strip(), [])
+    assert cli("advance")[0] == 0 and state(project)["phase"] == "GCHS"
+    return run
+
+
+def test_a_new_cycle_must_account_for_earlier_findings(project, monkeypatch, tmp_path):
+    run = reopened_with_a_fixed_finding(project, monkeypatch)
+    intent_run.record_spawn(run, "write-gchs", 1)
+    write_gchs(project, run)
+    stop = subagent_stop(tmp_path, "intent-gchs-author", "write-gchs", 1, run)
+    out = hook(stop, monkeypatch)
+    assert blocked(out) and "carried" in out["reason"]
+    assert denied(hook(spawn("intent-gchs-evaluator", "evaluate-gchs", 1, run), monkeypatch))
+    carried = {"dispositions": [{"cycle": 1, "review": "gchs-evaluator", "round": 1,
+                                 "finding": "F1", "action": "avoided",
+                                 "note": "the overbooking question is not reintroduced"}]}
+    (run / "gchs" / "carried.json").write_text(json.dumps(carried), encoding="utf-8")
+    assert hook(stop, monkeypatch) is None
+    assert hook(spawn("intent-gchs-evaluator", "evaluate-gchs", 1, run), monkeypatch) is None
+
+
+def test_carried_findings_cover_only_gchs_targets(project, monkeypatch):
+    run = reopened_with_a_fixed_finding(project, monkeypatch)
+    write_gchs(project, run)
+    owed = intent_run.carried_findings(run)
+    assert owed == [(1, "gchs-evaluator", 1, "F1")]  # the description-target finding is not owed
 
 
 def test_a_hand_edited_gchs_file_fails_the_gate(project, monkeypatch):

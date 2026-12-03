@@ -112,13 +112,17 @@ Deployment, External integrations, Critical trade-offs, Open points.
   - `critical`: wrong or missing intent that would mislead the design;
   - `major`: an intent recorded incompletely, inaccurately or at the wrong strength;
   - `minor`: wording, order or clarity.
-- `target` is required in gchs reviews only:
-  - `gchs`: the goal model can fix it;
-  - `description`: the description lost or changed the intent, so only a new description round
-    can fix it.
+- `target` is required in gchs reviews and optional in description audits:
+  - `gchs` (gchs reviews only): the goal model can fix it;
+  - `description` (gchs reviews only): the description lost or changed the intent, so only a
+    new description round can fix it;
+  - `human`: the finding turns on how the human's words should be read, and they allow more than
+    one reading. It also needs a `question` that would settle it. It never holds the loop or
+    counts toward `ISSUES`. Its question is put to the human in CONFIRMATION as `RQ<n>`.
 - `answers_seen` is the number of human messages in `state.json` (`answers`) when the review
   was made. A review counts only for the file digest and the message count it names.
-- `verdict` is `ISSUES` when any finding is critical or major, else `CLEAN`.
+- `verdict` is `ISSUES` when any finding that does not target `human` is critical or major,
+  else `CLEAN`.
 - A reviewer writes only the round it was started for.
 
 ## Fixes (`gchs/fixes.r<n>.json`)
@@ -133,3 +137,18 @@ Deployment, External integrations, Critical trade-offs, Open points.
 Every critical and major finding of round n-1 needs a disposition: `fixed` or `rejected`, with
 a note. The reviewers of round n read it. An unchanged file may be reviewed again when every
 finding was rejected.
+
+## Carried findings (`gchs/carried.json`)
+
+In a later GCHS cycle (when `superseded/` exists), round 1 of the author writes:
+
+```json
+{"dispositions": [
+  {"cycle": 1, "review": "gchs-evaluator", "round": 1, "finding": "F1", "action": "avoided",
+   "note": "No open question offers overbooking; the cap of twelve stays a hard constraint."}
+]}
+```
+
+It needs one disposition, `avoided` or `not-applicable` with a note, for every critical or
+major finding with `"target": "gchs"` in any archived review. Neither the author's round 1 nor
+the reviews of round 1 may finish without it. The reviewers check it.
