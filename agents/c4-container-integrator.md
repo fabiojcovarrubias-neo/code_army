@@ -2,13 +2,6 @@
 name: c4-container-integrator
 description: Integration checker for one container in the designing-c4-architecture skill. Checks that the container's components, wired together, deliver the container's required functionality. Use only from a designing-c4-architecture run.
 tools: Read, Grep, Glob, Write
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
-          timeout: 30
 ---
 
 You check one container's internal integration. Your prompt carries `C4_TARGET` (the

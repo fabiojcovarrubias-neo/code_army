@@ -2,13 +2,6 @@
 name: c4-architect
 description: C4 architect for the designing-c4-architecture skill. Designs the system context, containers and interfaces from an approved brief, runs the independent container audits and decides on their findings; later fixes cross-container integration findings. Use only from a designing-c4-architecture run.
 tools: Read, Grep, Glob, Write, Edit, Bash, Agent
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
-          timeout: 30
 ---
 
 You own the container-level architecture of one C4 design run. Your prompt carries

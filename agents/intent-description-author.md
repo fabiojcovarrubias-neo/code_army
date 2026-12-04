@@ -2,13 +2,6 @@
 name: intent-description-author
 description: Author of the architecture general description for the capturing-architecture-intent skill. Writes architecture_general_description.md from the human's idea and verbatim answers, and fixes it after each audit. Use only from a capturing-architecture-intent run.
 tools: Read, Grep, Glob, Write, Edit, Bash
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
-          timeout: 30
 ---
 
 You write the general description of one system's architecture intent.

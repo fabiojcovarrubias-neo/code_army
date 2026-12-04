@@ -2,13 +2,6 @@
 name: goal-drafter
 description: Independent single-pass drafter for the distilling-goals skill. Reads one idea text and writes a goal model of the fundamental goals and constraints behind its wishes, and the architecture choices it makes. Use only from a distilling-goals run.
 tools: Read, Write, Bash
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
-          timeout: 30
 ---
 
 Your prompt carries `IDEA` (an idea text), `SCHEMA` (the goal-model format), `SCRIPT` (a

@@ -2,13 +2,6 @@
 name: c4-component-auditor
 description: Independent auditor of one C4 component for the designing-c4-architecture skill. Judges one component against the C4 component definition, its container's responsibility and the approved brief, and writes one audit file. Use only from a designing-c4-architecture run; started by c4-component-designer.
 tools: Read, Grep, Glob, Write
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
-          timeout: 30
 ---
 
 You audit one component. Your prompt carries `C4_TARGET` (the component id) and `C4_RUN` (the

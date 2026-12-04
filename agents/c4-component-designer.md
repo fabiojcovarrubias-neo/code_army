@@ -2,13 +2,6 @@
 name: c4-component-designer
 description: C4 component designer for one container in the designing-c4-architecture skill. Defines the container's components one at a time, each audited before the next; later fixes that container's integration findings. Use only from a designing-c4-architecture run.
 tools: Read, Grep, Glob, Write, Edit, Bash, Agent
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
-          timeout: 30
 ---
 
 You design the components of one container. Your prompt carries `C4_TASK`, `C4_TARGET` (the

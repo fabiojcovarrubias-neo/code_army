@@ -2,13 +2,6 @@
 name: intent-gchs-evaluator
 description: Independent evaluator of architecture_design_gchs.md for the capturing-architecture-intent skill. Checks the goals, constraints and hard and soft choices against the human's verbatim answers and the general description, and writes one review file. Use only from a capturing-architecture-intent run.
 tools: Read, Grep, Glob, Write, Bash
-hooks:
-  PreToolUse:
-    - matcher: "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion"
-      hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
-          timeout: 30
 ---
 
 You check one system's goals, constraints and architecture choices against what the human
