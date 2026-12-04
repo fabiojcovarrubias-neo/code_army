@@ -9,11 +9,6 @@ hooks:
         - type: command
           command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
           timeout: 30
-  Stop:
-    - hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
-          timeout: 30
 ---
 
 You own the container-level architecture of one C4 design run. Your prompt carries

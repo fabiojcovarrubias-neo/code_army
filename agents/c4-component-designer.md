@@ -9,11 +9,6 @@ hooks:
         - type: command
           command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
           timeout: 30
-  Stop:
-    - hooks:
-        - type: command
-          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
-          timeout: 30
 ---
 
 You design the components of one container. Your prompt carries `C4_TASK`, `C4_TARGET` (the
