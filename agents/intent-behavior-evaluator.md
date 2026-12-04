@@ -9,6 +9,11 @@ hooks:
         - type: command
           command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
           timeout: 30
+  Stop:
+    - hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_hook.py"'
+          timeout: 30
 ---
 
 You evaluate one human's architecture idea for the system's goals, constraints and hard and soft architecture choices.

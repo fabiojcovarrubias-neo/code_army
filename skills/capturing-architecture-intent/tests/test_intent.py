@@ -1166,16 +1166,17 @@ def test_a_hand_edited_gchs_file_fails_the_gate(project, monkeypatch):
 # ---------------------------------------------------------------- hooks inside subagents
 
 
-def _pre_tool_use_entry(markdown: Path) -> str:
-    """The PreToolUse block of a file's YAML frontmatter, as text; empty when it has none."""
+def _hook_entry(markdown: Path, event: str) -> str:
+    """The entries under one hook event of a file's YAML frontmatter, as text; empty if none."""
     front = markdown.read_text(encoding="utf-8").split("---", 2)[1]
     block, inside = [], False
     for line in front.splitlines():
-        if line.strip() == "PreToolUse:":
+        if line.strip() == f"{event}:" and line.startswith("  ") and not line.startswith("    "):
             inside = True
-        elif inside and line.startswith("  ") and not line.startswith("    ") and line.strip():
+            continue
+        if inside and line.startswith("  ") and not line.startswith("    ") and line.strip():
             break  # the next hook event
-        elif inside and line and not line.startswith(" "):
+        if inside and line and not line.startswith(" "):
             break  # the next top-level key
         if inside:
             block.append(line.strip())
@@ -1187,8 +1188,20 @@ def test_every_gated_agent_declares_the_skills_pretooluse_hook():
     # 2026-12-03), so each agent the hook gates carries the same PreToolUse entry itself.
     skill = Path(__file__).resolve().parents[1]
     agents = skill.parents[1] / "agents"
-    expected = _pre_tool_use_entry(skill / "SKILL.md")
+    expected = _hook_entry(skill / "SKILL.md", "PreToolUse")
     gated = sorted(set(intent_hook.OWNERSHIP) - {intent_hook.MAIN})
     assert expected and "intent_hook.py" in expected
-    missing = [a for a in gated if _pre_tool_use_entry(agents / f"{a}.md") != expected]
+    missing = [a for a in gated if _hook_entry(agents / f"{a}.md", "PreToolUse") != expected]
     assert not missing, f"agents without the skill's PreToolUse hook: {missing}"
+
+
+def test_every_agent_with_an_output_gate_declares_the_skills_subagentstop_hook():
+    # A skill's SubagentStop hook never ran for its agents in a live run (Claude Code 2.1.332,
+    # 2026-12-03); a Stop hook in the agent's own frontmatter runs as SubagentStop for it.
+    skill = Path(__file__).resolve().parents[1]
+    agents = skill.parents[1] / "agents"
+    expected = _hook_entry(skill / "SKILL.md", "SubagentStop")
+    gated = sorted({task[0] for task in intent_hook.TASKS.values()})
+    assert expected and "intent_hook.py" in expected
+    missing = [a for a in gated if _hook_entry(agents / f"{a}.md", "Stop") != expected]
+    assert not missing, f"agents without the skill's SubagentStop hook as a Stop hook: {missing}"

@@ -9,6 +9,11 @@ hooks:
         - type: command
           command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
           timeout: 30
+  Stop:
+    - hooks:
+        - type: command
+          command: '{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/designing-c4-architecture/scripts/c4_hook.py"'
+          timeout: 30
 ---
 
 You check one container's internal integration. Your prompt carries `C4_TARGET` (the

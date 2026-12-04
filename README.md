@@ -105,8 +105,8 @@ installer fills the hook and interpreter paths into the installed agent files.
 - **capturing-architecture-intent**: give it your idea, then reply `approve idea` once the `idea.md` it shows
   you is your text. Answer its questions one at a time; reply `end questions` to stop being asked. Every
   message you send during the run is logged verbatim. Its gates are hooks in its own `SKILL.md`, active only
-  while the skill runs; each of its agents (and `goal-drafter`) declares the same PreToolUse hook, because
-  skill hooks do not run inside subagents. It needs distilling-goals installed. A run lives in
+  while the skill runs; each of its agents (and `goal-drafter`) declares the same PreToolUse hook, and its agents its
+  SubagentStop hook as a `Stop` hook, because skill hooks do not run for subagents. It needs distilling-goals installed. A run lives in
   `<project>/.specs/architecture/<run-id>/` and ends with the goals, constraints and choices; it never starts
   the design.
 - **distilling-goals**: give it the idea text. Its checker, `scripts/goal_model.py`, needs only Python 3.
@@ -114,7 +114,7 @@ installer fills the hook and interpreter paths into the installed agent files.
   reply `approve brief` once the brief it shows you is right; that is the only sign-off, and the
   rest runs on its own. Its gates are hooks declared in its own `SKILL.md`, so they need no
   settings entry and are active only while the skill runs; its `c4-*` agents declare the same
-  PreToolUse hook, because skill hooks do not run inside subagents. Scripts need only the Python 3 standard
+  PreToolUse hook, and its SubagentStop hook as a `Stop` hook, because skill hooks do not run for subagents. Scripts need only the Python 3 standard
   library. It keeps each run in `<project>/.c4_design/<run-id>/`. The installed skill and its agents
   name the install folder by absolute path, so after a `--project` install each teammate runs the
   install rather than committing the installed files.
