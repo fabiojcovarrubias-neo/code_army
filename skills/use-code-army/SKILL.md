@@ -27,6 +27,7 @@ The handoff script owns the mapping and the checks. Run it as one plain command:
 | The human never approved the brief, only the idea and their answers. | Only the human's own `approve brief` approves it, as designing-c4-architecture requires. The approval binds the brief's digest, so it binds the exact capture output in `source`. |
 | Each skill's hooks hold the session while its run is mid-phase. | `preflight` refuses to start while a run of either skill is mid-phase. `brief` refuses a capture that is not DONE. A DONE capture's hooks do nothing, and they keep its folder read-only. |
 | A skill's hooks register only when it is loaded with the Skill tool, and stay fixed for the session. | Load both skills with the Skill tool, never by reading their files. This skill declares no hooks of its own, so no hook ever runs twice. |
+| A skill's own hooks did not run for the agents it starts (their tool calls and stops, observed on Claude Code 2.1.332); settings, managed-policy and plugin hooks do. | Its gates on agent tool calls and agent stops hold only where such a hook wires them. `preflight` reports, for each skill, whether the user and project settings files do (it reads no managed-policy or plugin hooks). This skill never wires or changes them: that is the skills' owner's decision. It reports the gap instead. |
 | Two run folders. | One run id for both: `.specs/architecture/<run-id>/` for the capture, `.c4_design/<run-id>/` for the design. |
 
 ## Run
@@ -34,7 +35,8 @@ The handoff script owns the mapping and the checks. Run it as one plain command:
 1. **Preflight.** Pick a short run id (`lowercase-with-hyphens`), or take the one the human
    names. Run `preflight --capture <run-id>`. On exit 1, tell the human which run is in the way
    and stop: never block or finish another run yourself. Its last line says where to begin:
-   start the capture, resume it, hand it off, or resume the design.
+   start the capture, resume it, hand it off, or resume the design. Keep its two
+   `subagent gates` lines for the report; they never stop the run.
 2. **Capture.** Load `capturing-architecture-intent` with the Skill tool and run it with this
    run id until its phase is DONE. When it says "Then stop", give its report and go on to step
    3 in the same turn. You still never design anything yourself.
@@ -62,7 +64,9 @@ The handoff script owns the mapping and the checks. Run it as one plain command:
    - the capture folder and its three files;
    - the design's `architecture.md`, `architecture.html` and `architecture-model.json`, with its
      review decisions;
-   - the output of `check <run-id>`: approval, and what intake changed against the capture.
+   - the output of `check <run-id>`: approval, and what intake changed against the capture;
+   - preflight's `subagent gates` lines. For a skill whose gates are not wired, partly wired or
+     unknown, say which of its agents' events ran without its hook checks.
 
 ## Red flags
 
@@ -72,5 +76,6 @@ The handoff script owns the mapping and the checks. Run it as one plain command:
 | "The human approved the idea and answered every question, so the brief is approved." | Only their `approve brief` approves it. |
 | "I'll re-ask the open questions at intake." | They declined them, or the cap was reached. Show them; take corrections if they offer them. |
 | "Another run is mid-phase; I'll block it so we can start." | That run belongs to the human. Report it and stop. |
-| "I'll read designing-c4-architecture's SKILL.md instead of loading it." | Its hooks would never register, and no gate would hold. |
+| "I'll read designing-c4-architecture's SKILL.md instead of loading it." | Its hooks would never register, and no gate would hold, not even in the main session. |
+| "The gates aren't wired for subagents; I'll add the hooks to the agent files or settings." | Those belong to the skills. Report the gap; never change them. |
 | "The capture said stop at DONE, so I'm finished." | Under this skill, DONE starts the handoff. |

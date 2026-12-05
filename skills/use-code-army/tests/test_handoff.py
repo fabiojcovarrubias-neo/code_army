@@ -51,6 +51,8 @@ goal_model = intent_run.goal_model_module()
 def project(tmp_path, monkeypatch):
     """A project holding the finished capture run as the active intent run."""
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    for var in ("HOME", "USERPROFILE"):  # preflight reads user settings; never the real ones
+        monkeypatch.setenv(var, str(tmp_path / "home"))
     monkeypatch.chdir(tmp_path)
     root = tmp_path / ".specs" / "architecture"
     shutil.copytree(FIXTURE, root / RUN_ID)
@@ -335,3 +337,162 @@ def test_preflight_refuses_a_capture_id_whose_design_is_finished(project):
     code, out = call(handoff.main, ["preflight", "--capture", RUN_ID])
     assert code == 1
     assert "DONE" in out
+
+
+# ---------------------------------------------------------------- subagent gates
+# Claude Code runs a skill's frontmatter hooks in the main session only; inside the subagents it
+# starts, only hooks from settings files run. preflight reports which skills' gates a settings
+# file wires for subagents; it never wires them (the skills' owner decides).
+
+
+def write_settings(path: Path, events: str | tuple[str, ...], script: str,
+                   matcher: str = "*") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    hook = {"type": "command", "command": f"python3.12 -I /x/scripts/{script}"}
+    events = (events,) if isinstance(events, str) else events
+    entry = [{"matcher": matcher, "hooks": [hook]}]
+    path.write_text(json.dumps({"hooks": {e: entry for e in events}}), encoding="utf-8")
+
+
+def gate_line(out: str, skill: str) -> str:
+    return next(line for line in out.splitlines() if line.startswith(f"{skill} subagent gates"))
+
+
+def test_preflight_reports_gates_held_in_the_main_session_only(project):
+    code, out = call(handoff.main, ["preflight"])
+    assert code == 0, out
+    for skill in (handoff.CAPTURE_SKILL, handoff.DESIGN_SKILL):
+        assert "not wired" in gate_line(out, skill) and "main session only" in gate_line(out, skill)
+
+
+def test_preflight_names_a_project_settings_file_that_wires_a_gate(project):
+    write_settings(project / ".claude" / "settings.json",
+                   ("PreToolUse", "PostToolUse", "SubagentStop"), "intent_hook.py")
+    code, out = call(handoff.main, ["preflight"])
+    assert code == 0, out
+    line = gate_line(out, handoff.CAPTURE_SKILL)
+    assert "wired by" in line and "not wired" not in line and "partly" not in line
+    assert "PreToolUse" in line and ".claude/settings.json" in line
+    assert "not wired" in gate_line(out, handoff.DESIGN_SKILL)
+
+
+def test_preflight_reads_the_user_settings_and_the_local_project_settings(project):
+    write_settings(project / "home" / ".claude" / "settings.json", "SubagentStop", "c4_hook.py")
+    write_settings(project / ".claude" / "settings.local.json", "PostToolUse", "intent_hook.py")
+    _, out = call(handoff.main, ["preflight"])
+    assert "SubagentStop" in gate_line(out, handoff.DESIGN_SKILL)
+    assert "PostToolUse" in gate_line(out, handoff.CAPTURE_SKILL)
+
+
+def test_a_hook_on_a_main_session_event_does_not_wire_subagent_gates(project):
+    write_settings(project / ".claude" / "settings.json", "UserPromptSubmit", "intent_hook.py")
+    _, out = call(handoff.main, ["preflight"])
+    assert "not wired" in gate_line(out, handoff.CAPTURE_SKILL)
+
+
+def test_the_next_step_stays_the_last_line_after_the_gate_report(project):
+    code, out = call(handoff.main, ["preflight", "--capture", RUN_ID])
+    assert code == 0, out
+    assert out.strip().splitlines()[-1].startswith(f"capture run {RUN_ID}")
+
+
+def test_a_gate_wired_for_some_of_its_events_is_reported_partly_wired(project):
+    write_settings(project / ".claude" / "settings.json", "SubagentStop", "intent_hook.py")
+    _, out = call(handoff.main, ["preflight"])
+    line = gate_line(out, handoff.CAPTURE_SKILL)
+    assert "partly wired" in line and "PreToolUse" in line and "PostToolUse" in line
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_a_gate_wired_for_every_event_is_wired_unless_hooks_are_disabled(project, disabled):
+    write_settings(project / ".claude" / "settings.json", ("PreToolUse", "SubagentStop"), "c4_hook.py")
+    (project / "home" / ".claude").mkdir(parents=True)
+    (project / "home" / ".claude" / "settings.json").write_text(
+        json.dumps({"disableAllHooks": disabled}), encoding="utf-8")
+    line = gate_line(call(handoff.main, ["preflight"])[1], handoff.DESIGN_SKILL)
+    wired = line.startswith(f"{handoff.DESIGN_SKILL} subagent gates: wired by")
+    assert ("not wired" in line and "disableAllHooks" in line) if disabled else wired, line
+
+
+@pytest.mark.parametrize("text", [
+    "{not json", '{"hooks": []}', '{"hooks": {"PreToolUse": ["x"]}}', '{"disableAllHooks": "yes"}',
+    '{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": 5}]}]}}',
+    '{"hooks": {"PreToolUse": [{"matcher": 3, "hooks": []}]}}',
+    '{"hooks": {"PreToolUse": [{"hooks": ["x"]}]}}', '{"hooks": {"PreToolUse": [{"hooks": "x"}]}}'])
+def test_an_unreadable_settings_file_is_reported_and_does_not_stop_the_run(project, text):
+    path = project / ".claude" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    code, out = call(handoff.main, ["preflight"])
+    assert code == 0, out
+    line = gate_line(out, handoff.CAPTURE_SKILL)
+    assert "unknown" in line and ".claude/settings.json" in line
+
+
+def test_a_wired_gate_does_not_hide_a_run_left_mid_phase(project):
+    write_settings(project / ".claude" / "settings.json", "PreToolUse", "intent_hook.py")
+    set_phase(capture(project), "GRILLING")
+    code, out = call(handoff.main, ["preflight"])
+    assert code == 1 and "GRILLING" in out
+
+
+@pytest.mark.parametrize("matcher", ["Write|Edit|Bash", "AskUserQuestion"])
+def test_a_matcher_narrower_than_the_skills_own_does_not_count_as_wired(project, matcher):
+    """The skill gates Agent, Write, Edit, Bash... on PreToolUse; a subset or another tool does not."""
+    write_settings(project / ".claude" / "settings.json", "PreToolUse", "c4_hook.py",
+                   matcher=matcher)
+    write_settings(project / ".claude" / "settings.local.json", "SubagentStop", "c4_hook.py")
+    _, out = call(handoff.main, ["preflight"])
+    line = gate_line(out, handoff.DESIGN_SKILL)
+    assert "partly wired" in line, line
+    assert "not wired for PreToolUse" in line, line
+
+
+def test_a_matcher_naming_every_tool_the_skill_gates_counts_as_wired(project):
+    tools = "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
+    write_settings(project / ".claude" / "settings.json", "PreToolUse", "c4_hook.py", matcher=tools)
+    write_settings(project / ".claude" / "settings.local.json", "SubagentStop", "c4_hook.py")
+    _, out = call(handoff.main, ["preflight"])
+    assert gate_line(out, handoff.DESIGN_SKILL).startswith(
+        f"{handoff.DESIGN_SKILL} subagent gates: wired by")
+
+
+def frontmatter_gates(text: str, script: str) -> dict[str, frozenset[str] | None]:
+    """The agent-facing events a SKILL.md frontmatter runs `script` on, with its matcher's tools;
+    an event with several groups fails, so GATE_EVENTS is reviewed rather than half-copied."""
+    gates: dict[str, frozenset[str] | None] = {}
+    event = matcher = None
+    for line in text.split("\n---", 1)[0].splitlines():
+        if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+            event = line.strip()[:-1]
+        elif line.startswith("    - "):
+            text = line.strip()[2:]
+            matcher = text.split(":", 1)[1].strip().strip('"') if text.startswith("matcher:") else None
+        elif script in line and event not in ("UserPromptSubmit", "Stop"):
+            assert event not in gates, f"{event}: several hook groups run {script}"
+            gates[event] = frozenset(matcher.split("|")) if matcher else None
+    return gates
+
+
+def test_the_frontmatter_check_fails_on_an_event_with_two_groups():
+    group = '    - matcher: "{}"\n      hooks:\n        - command: python x/c4_hook.py\n'
+    text = "---\nhooks:\n  PreToolUse:\n" + group.format("Read") + group.format("Write") + "---\n"
+    with pytest.raises(AssertionError):
+        frontmatter_gates(text, "c4_hook.py")
+
+
+@pytest.mark.parametrize("skill, module", [(handoff.CAPTURE_SKILL, intent_run),
+                                           (handoff.DESIGN_SKILL, c4_model)])
+def test_the_gates_preflight_checks_are_the_ones_each_skill_declares(skill, module):
+    """GATE_EVENTS copies the skills' frontmatter; a skill changing its gates must fail here."""
+    text = (Path(module.__file__).parents[1] / "SKILL.md").read_text(encoding="utf-8")
+    assert frontmatter_gates(text, handoff.HOOK_SCRIPT[skill]) == handoff.GATE_EVENTS[skill]
+
+
+def test_a_subagent_stop_hook_for_some_agents_only_does_not_count_as_wired(project):
+    tools = "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell"
+    write_settings(project / ".claude" / "settings.json", "PreToolUse", "c4_hook.py", matcher=tools)
+    write_settings(project / ".claude" / "settings.local.json", "SubagentStop", "c4_hook.py",
+                   matcher="c4-architect")
+    _, out = call(handoff.main, ["preflight"])
+    assert "not wired for SubagentStop" in gate_line(out, handoff.DESIGN_SKILL)
