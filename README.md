@@ -19,6 +19,7 @@ Claude Code folder and wires the hooks.
 | [designing-c4-architecture](skills/designing-c4-architecture/SKILL.md) | Designs a system's architecture at the C4 container and component levels from its goals, constraints and architecture choices, with every container, component and integration reviewed by an independent agent. Its hooks enforce the phase gates. Writes `architecture.md`, `architecture.html` and `architecture-model.json`. How it works, for any reader: [docs/designing-c4-architecture-explained.html](docs/designing-c4-architecture-explained.html). | You ask for a system's architecture to be designed from its goals and constraints. |
 | [human-semantic-first](skills/human-semantic-first/SKILL.md) | Writes, revises or reviews a development contract, spec or plan so its meaning survives an independent reading. Only an independent reconstruction can declare it ready. | You write, patch, review or call ready a contract for a coding agent. |
 | [select-algorithm](skills/select-algorithm/SKILL.md) | Splits a behaviour into ranked needs, classifies each against a bundled algorithms ontology, and decides each with independent judges, writing a decision record. Runs the bundled `dsa_selection` tool. | A defined behaviour needs algorithms, data structures or agentic methods chosen, with libraries. |
+| [testing-forces](skills/testing-forces/SKILL.md) | Designs and writes a component's tests before its production code exists. An evaluator-auditor pair assesses the spec's behaviours and seams; author-auditor pairs, one item at a time, build a JSON test contract, make each test hard to game and design the code each test needs; code-commander then writes signature-only seam stubs and one test per phase, and an evaluator-auditor pair checks each test against the contract. A test is accepted only when it fails for the right reason (a `NotImplementedError` from its stubs). Writes `test_contract.json` in `.testing_forces/<run-id>/`. Running the tests against real code and mutation testing are left to a later skill. | You want a component's failing tests and test contract ready before anyone builds it. |
 | [code-commander](skills/code-commander/SKILL.md) | Drives one contract, or one phase of it, to its exit gate: proofs before code, implementation, diagnosis of failed proofs, and a fresh completion audit. | You say "Implement `<contract>` [phase `<id>`]". |
 | [master-coder-ICAA](skills/master-coder-ICAA/SKILL.md) | Production-coding workflow: classifies the change, sizes the run, and reviews it with incremental and cumulative adversarial audits. | You name it, or code-commander's implementer enters it. |
 
@@ -29,6 +30,9 @@ Claude Code folder and wires the hooks.
 [diagnose-failed-proof](skills/diagnose-failed-proof/SKILL.md). The first two are adapted from
 pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its MIT license file.
 
+[tdd](skills/tdd/SKILL.md) and [codebase-design](skills/codebase-design/SKILL.md), used by
+testing-forces' author, are copied from mattpocock/skills and keep their MIT license files.
+
 ### Subagents (`agents/`)
 
 | Agent | Used by |
@@ -36,6 +40,7 @@ pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its 
 | `intent-behavior-evaluator`, `intent-architecture-evaluator`, `intent-description-author`, `intent-description-auditor`, `intent-gchs-author`, `intent-gchs-evaluator`, `intent-gchs-auditor` | capturing-architecture-intent |
 | `goal-drafter`, `goal-model-auditor` | distilling-goals, also run by capturing-architecture-intent |
 | `c4-architect`, `c4-container-auditor`, `c4-component-designer`, `c4-component-auditor`, `c4-container-integrator`, `c4-global-integrator` | designing-c4-architecture |
+| `tf-evaluator`, `tf-author`, `tf-auditor` | testing-forces |
 | `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor` | code-commander |
 | `icaa-auditor` | master-coder-ICAA |
 
@@ -48,7 +53,8 @@ pstack, the third from obra/superpowers' `systematic-debugging`; each keeps its 
    **use-code-army** runs steps 1 and 2 as one chain.
 3. **human-semantic-first** governs writing the development contract.
 4. **select-algorithm** chooses the algorithm and library for each need and records the decision in the contract.
-5. **code-commander** implements the contract; its implementer writes code through **master-coder-ICAA**.
+5. **testing-forces** turns a component's spec into a test contract and failing tests before the code exists.
+6. **code-commander** implements the contract; its implementer writes code through **master-coder-ICAA**.
 
 ## Requirements
 
@@ -122,6 +128,11 @@ installer fills the hook and interpreter paths into the installed agent files.
   folder (the SKILL.md gives the commands for macOS, Linux and Windows). The ontology snapshot ships
   with the tool, so no build is needed. On Windows without long paths enabled, keep the install path
   short: snapshot files sit about 130 characters below the skill folder.
+- **testing-forces**: give it the component's spec file. It needs code-commander (with its hooks),
+  tdd and codebase-design installed, and the project's `pytest`; it uses the project's `.venv`
+  interpreter when there is one, otherwise pass `--python` at `init`. It keeps each run in
+  `<project>/.testing_forces/<run-id>/` and ends with the contract, the stubs and the failing tests;
+  it needs no hook of its own, because its script gates every step.
 - **code-commander**: run it inside a git repository. At start it checks that its skills, agents and
   hooks are installed and stops with instructions if not. It keeps its run state in
   `.code_commander/`, which it git-ignores.
@@ -144,6 +155,7 @@ python -m pytest skills/distilling-goals/tests
 python -m pytest skills/capturing-architecture-intent/tests -p no:cacheprovider
 python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
 python -m pytest skills/use-code-army/tests -p no:cacheprovider
+python -m pytest skills/testing-forces/tests -p no:cacheprovider
 cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
 ```
 

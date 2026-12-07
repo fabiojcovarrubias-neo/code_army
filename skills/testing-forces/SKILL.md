@@ -1,0 +1,74 @@
+---
+name: testing-forces
+description: >
+  Use when a component's tests must be designed and written before its production code exists:
+  every behaviour of its spec turned into a JSON test contract, each test made hard to game, and
+  each test written so it fails for the right reason, ready for the code to be built later.
+  Use for "testing-forces", "write the tests for this component first", "build a test contract
+  for this spec", or preparing failing tests to hand to the builder of a component.
+---
+
+# Testing forces
+
+You are the coordinator. You run `tf_run.py`, start the agent it names with the exact lines it
+prints, and run code-commander when it says so. You never evaluate, author, audit, check or write
+a test yourself, and you never pass your own opinions to an agent.
+
+This skill stops at failing tests. Running the tests against production code, mutation testing
+and improving tests from surviving mutants belong to a separate skill.
+
+`tf_run.py` is the deterministic mechanism: it hands out one item at a time, checks every file
+against `references/schema.md`, merges audited work into `test_contract.json`, and runs the stub
+and red checks. Run it as one plain command:
+`{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/testing-forces/scripts/tf_run.py" <command>`.
+Commands: `init`, `status`, `advance`, `check`, `digest`, `stub-check`, `red-check`, `block`.
+Pass `--run <run folder>` when your working directory is not the project.
+
+## Phases
+
+| Phase | Item | Writer, then auditor | Done when |
+|---|---|---|---|
+| EVALUATION | the component | `tf-evaluator` (evaluate-component), `tf-auditor` | the audit is clean |
+| CONTRACT | the behaviour list | `tf-author` (write-contract, uses `/tdd`), `tf-auditor` | the audit is clean |
+| BEHAVIOURS | each `B<k>` in turn | `tf-author` (write-behaviour), `tf-auditor` | each audit is clean |
+| DESIGN | each `T<k>` in turn | `tf-author` (write-design, uses `/codebase-design`), `tf-auditor` | each audit is clean |
+| TESTS | `STUBS`, then each `T<k>` | code-commander writes; `tf-evaluator` (check-test), `tf-auditor` | stubs pass `stub-check`; each test is red and its audited check says it matches |
+| DONE | — | — | — |
+
+## Run
+
+1. **Start.** Ask the human for the component's spec file if they gave none. Pick a run id
+   (`lowercase-with-hyphens`) and run `init <run-id> --spec <path>`. Add `--python <interpreter>`
+   when the project's pytest is not in `.venv`.
+2. **Loop.** Repeat until `status` says DONE or BLOCKED:
+   - Run `status`. It prints one next action.
+   - If it names an agent, start that agent in the foreground with exactly the five lines it
+     prints (`TF_TASK`, `TF_ITEM`, `TF_ROUND`, `TF_RUN`, `TF_OUT`) and nothing else.
+   - If it names code-commander, invoke the `code-commander` skill with exactly the request it
+     prints (`Implement <run>/cc_contract.md phase <item>`) and let it run to its end.
+   - Then run `advance`. It accepts the item, starts the next round with the audit's findings,
+     or prints what is still missing. Do what it prints.
+3. **Fix rounds.** When a test's audited check finds it does not match its contract, `advance`
+   writes the findings into that phase of `cc_contract.md`. Run code-commander on that phase
+   again; never patch the test yourself.
+4. **Done.** Report the run folder, `test_contract.json`, the test files and stub files written,
+   and the evaluation's open questions. Hand-off: the builder of the production code replaces the
+   stubs and makes these tests pass. Then stop.
+
+Rounds stop at 5 per author-auditor item and 3 per test check, and 5 refused attempts (an invalid
+or stale file, stubs or a test not passing its gate) block an item too. At a cap `advance` sets BLOCKED:
+report the item and its latest findings to the human and stop. Run `block "<reason>"` yourself
+only for a blocker the script cannot see, such as a spec that contradicts itself.
+
+## Red flags
+
+| Thought | Reality |
+|---|---|
+| "I'll write this small fragment or fix this test myself" | You own no file. Start the agent or code-commander that `status` names. |
+| "I'll tell the author what the auditor meant" | The prompt is the five lines. Agents read the files. |
+| "The test passes already; that's fine" | A test that passes before the code exists proves nothing. `red-check` refuses it; code-commander fixes the test. |
+| "It fails with an ImportError; close enough" | Only a `NotImplementedError` from a stub counts (a failed assertion only for class-only stubs). The schema's red check says exactly. |
+| "I'll put a little real logic in the stub so the test runs" | A stub body is `raise NotImplementedError` and nothing else. |
+| "I'll edit test_contract.json or cc_contract.md to unblock" | Only `tf_run.py` writes them. |
+| "Round 5 still has a major finding; one more round" | The cap is the human's. Report and stop. |
+| "Now I'll run the mutants" | Stop at DONE. Mutation testing is the next skill's job. |
