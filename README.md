@@ -22,6 +22,7 @@ Claude Code folder and wires the hooks.
 | [testing-forces](skills/testing-forces/SKILL.md) | Designs and writes a component's tests before its production code exists. An evaluator-auditor pair assesses the spec's behaviours and seams; author-auditor pairs, one item at a time, build a JSON test contract, make each test hard to game and design the code each test needs; code-commander then writes signature-only seam stubs and one test per phase, and an evaluator-auditor pair checks each test against the contract. A test is accepted only when it fails for the right reason (a `NotImplementedError` from its stubs). Writes `test_contract.json` in `.testing_forces/<run-id>/`. Running the tests against real code and mutation testing are left to a later skill. | You want a component's failing tests and test contract ready before anyone builds it. |
 | [code-commander](skills/code-commander/SKILL.md) | Drives one contract, or one phase of it, to its exit gate: proofs before code, implementation, diagnosis of failed proofs, and a fresh completion audit. | You say "Implement `<contract>` [phase `<id>`]". |
 | [master-coder-ICAA](skills/master-coder-ICAA/SKILL.md) | Production-coding workflow: classifies the change, sizes the run, and reviews it with incremental and cumulative adversarial audits. | You name it, or code-commander's implementer enters it. |
+| [informed-recommendation](skills/informed-recommendation/SKILL.md) | Judges the current session against its objective and gives the best course of action. Evaluator-auditor pairs check for drift; on critical or major drift they plan a correction, otherwise they find the next step, researching current docs and forums first when it is uncertain. Reports in 150 words or less. Its hook blocks file edits outside its run folder until you have answered a drift report. Writes its work in `.informed_recommendation/<run-id>/`. | You ask whether the session is on track or what to do next. |
 
 ### Supporting skills (used by code-commander, not called directly)
 
@@ -41,6 +42,7 @@ testing-forces' author, are copied from mattpocock/skills and keep their MIT lic
 | `goal-drafter`, `goal-model-auditor` | distilling-goals, also run by capturing-architecture-intent |
 | `c4-architect`, `c4-container-auditor`, `c4-component-designer`, `c4-component-auditor`, `c4-container-integrator`, `c4-global-integrator` | designing-c4-architecture |
 | `tf-evaluator`, `tf-author`, `tf-auditor` | testing-forces |
+| `ir-evaluator`, `ir-auditor` | informed-recommendation |
 | `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor` | code-commander |
 | `icaa-auditor` | master-coder-ICAA |
 
@@ -124,6 +126,12 @@ installer fills the hook and interpreter paths into the installed agent files.
   name the install folder by absolute path, so after a `--project` install each teammate runs the
   install rather than committing the installed files.
 - **human-semantic-first**: use it whenever a contract or plan is written or revised.
+- **informed-recommendation**: ask it mid-session whether the work is on track. On a drift report, reply
+  in your next message: approve it, give your own plan, or neither; until then its hook (in its own
+  `SKILL.md`, active only once the skill runs) blocks Edit and Write outside `.informed_recommendation/`.
+  An approved plan is carried out with `/writing-plans`, `/graphify` and master-coder-ICAA; the first two
+  are not part of code_army (obra/superpowers and graphify), so install them separately.
+  Its script needs only the Python 3 standard library.
 - **select-algorithm**: the first run creates a venv inside the installed skill's `dsa_selection/`
   folder (the SKILL.md gives the commands for macOS, Linux and Windows). The ontology snapshot ships
   with the tool, so no build is needed. On Windows without long paths enabled, keep the install path
