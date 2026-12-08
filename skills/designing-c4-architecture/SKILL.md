@@ -46,16 +46,26 @@ the task lines below and nothing else.
 | Phase | Agents you start | Leaves when |
 |---|---|---|
 | INTAKE | none | the human replied `approve brief` to the current brief |
-| CONTAINERS | `c4-architect` once (it starts its own container auditors) | containers valid, container review closed |
+| CONTAINERS | pass 1: `c4-architect` with `design-containers`; a later pass: `c4-architect` with `rework-containers` (each starts its own container auditors) | containers valid, container review of the pass closed; in a later pass, the challenge findings decided |
+| CHALLENGE | `c4-challenge-evaluator`; then, when it has findings, `c4-challenge-auditor` | the proposals file is valid and every finding has a verdict |
 | COMPONENTS | one `c4-component-designer` per container, all in one message (each starts its own component auditors); then `c4-architect` for escalations | every component audited and closed; every escalation decided |
 | CONTAINER_INTEGRATION | one `c4-container-integrator` per container; then a designer fix for each container with findings; then `c4-architect` for escalations | each container's integration review closed; every escalation decided |
 | GLOBAL_INTEGRATION | `c4-global-integrator`; then `c4-architect` fix when it has findings | global review closed |
 | DONE | none | `architecture.md`, `architecture.html` and `architecture-model.json` are written |
 
-After each step run `status`; when it says the gate holds, run `advance`. When `status` asks for
-round 2, start that phase's reviewers again with `C4_ROUND: 2`, but only once every fixer of
-round 1 has reported back. Start a reviewer or fixer for one container as soon as that
-container's previous step is done; containers do not wait for each other.
+After each step run `status`; when it says the gate holds, run `advance`.
+
+The container challenge is a devil's advocate on the size of the container design. It runs only
+after the CONTAINERS gate holds. A finding the auditor CONFIRMS as critical or major makes
+`advance` send the run back to CONTAINERS for another pass, where the architect adopts what has
+merit; the reworked design is audited and challenged again only if it changed. `status` shows the
+container pass `p`: the challenge round is `p`, and a rework is task `rework-containers` with
+`C4_ROUND: p`. There are at most two challenge rounds; `advance` then moves on to COMPONENTS.
+
+When `status` asks for a second review round, start that phase's reviewers again with the round
+it names, but only once every fixer of the first round has reported back. Start a reviewer or
+fixer for one container as soon as that container's previous step is done; containers do not
+wait for each other.
 
 Designers escalate findings they cannot fix (container text, interfaces, other containers) to
 the architect. When every designer of the phase has reported back and `status` lists waiting
@@ -75,7 +85,9 @@ C4_ROUND: <n>
 C4_RUN: <absolute path of the run folder>
 ```
 
-Your tasks: `design-containers` (target `containers`), `design-components` (target the
+Your tasks: `design-containers` (target `containers`), `challenge-containers` and
+`audit-challenge` (target `containers`, round = the container pass), `rework-containers`
+(target `containers`, round = the container pass), `design-components` (target the
 container id), `integrate-container` and `fix-container-integration` (target the container
 id, with round), `integrate-global` and `fix-global` (target `global`, with round),
 `resolve-escalations` (target `escalations`). Omit `C4_ROUND` where the task has no round.
@@ -84,7 +96,9 @@ id, with round), `integrate-global` and `fix-global` (target `global`, with roun
 
 1. `init <run-id>` (a short kebab name for the system).
 2. Write `brief.json`: every goal, constraint and architecture choice the user gave, one per
-   entry, in their words, with ids. Do not add requirements they did not state.
+   entry, in their words, with ids. Do not add requirements they did not state. Give each
+   choice its `kind`, `hard` or `soft`, from the goal model or GCHS it came from; when the user
+   stated it directly, ask which it is among the questions of step 3.
 3. Show the human the brief as a numbered list grouped by goals, constraints and choices,
    followed by every ambiguity you noticed as a question. Ask them to reply `approve brief`
    exactly, or to send corrections. End your turn.

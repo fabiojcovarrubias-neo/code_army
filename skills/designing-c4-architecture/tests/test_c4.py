@@ -23,7 +23,7 @@ BRIEF = {
     "system": {"name": "Trip Booker", "description": "Book and pay for trips."},
     "goals": [{"id": "G1", "text": "Book a trip in under 3 minutes."}],
     "constraints": [{"id": "C1", "text": "Card data never touches our servers."}],
-    "choices": [{"id": "A1", "text": "PostgreSQL for bookings."}],
+    "choices": [{"id": "A1", "text": "PostgreSQL for bookings.", "kind": "hard"}],
 }
 CONTEXT = {
     "actors": [{"id": "traveller", "name": "Traveller", "description": "Books trips."}],
@@ -216,7 +216,9 @@ def to_components(run: Path, monkeypatch) -> None:
     write_containers(run)
     for cid in ("web-app", "booking-service"):
         put(run / "audits" / "containers" / f"{cid}.r1.json", {"target": cid, "round": 1, **PASS})
-    assert cli("advance") == 0
+    assert cli("advance") == 0 and phase(run) == "CHALLENGE"
+    put(run / "challenge" / "containers.c1.json", {"target": "containers", "round": 1, **PASS})
+    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
 
 
 # ---------------------------------------------------------------- intake gate
@@ -258,6 +260,18 @@ def test_an_invalid_brief_is_not_approved(run, monkeypatch):
 
 
 # ---------------------------------------------------------------- model checks
+
+
+@pytest.mark.parametrize("kind", [None, "firm", ""])
+def test_a_choice_must_be_marked_hard_or_soft(run, kind):
+    choice = {"id": "A1", "text": "PostgreSQL for bookings."}
+    put(
+        run / "brief.json",
+        {**BRIEF, "choices": [choice if kind is None else {**choice, "kind": kind}]},
+    )
+    assert any("A1" in e and "kind" in e for e in c4_model.check_model(run, "brief")[0])
+    put(run / "brief.json", {**BRIEF, "choices": [{**choice, "kind": "soft"}]})
+    assert c4_model.check_model(run, "brief")[0] == []
 
 
 def test_every_brief_id_must_be_served_or_excepted(run):
@@ -346,7 +360,7 @@ def test_an_accepted_critical_finding_forces_a_second_round(run, monkeypatch):
     assert any("round 2 review needed" in g for g in gaps)
     for cid in ("web-app", "booking-service"):
         put(run / "audits" / "containers" / f"{cid}.r2.json", {"target": cid, "round": 2, **PASS})
-    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
+    assert cli("advance") == 0 and phase(run) == "CHALLENGE"
 
 
 def test_a_rejected_critical_finding_closes_after_one_round(run, monkeypatch):
@@ -442,7 +456,10 @@ def test_the_fixture_model_is_valid_at_every_level(run):
         (lambda c: c["outputs"][0]["data"][0].pop("type"), "card: data field card_number"),
         (lambda c: c["outputs"][0].update(to="nowhere"), "'nowhere' is not a component"),
         (lambda c: c["inputs"][0].pop("from"), "card: from"),
-        (lambda c: c["outputs"].append(dict(c["outputs"][0])), "output card to stripe is listed twice"),
+        (
+            lambda c: c["outputs"].append(dict(c["outputs"][0])),
+            "output card to stripe is listed twice",
+        ),
     ],
 )
 def test_a_component_lists_its_inputs_and_outputs_with_their_data(run, change, expected):
@@ -891,3 +908,225 @@ def test_the_container_diagram_shortens_long_technology_text(run, monkeypatch):
     put(run / "model" / "containers.json", doc)
     diagram = "\n".join(c4_model.render(run).split("```mermaid")[1:2])
     assert "FastAPI service " * 3 not in diagram and "…" in diagram
+
+
+# ---------------------------------------------------------------- container challenge
+
+SOURCE = {
+    "url": "https://example.org/post",
+    "title": "One service is enough",
+    "published": "2026-05",
+}
+
+
+def slimming(severity: str) -> dict:
+    """A challenge proposal file with one finding of `severity`."""
+    finding = {**CRITICAL["findings"][0], "severity": severity, "refs": ["web-app", "G1"]}
+    return {
+        "target": "containers",
+        "verdict": "FINDINGS",
+        "findings": [{**finding, "sources": [SOURCE], "keeps": "G1 stays in web-app."}],
+    }
+
+
+def verdict(verdict_text: str, severity: str) -> dict:
+    return {
+        "verdicts": [
+            {"finding": "F1", "verdict": verdict_text, "severity": severity, "reason": "r"}
+        ]
+    }
+
+
+def challenged(run: Path, k: int, severity: str, verdict_text: str = "CONFIRMED") -> None:
+    put(run / "challenge" / f"containers.c{k}.json", {**slimming(severity), "round": k})
+    put(
+        run / "challenge" / f"containers.c{k}.audit.json",
+        {"round": k, **verdict(verdict_text, severity)},
+    )
+
+
+def rework(run: Path, k: int, decision: str, edit: bool = True) -> None:
+    """The architect's decision, in the next container pass, on challenge round `k`'s F1, and
+    (when `edit`) a change to the container design."""
+    disposition = {"review": f"challenge/containers.c{k}.json", "finding": "F1", "rationale": "r"}
+    put(
+        run / "decisions" / f"challenge.c{k}.json",
+        {"dispositions": [{**disposition, "decision": decision}]},
+    )
+    if edit:
+        design = json.loads((run / "model" / "containers.json").read_text(encoding="utf-8"))
+        design["containers"][0]["responsibility"] += f" Reworked in pass {k + 1}."
+        put(run / "model" / "containers.json", design)
+
+
+def audit_containers(run: Path, rnd: int) -> None:
+    for cid in ("web-app", "booking-service"):
+        put(
+            run / "audits" / "containers" / f"{cid}.r{rnd}.json",
+            {"target": cid, "round": rnd, **PASS},
+        )
+
+
+def to_challenge(run: Path, monkeypatch) -> None:
+    approve(run, monkeypatch)
+    write_containers(run)
+    audit_containers(run, 1)
+    assert cli("advance") == 0 and phase(run) == "CHALLENGE"
+
+
+@pytest.mark.parametrize(
+    ("severity", "verdict_text"), [("minor", "CONFIRMED"), ("critical", "REFUTED")]
+)
+def test_a_challenge_without_a_confirmed_serious_finding_moves_on(
+    run, monkeypatch, severity, verdict_text
+):
+    to_challenge(run, monkeypatch)
+    challenged(run, 1, severity, verdict_text)
+    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
+
+
+def test_challenge_findings_need_sources_and_a_complete_audit(run, monkeypatch):
+    to_challenge(run, monkeypatch)
+    assert any("containers.c1.json" in g for g in c4_model.gate(run, "CHALLENGE"))
+    bare = slimming("major")
+    del bare["findings"][0]["sources"]
+    put(run / "challenge" / "containers.c1.json", {**bare, "round": 1})
+    assert any("sources" in g for g in c4_model.gate(run, "CHALLENGE"))
+    unkept = slimming("major")
+    del unkept["findings"][0]["keeps"]
+    put(run / "challenge" / "containers.c1.json", {**unkept, "round": 1})
+    assert any("keeps" in g for g in c4_model.gate(run, "CHALLENGE"))
+    put(run / "challenge" / "containers.c1.json", {**slimming("major"), "round": 1})
+    assert any("containers.c1.audit.json" in g for g in c4_model.gate(run, "CHALLENGE"))
+    put(run / "challenge" / "containers.c1.audit.json", {"round": 1, "verdicts": []})
+    assert any("F1" in g for g in c4_model.gate(run, "CHALLENGE"))
+    put(run / "challenge" / "containers.c1.audit.json", {"round": 1, **verdict("MAYBE", "major")})
+    assert cli("advance") == 1
+
+
+def test_a_confirmed_major_finding_reopens_the_containers_for_rework(run, monkeypatch):
+    to_challenge(run, monkeypatch)
+    challenged(run, 1, "major")
+    assert cli("advance") == 0 and phase(run) == "CONTAINERS"
+    assert any("challenge.c1.json" in g for g in c4_model.gate(run, "CONTAINERS"))
+    rework(run, 1, "ACCEPTED")
+    assert any("round 3 review missing" in g for g in c4_model.gate(run, "CONTAINERS"))
+    audit_containers(run, 3)
+    assert cli("advance") == 0 and phase(run) == "CHALLENGE"
+    put(run / "challenge" / "containers.c2.json", {"target": "containers", "round": 2, **PASS})
+    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
+
+
+def test_a_rework_that_rejects_everything_skips_the_reaudit_and_the_next_challenge(
+    run, monkeypatch
+):
+    to_challenge(run, monkeypatch)
+    challenged(run, 1, "critical")
+    assert cli("advance") == 0
+    rework(run, 1, "REJECTED", edit=False)
+    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
+
+
+@pytest.mark.parametrize("decision", ["ACCEPTED", "PARTIAL"])
+def test_an_adopted_finding_must_change_the_design(run, monkeypatch, decision):
+    to_challenge(run, monkeypatch)
+    challenged(run, 1, "critical")
+    assert cli("advance") == 0
+    rework(run, 1, decision, edit=False)
+    assert any("unchanged" in g for g in c4_model.gate(run, "CONTAINERS"))
+    assert cli("advance") == 1
+
+
+def test_an_edited_design_is_reaudited_whatever_the_dispositions_say(run, monkeypatch):
+    to_challenge(run, monkeypatch)
+    challenged(run, 1, "critical")
+    assert cli("advance") == 0
+    rework(run, 1, "REJECTED", edit=True)
+    assert any("round 3 review missing" in g for g in c4_model.gate(run, "CONTAINERS"))
+    assert cli("advance") == 1
+
+
+@pytest.mark.parametrize(
+    ("proposed", "confirmed", "after"),
+    [("minor", "major", "CONTAINERS"), ("critical", "minor", "COMPONENTS")],
+)
+def test_the_auditor_not_the_evaluator_grades_the_severity(
+    run, monkeypatch, proposed, confirmed, after
+):
+    to_challenge(run, monkeypatch)
+    put(run / "challenge" / "containers.c1.json", {**slimming(proposed), "round": 1})
+    put(
+        run / "challenge" / "containers.c1.audit.json",
+        {"round": 1, **verdict("CONFIRMED", confirmed)},
+    )
+    assert cli("advance") == 0 and phase(run) == after
+
+
+def test_only_intake_requires_a_choice_kind(run, monkeypatch):
+    to_challenge(run, monkeypatch)
+    brief = {**BRIEF, "choices": [{"id": "A1", "text": "PostgreSQL for bookings."}]}
+    put(run / "brief.json", brief)
+    assert not any("kind" in e for e in c4_model.check_model(run, "containers")[0])
+    assert any("kind" in e for e in c4_model.check_model(run, "brief")[0])
+
+
+def test_the_challenge_runs_at_most_twice(run, monkeypatch):
+    to_challenge(run, monkeypatch)
+    challenged(run, 1, "critical")
+    assert cli("advance") == 0
+    rework(run, 1, "PARTIAL")
+    audit_containers(run, 3)
+    assert cli("advance") == 0 and phase(run) == "CHALLENGE"
+    challenged(run, 2, "major")
+    assert cli("advance") == 0 and phase(run) == "CONTAINERS"
+    rework(run, 2, "ACCEPTED")
+    audit_containers(run, 5)
+    assert cli("advance") == 0 and phase(run) == "COMPONENTS"
+
+
+def test_challenge_spawns_and_writes_are_held_to_their_round_and_owner(run, monkeypatch):
+    to_challenge(run, monkeypatch)
+    task = "C4_TASK: challenge-containers\nC4_TARGET: containers\nC4_ROUND: {}"
+    assert hook(spawn("c4-challenge-evaluator", task.format(1)), monkeypatch) is None
+    assert denied(hook(spawn("c4-challenge-evaluator", task.format(2)), monkeypatch))
+    audit = "C4_TASK: audit-challenge\nC4_TARGET: containers\nC4_ROUND: 1"
+    assert hook(spawn("c4-challenge-auditor", audit), monkeypatch) is None
+    proposals = run / "challenge" / "containers.c1.json"
+    assert hook(write(proposals, "c4-challenge-evaluator"), monkeypatch) is None
+    assert denied(hook(write(proposals, "c4-challenge-auditor"), monkeypatch))
+    assert (
+        hook(
+            write(run / "challenge" / "containers.c1.audit.json", "c4-challenge-auditor"),
+            monkeypatch,
+        )
+        is None
+    )
+    assert denied(hook(write(run / "model" / "containers.json", "c4-architect"), monkeypatch))
+    challenged(run, 1, "major")
+    assert cli("advance") == 0
+    reworking = "C4_TASK: rework-containers\nC4_TARGET: containers\nC4_ROUND: 2"
+    assert hook(spawn("c4-architect", reworking), monkeypatch) is None
+    assert denied(hook(spawn("c4-architect", reworking.replace("2", "1")), monkeypatch))
+    assert hook(write(run / "decisions" / "challenge.c1.json", "c4-architect"), monkeypatch) is None
+    reaudit = "C4_TASK: audit-container\nC4_TARGET: web-app\nC4_ROUND: {}"
+    assert (
+        hook(spawn("c4-container-auditor", reaudit.format(3), "c4-architect"), monkeypatch) is None
+    )
+    assert denied(
+        hook(spawn("c4-container-auditor", reaudit.format(1), "c4-architect"), monkeypatch)
+    )
+
+
+def test_a_challenger_cannot_finish_without_its_file(run, monkeypatch, tmp_path):
+    to_challenge(run, monkeypatch)
+    transcript = tmp_path / "challenger.jsonl"
+    prompt = "C4_TASK: challenge-containers\nC4_TARGET: containers\nC4_ROUND: 1\nC4_RUN: x"
+    transcript.write_text(json.dumps({"message": {"content": prompt}}) + "\n")
+    event = {
+        "hook_event_name": "SubagentStop",
+        "agent_type": "c4-challenge-evaluator",
+        "agent_transcript_path": str(transcript),
+    }
+    assert hook(event, monkeypatch)["decision"] == "block"
+    put(run / "challenge" / "containers.c1.json", {**slimming("major"), "round": 1})
+    assert hook(event, monkeypatch) is None

@@ -4,7 +4,8 @@ INTENT: Give the designing-c4-architecture skill one deterministic authority for
     must contain and when a phase is finished, so phase order and model integrity do not depend on
     any agent remembering the procedure.
 OWNS: The run-file layout, the JSON schemas of the brief, model, review and decision files, the
-    review-round rule, the phase gates, and `state.json` (only this script writes it).
+    review-round rule, the phase gates (c4_challenge.py owns the container challenge's), and
+    `state.json` (only this script writes it).
 INPUTS: The run folder `<project>/.c4_design/<run-id>/` named by `<project>/.c4_design/current`;
     `CLAUDE_PROJECT_DIR` (else the working directory) as the project.
 OUTPUTS: CLI subcommands `init`, `status`, `validate`, `advance`, `block`, `render`; exit 0 on
@@ -31,6 +32,7 @@ from pathlib import Path
 PHASES = (
     "INTAKE",
     "CONTAINERS",
+    "CHALLENGE",  # c4_challenge.py: may send the run back to CONTAINERS for a rework pass
     "COMPONENTS",
     "CONTAINER_INTEGRATION",
     "GLOBAL_INTEGRATION",
@@ -43,10 +45,11 @@ DECISIONS = ("ACCEPTED", "PARTIAL", "REJECTED")
 INTERFACE_KINDS = ("sync-api", "async-event", "data-store", "file", "ui", "other")
 RELATION_KINDS = ("calls", "publishes-to", "subscribes-to", "reads", "writes", "uses")
 BRIEF_PREFIX = {"goals": "G", "constraints": "C", "choices": "A"}
+CHOICE_KINDS = ("hard", "soft")  # required at intake only: runs and JAAO briefs before it lack it
 ELEMENT_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ROOT = ".c4_design"
-RUN_FOLDERS = frozenset({"model", "audits", "integration", "decisions"})  # top folders of a run
+RUN_FOLDERS = frozenset({"model", "audits", "integration", "decisions", "challenge"})  # run top
 DIAGRAM_LABEL = 40  # characters of a container's technology shown in the container diagram
 
 
@@ -123,7 +126,7 @@ def _ids(items, where: str, errors: list[str]) -> list[dict]:
     return [i for i in items if isinstance(i, dict)]
 
 
-def check_brief(run: Path, errors: list[str]) -> set[str]:
+def check_brief(run: Path, errors: list[str], intake: bool = False) -> set[str]:
     try:
         brief = load(run / "brief.json")
     except C4Error as exc:
@@ -145,6 +148,8 @@ def check_brief(run: Path, errors: list[str]) -> set[str]:
                 errors.append(f"brief: duplicate id {ident}")
             seen.add(str(ident))
             _text(entry, "text", f"brief {ident}", errors)
+            if intake and section == "choices" and entry.get("kind") not in CHOICE_KINDS:
+                errors.append(f"brief {ident}: `kind` must be hard or soft")
     return seen
 
 
@@ -476,7 +481,7 @@ def check_container_components(cid: str, model: Model, errors: list[str]) -> Non
 def check_model(run: Path, level: str) -> tuple[list[str], Model]:
     errors: list[str] = []
     if level == "brief":
-        check_brief(run, errors)
+        check_brief(run, errors, intake=True)
         return errors, Model()
     model = check_containers(run, errors)
     if level in ("components", "global"):
@@ -522,20 +527,9 @@ def check_decisions(
     path: Path, reviews: list[Path], run: Path, errors: list[str]
 ) -> list[tuple[dict, dict]]:
     """(finding, disposition) pairs; errors for any finding without a disposition."""
-    try:
-        doc = load(path)
-    except C4Error as exc:
-        errors.append(str(exc))
+    by_key = dispositions(path, errors)
+    if by_key is None:
         return []
-    by_key = {}
-    for d in _ids(doc.get("dispositions", []), f"{path.name} dispositions", errors):
-        if d.get("decision") not in DECISIONS:
-            errors.append(
-                f"{path.name}: decision for {d.get('review')}#{d.get('finding')} must be "
-                f"one of {', '.join(DECISIONS)}"
-            )
-        _text(d, "rationale", f"{path.name} {d.get('review')}#{d.get('finding')}", errors)
-        by_key[(d.get("review"), d.get("finding"))] = d
     pairs = []
     for review in reviews:
         rel = review.relative_to(run).as_posix()
@@ -548,6 +542,25 @@ def check_decisions(
     return pairs
 
 
+def dispositions(path: Path, errors: list[str]) -> dict[tuple, dict] | None:
+    """A decisions file's dispositions by (review, finding); None when it cannot be read."""
+    try:
+        doc = load(path)
+    except C4Error as exc:
+        errors.append(str(exc))
+        return None
+    by_key = {}
+    for d in _ids(doc.get("dispositions", []), f"{path.name} dispositions", errors):
+        if d.get("decision") not in DECISIONS:
+            errors.append(
+                f"{path.name}: decision for {d.get('review')}#{d.get('finding')} must be "
+                f"one of {', '.join(DECISIONS)}"
+            )
+        _text(d, "rationale", f"{path.name} {d.get('review')}#{d.get('finding')}", errors)
+        by_key[(d.get("review"), d.get("finding"))] = d
+    return by_key
+
+
 @dataclass
 class Stage:
     """One review loop: reviews of each target per round, one decisions file per round."""
@@ -557,18 +570,16 @@ class Stage:
     decisions: callable  # (round) -> Path
     targets: list[str]
     cap: int = REVIEW_CAP
+    first: int = 1  # the stage's first round; a container rework pass starts after the last
 
 
 def stage_gaps(run: Path, stage: Stage) -> list[str]:
     """What the stage still needs; empty when it is complete."""
     if not stage.targets:
         return [f"{stage.name}: nothing to review"]
-    rounds = [
-        r
-        for r in range(1, stage.cap + 1)
-        if any(stage.review(t, r).is_file() for t in stage.targets)
-    ]
-    current = rounds[-1] if rounds else 1
+    span = range(stage.first, stage.first + stage.cap)
+    rounds = [r for r in span if any(stage.review(t, r).is_file() for t in stage.targets)]
+    current = rounds[-1] if rounds else stage.first
     missing = [t for t in stage.targets if not stage.review(t, current).is_file()]
     if missing:
         return [f"{stage.name}: round {current} review missing for {', '.join(missing)}"]
@@ -585,7 +596,7 @@ def stage_gaps(run: Path, stage: Stage) -> list[str]:
     serious = any(
         f.get("severity") != "minor" and d.get("decision") != "REJECTED" for f, d in pairs
     )
-    if serious and current < stage.cap:
+    if serious and current < span[-1]:
         return [
             f"{stage.name}: round {current} changed critical or major findings; "
             f"round {current + 1} review needed for {', '.join(stage.targets)}"
@@ -708,7 +719,9 @@ def gate(run: Path, phase: str) -> list[str]:
         return errors
     if phase == "CONTAINERS":
         errors, model = check_model(run, "containers")
-        return errors or stage_gaps(run, container_stage(run, model))
+        return errors or _sibling("c4_challenge").containers_gaps(run, model)
+    if phase == "CHALLENGE":
+        return _sibling("c4_challenge").challenge_gaps(run)
     errors, model = check_model(run, "components")
     if errors:
         return errors
@@ -738,23 +751,36 @@ def advance(run: Path) -> tuple[bool, str]:
     gaps = gate(run, phase)
     if gaps:
         return False, "\n".join(gaps)
-    data["phase"] = PHASES[PHASES.index(phase) + 1]
+    data["phase"] = next_phase(run, phase)
     if phase == "INTAKE":
         data["brief_sha256"] = digest(run / "brief.json")
+    if (phase, data["phase"]) == ("CHALLENGE", "CONTAINERS"):
+        data["container_pass"] = data.get("container_pass", 1) + 1
+        data["challenged_model"] = _sibling("c4_challenge").model_digest(run)
     outputs = write_outputs(run) if data["phase"] == "DONE" else []
     _write_state(run, data)
     return True, "\n".join([f"{phase} -> {data['phase']}", *(p.as_posix() for p in outputs)])
 
 
-def write_outputs(run: Path) -> list[Path]:
-    """The finished run's views (architecture.md, architecture.html) and its model file."""
+def next_phase(run: Path, phase: str) -> str:
+    """The phase after `phase`; the container challenge may loop back to CONTAINERS."""
+    if phase in ("CONTAINERS", "CHALLENGE"):
+        return _sibling("c4_challenge").next_phase(run, phase)
+    return PHASES[PHASES.index(phase) + 1]
+
+
+def _sibling(name: str):
+    """A module of this script folder; deferred, because each one imports this module."""
     if str(Path(__file__).resolve().parent) not in sys.path:  # -I drops the script folder
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import c4_diagram  # noqa: PLC0415  (imports this module; deferred to avoid a cycle)
+    return __import__(name)
 
+
+def write_outputs(run: Path) -> list[Path]:
+    """The finished run's views (architecture.md, architecture.html) and its model file."""
     markdown = run / "architecture.md"
     markdown.write_text(render(run), encoding="utf-8")
-    return [markdown, c4_diagram.write(run), write_model_file(run)]
+    return [markdown, _sibling("c4_diagram").write(run), write_model_file(run)]
 
 
 def write_model_file(run: Path) -> Path:
@@ -912,6 +938,7 @@ def init_run(project: Path, run_id: str) -> int:
         "integration",
         "decisions/components",
         "decisions/integration",
+        "challenge",
     ):
         (run / sub_dir).mkdir(parents=True)
     _write_state(run, {"run_id": run_id, "phase": "INTAKE"})
@@ -921,8 +948,9 @@ def init_run(project: Path, run_id: str) -> int:
 
 
 def print_status(run: Path) -> int:
-    phase = state(run)["phase"]
-    print(f"run {run.name}: phase {phase}")
+    data = state(run)
+    phase = data["phase"]
+    print(f"run {run.name}: phase {phase}, container pass {data.get('container_pass', 1)}")
     if phase in ("DONE", "BLOCKED"):
         print(f"- the run is {phase.lower()}; nothing to advance")
         return 0

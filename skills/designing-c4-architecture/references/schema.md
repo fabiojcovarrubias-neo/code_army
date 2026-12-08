@@ -14,11 +14,15 @@ architecture choices.
   "system": {"name": "Trip Booker", "description": "Lets travellers book and pay for trips."},
   "goals": [{"id": "G1", "text": "A traveller can book a trip in under 3 minutes."}],
   "constraints": [{"id": "C1", "text": "Card data never touches our servers (PCI scope)."}],
-  "choices": [{"id": "A1", "text": "PostgreSQL for transactional data."}]
+  "choices": [{"id": "A1", "text": "PostgreSQL for transactional data.", "kind": "hard"}]
 }
 ```
 
-Approved by the human replying `approve brief`; any later edit voids the approval.
+Each choice's `kind` is `hard` (a named model, framework, algorithm, library, service or piece of
+code, used as is) or `soft` (a mechanism with much left open). A brief from distilling-goals
+already carries it; otherwise the human settles it at intake. Other keys, such as distilling-goals'
+`strength`, are kept as written. Approved by the human replying `approve brief`; any later edit
+voids the approval. Only intake requires `kind`, so briefs written before it still validate later.
 
 ## model/context.json and model/containers.json — c4-architect
 
@@ -157,9 +161,39 @@ that phase's `decisions/components/` or `decisions/integration/` files:
 ]}
 ```
 
+## Container challenge — after the CONTAINERS gate
+
+`challenge/containers.c<k>.json` (c4-challenge-evaluator) is a review file with target
+`containers` and round `k`. Each finding also has `sources`, a non-empty list of
+`{"url", "title", "published", "supports"}`, and `keeps`, how every brief id the affected
+containers serve stays met. Severity on the challenge scale: `critical`, a container can be
+removed or merged into another; `major`, a container can be replaced by a managed service,
+platform feature or library the brief allows, or an interface or data path removed; `minor`, a
+smaller simplification. Every brief item, hard and soft choices included, stays met in each case.
+
+`challenge/containers.c<k>.audit.json` (c4-challenge-auditor), needed when there are findings:
+
+```json
+{"round": 1, "verdicts": [
+  {"finding": "F1", "verdict": "CONFIRMED", "severity": "major", "reason": "Source and brief agree."}
+]}
+```
+
+`decisions/challenge.c<k>.json` (c4-architect, in the next container pass): a decisions file with
+one disposition per finding the audit CONFIRMED as critical or major, `review`
+`challenge/containers.c<k>.json`.
+
+Challenge round `k` follows container pass `k`. A CONFIRMED critical or major finding sends the
+run back to CONTAINERS for pass `k+1`, whose audit rounds are `2k+1` and `2k+2`; otherwise the
+run goes to COMPONENTS. A pass whose `model/context.json` and `model/containers.json` are
+unchanged from those challenged is not audited again and goes to COMPONENTS; any edit is audited
+in rounds `2k+1` and `2k+2` and challenged again within the cap. A pass that ACCEPTED or PARTIAL a
+finding but left the design unchanged does not pass the gate. There are at most two challenge rounds, so at most three
+container passes.
+
 ## Review rounds
 
-Containers and each integration check get at most two rounds. After round 1's decisions, a round
+Each container pass and each integration check gets at most two rounds. After round 1's decisions, a round
 2 review of every target is required when any critical or major finding was ACCEPTED or
 PARTIAL; otherwise the stage is complete. Round 2's decisions close the stage regardless.
 Components get one audit each, closed by its decisions file when it has findings.

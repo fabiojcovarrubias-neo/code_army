@@ -95,9 +95,9 @@ def test_brief_marks_conjectures_and_keeps_order():
 
 def test_brief_carries_choices_with_their_kind_and_strength():
     hard, soft = goal_model.to_brief(schema_example())["choices"]
-    assert (hard["id"], hard["strength"]) == ("A1", "mandatory")
+    assert (hard["id"], hard["strength"], hard["kind"]) == ("A1", "mandatory", "hard")
     assert hard["text"].startswith("[hard choice: use as is] ") and hard["text"].endswith("(from A1)")
-    assert (soft["id"], soft["strength"]) == ("A2", "revisable")
+    assert (soft["id"], soft["strength"], soft["kind"]) == ("A2", "revisable", "soft")
     assert soft["text"].startswith("[soft choice; left open: what makes the second reminder stronger; ")
 
 
@@ -107,7 +107,7 @@ def test_brief_flags_an_unjustified_choice_and_never_makes_it_mandatory():
     assert goal_model.validate(model, IDEA) == []
     hard = goal_model.to_brief(model)["choices"][0]
     assert hard["text"].startswith("[unjustified: confirm] [hard choice: use as is] ")
-    assert hard["strength"] == "revisable"
+    assert (hard["strength"], hard["kind"]) == ("revisable", "hard")
 
 
 def test_model_without_choices_is_valid_and_gives_no_choices():

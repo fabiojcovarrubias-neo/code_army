@@ -167,7 +167,7 @@ def to_brief(model: dict) -> dict:
             prefix = "[unjustified: confirm] " + prefix
         binding = choice["kind"] == "hard" and not choice.get("unjustified")
         return {"id": f"A{n}", "text": f"{prefix}{choice['text']} (from {choice['id']})",
-                "strength": "mandatory" if binding else "revisable"}
+                "kind": choice["kind"], "strength": "mandatory" if binding else "revisable"}
 
     items = model["items"]
     goals = [item for item in items if item["kind"] in BRIEF_GOAL_KINDS]

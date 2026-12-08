@@ -188,7 +188,7 @@
         <div class="bookend">
           <div class="step human"><b>Goals (G1, G2, …)</b>What it must achieve, e.g. "a traveller can book a trip in under 3 minutes".</div>
           <div class="step human"><b>Constraints (C1, …)</b>Hard limits, e.g. "card numbers never touch our servers".</div>
-          <div class="step human"><b>Architecture choices (A1, …)</b>Decisions already made, e.g. "use PostgreSQL". Optional.</div>
+          <div class="step human"><b>Architecture choices (A1, …)</b>Decisions already made, e.g. "use PostgreSQL", each marked <i>hard</i> (use exactly this) or <i>soft</i> (the idea is set, the details are open). Optional.</div>
         </div>
       </div>
 
@@ -232,6 +232,29 @@
         <div class="meta">
           <div><b>Produces</b>People and outside systems, containers, interfaces</div>
           <div><b>Moves on when</b>The design passes the automatic check and every finding has a decision</div>
+        </div>
+      </div>
+
+      <div class="gate"><div class="stem"></div><div class="chip">Rule-keeper checks the gate ✓</div><div class="stem"></div><div class="tip"></div></div>
+
+      <!-- ===== 2b Challenge ===== -->
+      <div class="phase">
+        <div class="head"><div class="num">2b</div><div><div class="tag">CHALLENGE</div><h2>Argue that the design is too big</h2></div></div>
+        <p class="sub">A devil's advocate looks for ways to need fewer pieces, without giving up any goal, constraint or choice.</p>
+        <div class="steps">
+          <div class="step check"><b>Challenger researches</b>
+            Reads recent publications, official documentation and developer forum discussions. Proposes merging or removing containers, or replacing one with a managed service, each with its sources.</div>
+          <div class="arrow">→</div>
+          <div class="step check"><b>Independent auditor checks it</b>
+            Opens every source, checks that each goal, constraint and choice (hard and soft) still holds, and confirms or refutes each proposal.</div>
+          <div class="arrow">→</div>
+          <div class="step coord"><b>Back to step 2 if it matters</b>
+            A confirmed <i>critical</i> or <i>major</i> slimming goes to the architect, who adopts what has merit. The changed design is reviewed again and passes the gate again.</div>
+        </div>
+        <div class="loop"><span class="ic">↺</span><span><b>At most two challenges.</b> A design that did not change is not challenged again; after the second one, step 3 starts.</span></div>
+        <div class="meta">
+          <div><b>Produces</b>Slimming proposals, the auditor's verdicts, the architect's decisions</div>
+          <div><b>Moves on when</b>Nothing serious is confirmed, the architect adopted nothing, or two challenges have run</div>
         </div>
       </div>
 
@@ -333,7 +356,7 @@
           <li><b>Reviewers get no hints.</b> Each agent receives only four lines (task, target, round, folder) and reads the brief itself, so its judgement isn't steered.</li>
           <li><b>Every finding gets an answer.</b> Accepted, partly accepted or rejected, always with a written reason.</li>
           <li><b>Problems are graded.</b> <i>Critical</i> breaks a goal or rule, <i>major</i> leaves one unmet or the design inconsistent, <i>minor</i> is about quality.</li>
-          <li><b>Review rounds are capped.</b> At most two, so the run always finishes.</li>
+          <li><b>Review rounds are capped.</b> At most two per review, and at most two challenges, so the run always finishes.</li>
         </ul>
       </div>
       <div class="panel" style="border-color:var(--rule)">
@@ -356,6 +379,8 @@
           <tr><td style="color:var(--coord)">Architect</td><td>Containers, interfaces, escalations, global fixes</td></tr>
           <tr><td style="color:var(--build)">Component designer</td><td>One per container</td></tr>
           <tr><td style="color:var(--check)">Container auditor</td><td>One per container, per round</td></tr>
+          <tr><td style="color:var(--check)">Challenger</td><td>One per challenge, at most two</td></tr>
+          <tr><td style="color:var(--check)">Challenge auditor</td><td>One per challenge with proposals</td></tr>
           <tr><td style="color:var(--check)">Component auditor</td><td>One per component</td></tr>
           <tr><td style="color:var(--check)">Container integrator</td><td>One per container, per round</td></tr>
           <tr><td style="color:var(--check)">Global integrator</td><td>One per round</td></tr>

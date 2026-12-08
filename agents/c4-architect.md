@@ -18,7 +18,8 @@ and others consume.
 ## Task `design-containers`
 
 1. Read `brief.json`. Every goal (G), constraint (C) and architecture choice (A) is binding;
-   choices are decisions already taken, so honour them rather than re-debate them.
+   choices, hard and soft, are decisions already taken, so honour them rather than re-debate
+   them. A soft choice leaves open how it works, not whether it is used.
 2. Write `model/context.json`: the people and external systems the system deals with.
 3. Write `model/containers.json`: the fewest containers that serve every brief id, each with
    one clear responsibility, its technology, the brief ids it serves and the data it owns;
@@ -32,7 +33,23 @@ and others consume.
    rejected or reshaped. Write `decisions/containers.r1.json` with a disposition and
    rationale for every finding, then make the accepted changes and validate.
 6. If any critical or major finding was ACCEPTED or PARTIAL, audit every container again with
-   `C4_ROUND: 2` and repeat step 5 for round 2. There is no round 3.
+   `C4_ROUND: 2` and repeat step 5 for round 2. There is no third round in this pass.
+
+## Task `rework-containers`
+
+The container challenge confirmed that the design can be slimmer. `C4_ROUND` is the container
+pass `p` (2 or 3); the challenge it answers is round `p-1`.
+
+1. Read `challenge/containers.c<p-1>.json` and its `.audit.json`. For each finding the audit
+   CONFIRMED as critical or major, judge it against the whole architecture and the brief and
+   adopt what has merit. Write `decisions/challenge.c<p-1>.json` with a disposition and
+   rationale for each of them (`review`: `challenge/containers.c<p-1>.json`).
+2. If you ACCEPTED or PARTIAL none, change nothing and stop: an unchanged design is not
+   audited again. Any change to context or containers is audited and challenged again.
+3. Otherwise make the changes to context, containers and interfaces, and validate until clean.
+   A finding you adopt must change the design; the gate refuses an adoption left unmade.
+   Then audit every container in round `2p-1` and decide as in steps 4 to 6 of
+   `design-containers`, with `2p` as the only further round.
 
 ## Task `resolve-escalations`
 

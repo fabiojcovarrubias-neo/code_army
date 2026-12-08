@@ -1,10 +1,10 @@
 """Claude Code hook that holds a C4 design run to its procedure.
 
 INTENT: Make the designing-c4-architecture procedure hold whatever the model remembers: the human
-    approves the brief before design starts, each agent runs only in its phase and from its
-    spawner, each agent writes only the run files it owns, a designer cannot start a component
-    before the previous one's audit is closed, an agent cannot finish without its output, and
-    the coordinator cannot stop mid-run.
+    approves the brief before design starts, each agent runs only in its phase, from its spawner
+    and in the rounds of the current container pass, each agent writes only the run files it
+    owns, a designer cannot start a component before the previous one's audit is closed, an
+    agent cannot finish without its output, and the coordinator cannot stop mid-run.
 OWNS: Translation of hook events (UserPromptSubmit, PreToolUse, SubagentStop, Stop) into
     approval records and deny / block responses during an active run.
 INPUTS: One hook event as JSON on stdin; `CLAUDE_PROJECT_DIR`.
@@ -16,7 +16,7 @@ ASSUMES: Subagent tool calls carry `agent_type` in their PreToolUse input; the m
     not. A subagent's spawn prompt appears verbatim in its transcript.
 EXCLUDES: Phase gates and model checks (c4_model.py owns them); shell commands that write without
     naming the run folder, which no hook can see.
-SOURCE_OF_TRUTH: the skill's SKILL.md (Task lines, Ownership) and c4_model.py.
+SOURCE_OF_TRUTH: the skill's SKILL.md (Task lines, Ownership), c4_model.py and c4_challenge.py.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script folder
 
+import c4_challenge as ch  # noqa: E402
 import c4_model as m  # noqa: E402
 
 ANOMALY = "C4_HOOK_ANOMALY"
@@ -45,6 +46,9 @@ SHELL_WRITES = re.compile(
 # task -> (agent, phase, spawner, needs round)
 TASKS = {
     "design-containers": ("c4-architect", "CONTAINERS", MAIN, False),
+    "challenge-containers": ("c4-challenge-evaluator", "CHALLENGE", MAIN, True),
+    "audit-challenge": ("c4-challenge-auditor", "CHALLENGE", MAIN, True),
+    "rework-containers": ("c4-architect", "CONTAINERS", MAIN, True),
     "audit-container": ("c4-container-auditor", "CONTAINERS", "c4-architect", True),
     "design-components": ("c4-component-designer", "COMPONENTS", MAIN, False),
     "audit-component": ("c4-component-auditor", "COMPONENTS", "c4-component-designer", False),
@@ -66,7 +70,11 @@ ESCALATION_WRITES = (
 OWNERSHIP = {
     MAIN: {"INTAKE": (r"brief\.json",)},
     "c4-architect": {
-        "CONTAINERS": (r"model/(context|containers)\.json", r"decisions/containers\.r\d+\.json"),
+        "CONTAINERS": (
+            r"model/(context|containers)\.json",
+            r"decisions/containers\.r\d+\.json",
+            r"decisions/challenge\.c\d+\.json",
+        ),
         "COMPONENTS": ESCALATION_WRITES,
         "CONTAINER_INTEGRATION": ESCALATION_WRITES,
         "GLOBAL_INTEGRATION": (
@@ -76,6 +84,8 @@ OWNERSHIP = {
         ),
     },
     "c4-container-auditor": {"CONTAINERS": (r"audits/containers/[^/]+\.r\d+\.json",)},
+    "c4-challenge-evaluator": {"CHALLENGE": (r"challenge/containers\.c\d+\.json",)},
+    "c4-challenge-auditor": {"CHALLENGE": (r"challenge/containers\.c\d+\.audit\.json",)},
     "c4-component-designer": {
         "COMPONENTS": (
             r"model/components/[^/]+/[^/]+\.json",
@@ -164,12 +174,25 @@ def check_spawn(event: dict, run: Path, phase: str) -> dict | None:
         return deny("the prompt needs a `C4_TARGET: <id>` line")
     if needs_round and not re.fullmatch(r"[1-9]\d*", lines.get("ROUND", "")):
         return deny(f"task {task} needs a `C4_ROUND: <n>` line")
-    if needs_round and int(lines["ROUND"]) > m.REVIEW_CAP:
+    allowed = allowed_rounds(task, run) if needs_round else ()
+    if needs_round and int(lines["ROUND"]) not in allowed:
         return deny(
-            f"round {lines['ROUND']} exceeds the cap of {m.REVIEW_CAP}; "
+            f"task {task} may run only in round {' or '.join(map(str, allowed)) or 'none'} now; "
             "record the decision and advance"
         )
     return None
+
+
+def allowed_rounds(task: str, run: Path) -> tuple[int, ...]:
+    """The rounds a task may run in now: container audits and the challenge follow the pass."""
+    pass_ = ch.container_pass(run)
+    if task == "audit-container":
+        return ch.pass_rounds(pass_)
+    if task in ("challenge-containers", "audit-challenge"):
+        return (pass_,)
+    if task == "rework-containers":
+        return (pass_,) if pass_ > 1 else ()
+    return tuple(range(1, m.REVIEW_CAP + 1))
 
 
 def _relative(path_text: str, run: Path) -> str | None:
@@ -251,8 +274,13 @@ def output_gaps(run: Path, task: str, target: str, rnd: int) -> list[str]:
     if review is not None:
         m.check_review(review, errors)
         return errors
-    if task == "design-containers":
+    if task in ("design-containers", "rework-containers"):
         return m.gate(run, "CONTAINERS")
+    if task == "challenge-containers":
+        ch.check_proposals(ch.proposals_file(run, rnd), errors)
+        return errors
+    if task == "audit-challenge":
+        return m.gate(run, "CHALLENGE")
     model_errors, model = m.check_model(run, "components")
     if task == "resolve-escalations":
         return model_errors + m.escalation_gaps(run, m.state(run)["phase"])

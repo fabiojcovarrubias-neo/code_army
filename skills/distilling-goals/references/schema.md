@@ -111,7 +111,8 @@ This is the input of `designing-c4-architecture`. `scripts/goal_model.py brief` 
 - `constraints`: every `hard_constraint`.
 - `choices`: every architecture choice. Its text is prefixed `[hard choice: use as is] ` or
   `[soft choice; left open: <left_open joined by "; ">] `, and an unjustified choice is prefixed
-  `[unjustified: confirm] ` before that. `strength` is `mandatory` for a justified hard choice and
+  `[unjustified: confirm] ` before that. `kind` is the goal model's `hard` or `soft`;
+  designing-c4-architecture requires it. `strength` is `mandatory` for a justified hard choice and
   `revisable` otherwise; the human may change it at C4 intake.
 
 Ids are renumbered to `G<n>`, `C<n>` and `A<n>` in goal-model order. The goal-model id is kept in the text
