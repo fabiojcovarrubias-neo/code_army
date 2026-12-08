@@ -2,7 +2,8 @@
 
 INTENT: Decide from the files on disk, never from an agent's word, whether the stubs are
     signature-only and whether a test is red for the right reason.
-OWNS: The seam-stub check (AST), the assertion check, the pytest subprocess of the red check and
+OWNS: The seam-stub check (AST), the assertion check, the pytest subprocess of one test node
+    (`run_pytest_node`, shared with the mutation-testing pass), the red check and
     the judging of its junit report.
 INPUTS: A run (its project folder, accepted contract, and the interpreter recorded at `init`);
     the stub and test files in the project.
@@ -156,6 +157,19 @@ def _has_assertion(project: Path, test: dict) -> bool:
     return False
 
 
+def run_pytest_node(python: str, project: Path, node: str, junit_path: Path, timeout: int,
+                    extra: tuple[str, ...] = (), env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """One pytest node in its own interpreter, reported to `junit_path`; raises TimeoutExpired.
+
+    Why public: the mutation-testing pass (proving-tests-with-mutants) runs each test the same way,
+    with its own plugins in `extra` and `env`.
+    """
+    command = [python, "-m", "pytest", node, "-p", "no:cacheprovider", "--tb=long", "-q",
+               f"--junitxml={junit_path}", *extra]
+    return subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL, env=env)
+
+
 def red_check(run: Run, test_id: str) -> list[str]:
     """Run one test with pytest and accept it only if every case fails for the right reason."""
     test = run.test(test_id)
@@ -169,11 +183,9 @@ def red_check(run: Run, test_id: str) -> list[str]:
         errors.append(f"{test_id}: {test['test_name']} has no assert and no pytest.raises")
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.xml"
-        command = [run.state["python"], "-m", "pytest", f"{test['test_file']}::{test['test_name']}",
-                   "-p", "no:cacheprovider", "--tb=long", "-q", f"--junitxml={report}"]
+        node = f"{test['test_file']}::{test['test_name']}"
         try:
-            done = subprocess.run(command, cwd=run.project, capture_output=True, text=True,
-                                  timeout=RED_TIMEOUT, stdin=subprocess.DEVNULL)
+            done = run_pytest_node(run.state["python"], run.project, node, report, RED_TIMEOUT)
         except subprocess.TimeoutExpired:
             return errors + [f"{test_id}: pytest did not finish within {RED_TIMEOUT}s"]
         if not report.exists():
