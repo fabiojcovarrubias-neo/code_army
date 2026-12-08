@@ -15,14 +15,21 @@ prints, and run code-commander when it says so. You never evaluate, author, audi
 a test yourself, and you never pass your own opinions to an agent.
 
 This skill stops at failing tests. Running the tests against production code, mutation testing
-and improving tests from surviving mutants belong to a separate skill.
+with pytest-gremlins, incremental execution, and improving tests from surviving mutants belong to
+a separate skill. The FORCES phase records, per test, what that skill will need. Two
+determinations also act here: `MUTATION` decides whether a design may leave its expected kills
+empty without a `no_kill_reason`, and the final gate before DONE re-checks every stub, then runs
+the tests' red checks concurrently as their `PARALLEL` determinations allow
+(`references/schema.md`, "The red check").
 
 `tf_run.py` is the deterministic mechanism: it hands out one item at a time, checks every file
 against `references/schema.md`, merges audited work into `test_contract.json`, and runs the stub
 and red checks. Run it as one plain command:
 `{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/testing-forces/scripts/tf_run.py" <command>`.
 Commands: `init`, `status`, `advance`, `check`, `digest`, `stub-check`, `red-check`, `block`.
-Pass `--run <run folder>` when your working directory is not the project.
+When your working directory is not the project, pass the run folder before the command:
+`tf_run.py --run <run folder> <command>`, for example `tf_run.py --run <run folder> advance`.
+`advance --run <run folder>` fails with "unrecognized arguments".
 
 ## Phases
 
@@ -31,7 +38,8 @@ Pass `--run <run folder>` when your working directory is not the project.
 | EVALUATION | the component | `tf-evaluator` (evaluate-component), `tf-auditor` | the audit is clean |
 | CONTRACT | the behaviour list | `tf-author` (write-contract, uses `/tdd`), `tf-auditor` | the audit is clean |
 | BEHAVIOURS | each `B<k>` in turn | `tf-author` (write-behaviour), `tf-auditor` | each audit is clean |
-| DESIGN | each `T<k>` in turn | `tf-author` (write-design, uses `/codebase-design`), `tf-auditor` | each audit is clean |
+| FORCES | `INCREMENTAL`, `MUTATION`, `IMPROVEMENT`, `PARALLEL` in turn, each over every test | `tf-evaluator` (evaluate-forces), `tf-auditor` (audit-forces) | each audit is clean |
+| DESIGN | each `T<k>` in turn | `tf-author` (write-design, uses `/codebase-design`), `tf-auditor` | each audit is clean; no test file holds more than 10 tests (the schema's design rules) |
 | TESTS | `STUBS`, then each `T<k>` | code-commander writes; `tf-evaluator` (check-test), `tf-auditor` | stubs pass `stub-check`; each test is red and its audited check says it matches |
 | DONE | — | — | — |
 
@@ -39,15 +47,21 @@ Pass `--run <run folder>` when your working directory is not the project.
 
 1. **Start.** Ask the human for the component's spec file if they gave none. Pick a run id
    (`lowercase-with-hyphens`) and run `init <run-id> --spec <path>`. Add `--python <interpreter>`
-   when the project's pytest is not in `.venv`.
-2. **Loop.** Repeat until `status` says DONE or BLOCKED:
+   when the project's pytest is not in `.venv`: the interpreter must have pytest, and `init`
+   refuses one that cannot import it.
+2. **Loop.** Repeat until `status` says DONE or BLOCKED. In FORCES, `status` names
+   `tf-evaluator` (evaluate-forces) and then `tf-auditor` (audit-forces) once per item, in the
+   order INCREMENTAL, MUTATION, IMPROVEMENT, PARALLEL; start them like any other agent.
    - Run `status`. It prints one next action.
-   - If it names an agent, start that agent in the foreground with exactly the five lines it
-     prints (`TF_TASK`, `TF_ITEM`, `TF_ROUND`, `TF_RUN`, `TF_OUT`) and nothing else.
+   - If it names an agent, start that agent with exactly the five lines it prints (`TF_TASK`,
+     `TF_ITEM`, `TF_ROUND`, `TF_RUN`, `TF_OUT`) and nothing else, one agent at a time. If it runs
+     in the background, wait for its completion notice before the next command.
    - If it names code-commander, invoke the `code-commander` skill with exactly the request it
      prints (`Implement <run>/cc_contract.md phase <item>`) and let it run to its end.
    - Then run `advance`. It accepts the item, starts the next round with the audit's findings,
-     or prints what is still missing. Do what it prints.
+     or prints what is still missing (the next writer or auditor), and exits 0. It exits 1 only
+     on a refusal: an invalid or stale file, a failed gate, or a cap that blocks the run. Do what
+     it prints.
 3. **Fix rounds.** When a test's audited check finds it does not match its contract, `advance`
    writes the findings into that phase of `cc_contract.md`. Run code-commander on that phase
    again; never patch the test yourself.
@@ -72,3 +86,4 @@ only for a blocker the script cannot see, such as a spec that contradicts itself
 | "I'll edit test_contract.json or cc_contract.md to unblock" | Only `tf_run.py` writes them. |
 | "Round 5 still has a major finding; one more round" | The cap is the human's. Report and stop. |
 | "Now I'll run the mutants" | Stop at DONE. Mutation testing is the next skill's job. |
+| "FORCES says `required`; I'll install pytest-gremlins and check" | FORCES records determinations only. pytest-gremlins is never installed or run in this skill. |

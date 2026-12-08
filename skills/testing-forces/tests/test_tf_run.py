@@ -16,6 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import tf_formats  # noqa: E402
 import tf_run  # noqa: E402
 
 
@@ -70,16 +71,38 @@ MAJOR = {"id": "F1", "severity": "major", "issue": "misses the empty cart", "evi
 EVALUATION = {"round": 1, "behaviours": [{"statement": "total sums line prices", "source": "spec line 2"}],
               "seams": [{"name": "cart.total", "kind": "function", "why": "the public entry"}]}
 CONTRACT = {"round": 1, "component": "cart",
-            "behaviours": [{"id": "B1", "statement": "total sums line prices", "source": "spec line 2"}]}
+            "behaviours": [{"id": "B1", "statement": "total sums line prices", "source": "spec line 2",
+                            "from_evaluation": [0]}]}
 PLAN = {"title": "two lines", "seam": "cart.total", "given": "lines 2 and 3", "when": "total is asked",
         "then": ["it is 5"], "anti_gaming": ["a constant 5 fails the second case"]}
+
+FORCES_ITEMS = ("INCREMENTAL", "MUTATION", "IMPROVEMENT", "PARALLEL")
+FORCES_FIELDS = {
+    "INCREMENTAL": {"tier": "every_change", "impact_note": ""},
+    "MUTATION": {"mutation": "required", "reason": "the sum has arithmetic a mutant can change"},
+    "IMPROVEMENT": {"improvement": "none", "reason": "the assertion is on the exact total"},
+    "PARALLEL": {"resources": [], "isolation": "none", "serial_with": []},
+}
+
+
+def forces(item: str, test_ids, round_no: int = 1, **fields) -> dict:
+    return {"round": round_no, "item": item,
+            "tests": [dict({"test": t}, **dict(FORCES_FIELDS[item], **fields)) for t in test_ids]}
+
+
+def accept_forces(run_folder: Path, test_ids, **per_item) -> None:
+    """Accept the four FORCES items; per_item maps an item to its field overrides."""
+    for item in FORCES_ITEMS:
+        accept(run_folder, forces(item, test_ids, **per_item.get(item, {})), f"forces/{item}/r1.json")
 
 
 def design(test_id: str, **overrides) -> dict:
     doc = {"round": 1, "test": test_id, "test_file": "tests/test_cart.py", "test_name": "test_total",
            "stubs": [{"path": "src/cart.py", "symbol": "total", "signature": "def total(lines)"}],
-           "covers_components": ["cart"]}
+           "in_process": True}
     doc.update(overrides)
+    doc.setdefault("expected_kills", [{"symbol": doc["stubs"][0]["symbol"], "operator": "return",
+                                       "mutation": "return None", "killed_by": "the total assertion"}])
     return doc
 
 
@@ -95,6 +118,7 @@ def to_tests_phase(run_folder: Path, design_doc: dict | None = None) -> None:
     accept(run_folder, EVALUATION, "evaluation/r1.json")
     accept(run_folder, CONTRACT, "contract/r1.json")
     accept(run_folder, {"round": 1, "behaviour": "B1", "tests": [PLAN]}, "behaviours/B1/r1.json")
+    accept_forces(run_folder, ["T1"])
     accept(run_folder, design_doc or design("T1"), "design/T1/r1.json")
 
 
@@ -112,9 +136,9 @@ def test_status_names_the_auditor_once_the_work_exists(run_folder):
     assert "TF_TASK: audit-evaluation" in run_cli("status")[1]
 
 
-def test_advance_refuses_without_an_audit(run_folder):
+def test_advance_without_an_audit_hands_over_and_keeps_the_item(run_folder):
     write(run_folder / "evaluation/r1.json", EVALUATION)
-    assert run_cli("advance")[0] == 1
+    assert run_cli("advance")[0] == 0  # owner decision #3: a hand-over is not a refusal
     assert state(run_folder)["phase"] == "EVALUATION"
 
 
@@ -151,14 +175,15 @@ def test_the_round_cap_blocks(run_folder):
 
 def test_behaviours_get_sequential_test_ids(run_folder):
     accept(run_folder, EVALUATION, "evaluation/r1.json")
-    two = dict(CONTRACT, behaviours=CONTRACT["behaviours"] + [{"id": "B2", "statement": "s", "source": "x"}])
+    two = dict(CONTRACT, behaviours=CONTRACT["behaviours"] + [{"id": "B2", "statement": "s", "source": "x",
+                                                                "from_evaluation": []}])
     accept(run_folder, two, "contract/r1.json")
     accept(run_folder, {"round": 1, "behaviour": "B1", "tests": [PLAN, PLAN]}, "behaviours/B1/r1.json")
     accept(run_folder, {"round": 1, "behaviour": "B2", "tests": [PLAN]}, "behaviours/B2/r1.json")
     contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
     assert [t["id"] for t in contract["tests"]] == ["T1", "T2", "T3"]
     assert contract["behaviours"][1]["tests"] == ["T3"]
-    assert state(run_folder)["phase"] == "DESIGN" and state(run_folder)["item"] == "T1"
+    assert state(run_folder)["phase"] == "FORCES" and state(run_folder)["item"] == "INCREMENTAL"
 
 
 def test_a_behaviour_fragment_for_another_item_is_refused(run_folder):
@@ -173,6 +198,7 @@ def test_design_rejects_a_conflicting_stub_signature_and_a_reused_node(run_folde
     accept(run_folder, EVALUATION, "evaluation/r1.json")
     accept(run_folder, CONTRACT, "contract/r1.json")
     accept(run_folder, {"round": 1, "behaviour": "B1", "tests": [PLAN, PLAN]}, "behaviours/B1/r1.json")
+    accept_forces(run_folder, ["T1", "T2"])
     accept(run_folder, design("T1"), "design/T1/r1.json")
     clash = design("T2", stubs=[{"path": "src/cart.py", "symbol": "total", "signature": "def total(items)"}])
     work = write(run_folder / "design/T2/r1.json", clash)
@@ -462,6 +488,7 @@ def test_the_final_gate_blocks_when_a_later_phase_broke_an_earlier_test(project,
     accept(run_folder, EVALUATION, "evaluation/r1.json")
     accept(run_folder, CONTRACT, "contract/r1.json")
     accept(run_folder, {"round": 1, "behaviour": "B1", "tests": [PLAN, PLAN]}, "behaviours/B1/r1.json")
+    accept_forces(run_folder, ["T1", "T2"])
     accept(run_folder, design("T1"), "design/T1/r1.json")
     accept(run_folder, design("T2", test_name="test_total_again"), "design/T2/r1.json")
     write_stub(project, "def total(lines):\n    raise NotImplementedError\n")
@@ -484,6 +511,283 @@ def test_the_final_gate_blocks_when_a_later_phase_broke_an_earlier_test(project,
     st = state(run_folder)
     st["red"]["T2"] = tf_run._red_key(tf_run.Run(run_folder), "T2")  # as if T2 was measured on this file
     (run_folder / "state.json").write_text(json.dumps(st), encoding="utf-8")
-    run_cli("advance")
+    assert run_cli("advance")[0] == 1  # a failed gate is a refusal
     s = state(run_folder)
     assert s["phase"] == "BLOCKED" and "final gate" in s["blocked"] and "T1" in s["blocked"]
+
+
+# ---------------------------------------------------------------- expected kills
+
+
+def to_forces(run_folder: Path, plans=(PLAN,)) -> None:
+    accept(run_folder, EVALUATION, "evaluation/r1.json")
+    accept(run_folder, CONTRACT, "contract/r1.json")
+    accept(run_folder, {"round": 1, "behaviour": "B1", "tests": list(plans)}, "behaviours/B1/r1.json")
+
+
+def to_design(run_folder: Path, plans=(PLAN,), **per_item) -> None:
+    to_forces(run_folder, plans)
+    accept_forces(run_folder, [f"T{n}" for n in range(1, len(plans) + 1)], **per_item)
+
+
+def refused(run_folder: Path, rel: str, doc: dict) -> str:
+    """Write one round's work and a clean audit; advance must refuse it. Returns the output."""
+    work = write(run_folder / rel, doc)
+    audit(run_folder, work, doc["round"])
+    code, out = run_cli("advance")
+    assert code == 1, out
+    return out
+
+
+KILL = {"symbol": "total", "operator": "arithmetic", "mutation": "+ becomes -", "killed_by": "the 5 assertion"}
+
+
+def test_a_design_needs_expected_kills_inside_its_own_stubs(run_folder):
+    to_design(run_folder)
+    for doc, reason in ((design("T1", expected_kills=[]), "expected_kills: must not be empty"),
+                        (design("T1", expected_kills=[dict(KILL, symbol="other")]),
+                         "is not one of this test's stubs")):
+        assert reason in refused(run_folder, "design/T1/r1.json", doc)
+
+
+def test_expected_kills_reach_the_contract_and_the_code_commander_phase(run_folder):
+    kills = [dict(KILL, mutation="leftover goes to the last person", killed_by="the [34, 33, 33] check")]
+    to_tests_phase(run_folder, design("T1", expected_kills=kills))
+    contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
+    assert contract["tests"][0]["expected_kills"] == kills
+    cc = (run_folder / "cc_contract.md").read_text(encoding="utf-8")
+    assert "leftover goes to the last person" in cc and "the [34, 33, 33] check" in cc
+    assert "(arithmetic)" in cc
+
+
+@pytest.mark.parametrize("kill, reason", [
+    ({k: v for k, v in KILL.items() if k != "operator"}, "missing field 'operator'"),
+    (dict(KILL, operator="constant"), "comparison, boundary, boolean, arithmetic, return"),
+])
+def test_an_expected_kill_needs_one_of_the_five_gremlins_operators(run_folder, kill, reason):
+    to_design(run_folder)
+    assert reason in refused(run_folder, "design/T1/r1.json", design("T1", expected_kills=[kill]))
+
+
+# ---------------------------------------------------------------- FORCES
+
+
+def test_forces_runs_four_evaluator_items_in_diagram_order_and_records_them(run_folder):
+    to_forces(run_folder)
+    for item in FORCES_ITEMS:
+        s = state(run_folder)
+        assert (s["phase"], s["item"]) == ("FORCES", item)
+        out = run_cli("status")[1]
+        assert "`tf-evaluator`" in out and "TF_TASK: evaluate-forces" in out
+        assert f"TF_OUT: {run_folder.as_posix()}/forces/{item}/r1.json" in out
+        work = write(run_folder / f"forces/{item}/r1.json", forces(item, ["T1"]))
+        assert "TF_TASK: audit-forces" in run_cli("status")[1]
+        audit(run_folder, work, 1)
+        assert run_cli("advance")[0] == 0
+    assert (state(run_folder)["phase"], state(run_folder)["item"]) == ("DESIGN", "T1")
+    contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
+    assert contract["tests"][0]["forces"] == {item.lower(): FORCES_FIELDS[item] for item in FORCES_ITEMS}
+
+
+def _forces_entries(item: str, *entries: dict) -> dict:
+    return {"round": 1, "item": item, "tests": [dict(FORCES_FIELDS[item], **e) for e in entries]}
+
+
+@pytest.mark.parametrize("doc, reason", [
+    (_forces_entries("INCREMENTAL", {"test": "T1"}), "T2 is missing"),
+    (_forces_entries("INCREMENTAL", {"test": "T1"}, {"test": "T1"}, {"test": "T2"}), "T1 repeats"),
+    (_forces_entries("INCREMENTAL", {"test": "T1"}, {"test": "T2"}, {"test": "T9"}), "T9 is not a test"),
+    (_forces_entries("MUTATION", {"test": "T1"}, {"test": "T2"}), "item: must be INCREMENTAL"),
+    (_forces_entries("INCREMENTAL", {"test": "T1", "tier": "nightly"}, {"test": "T2"}),
+     "tier: one of every_change, checkpoint"),
+])
+def test_a_forces_item_covers_every_test_exactly_once(run_folder, doc, reason):
+    to_forces(run_folder, (PLAN, PLAN))
+    out = refused(run_folder, "forces/INCREMENTAL/r1.json", doc)
+    assert reason in out and "TF_TASK: evaluate-forces" in out
+
+
+@pytest.mark.parametrize("item, fields, reason", [
+    ("MUTATION", {"mutation": "maybe"}, "mutation: one of required, not_required"),
+    ("MUTATION", {"reason": ""}, "reason: must not be empty"),
+    ("IMPROVEMENT", {"improvement": "accepted_survivor"}, "improvement: one of watch, none"),
+    ("PARALLEL", {"isolation": "container"}, "isolation: one of none, tmp_dir, own_process"),
+])
+def test_forces_determinations_take_only_their_agreed_values(run_folder, item, fields, reason):
+    to_forces(run_folder)
+    for earlier in FORCES_ITEMS[:FORCES_ITEMS.index(item)]:
+        accept(run_folder, forces(earlier, ["T1"]), f"forces/{earlier}/r1.json")
+    assert reason in refused(run_folder, f"forces/{item}/r1.json", forces(item, ["T1"], **fields))
+
+
+def to_parallel(run_folder: Path) -> None:
+    to_forces(run_folder, (PLAN, PLAN))
+    for earlier in FORCES_ITEMS[:3]:
+        accept(run_folder, forces(earlier, ["T1", "T2"]), f"forces/{earlier}/r1.json")
+
+
+@pytest.mark.parametrize("entries, reason", [
+    (({"test": "T1", "serial_with": ["T2"]}, {"test": "T2"}), "T2 must list T1 in serial_with"),
+    (({"test": "T1", "serial_with": ["T9"]}, {"test": "T2"}), "T9 is not a test"),
+    (({"test": "T1", "serial_with": ["T1"]}, {"test": "T2"}), "a test is never serial with itself"),
+])
+def test_parallel_serial_with_is_symmetric_and_names_real_tests(run_folder, entries, reason):
+    to_parallel(run_folder)
+    assert reason in refused(run_folder, "forces/PARALLEL/r1.json", _forces_entries("PARALLEL", *entries))
+
+
+def test_symmetric_serial_with_is_accepted(run_folder):
+    to_parallel(run_folder)
+    pair = _forces_entries("PARALLEL", {"test": "T1", "serial_with": ["T2"], "resources": ["the db"]},
+                           {"test": "T2", "serial_with": ["T1"], "resources": ["the db"]})
+    accept(run_folder, pair, "forces/PARALLEL/r1.json")
+    assert state(run_folder)["phase"] == "DESIGN"
+
+
+def test_expected_kills_may_be_empty_only_when_mutation_is_not_required(run_folder):
+    to_design(run_folder, MUTATION={"mutation": "not_required", "reason": "pure wiring"})
+    accept(run_folder, design("T1", expected_kills=[]), "design/T1/r1.json")
+    assert state(run_folder)["phase"] == "TESTS"
+
+
+def test_the_cc_contract_names_no_mutants_for_a_test_without_kills(run_folder):
+    to_design(run_folder, MUTATION={"mutation": "not_required", "reason": "pure wiring"})
+    accept(run_folder, design("T1", expected_kills=[]), "design/T1/r1.json")
+    cc = (run_folder / "cc_contract.md").read_text(encoding="utf-8")
+    assert "## Phase T1" in cc and "must kill these mutants" not in cc
+
+
+def test_the_cc_contract_gates_call_tf_run_and_list_the_kills(run_folder):
+    to_tests_phase(run_folder)
+    cc = (run_folder / "cc_contract.md").read_text(encoding="utf-8")
+    assert "/scripts/tf_run.py --run " in cc and "must kill these mutants" in cc
+
+
+def test_the_schema_forces_example_is_a_valid_fragment():
+    schema = (Path(__file__).resolve().parents[1] / "references" / "schema.md").read_text(encoding="utf-8")
+    block = schema.split("## Forces", 1)[1].split("```json", 1)[1].split("```", 1)[0]
+    doc = json.loads(block)
+    contract = {"tests": [{"id": t["test"]} for t in doc["tests"]]}
+    assert tf_formats.check_forces_fragment(doc, doc["item"], contract) == []
+
+
+def test_check_forces_validates_a_fragment_up_front(run_folder):
+    to_forces(run_folder)
+    good = write(run_folder / "forces/INCREMENTAL/r1.json", forces("INCREMENTAL", ["T1"]))
+    assert run_cli("check", "forces", str(good))[1].strip() == "valid"
+    bad = write(run_folder / "forces/INCREMENTAL/r1.json", forces("INCREMENTAL", []))
+    code, out = run_cli("check", "forces", str(bad))
+    assert code == 1 and "T1 is missing" in out
+
+
+# ---------------------------------------------------------------- the agreed fix list
+
+
+def test_design_added_then_grows_the_tests_then_and_the_cc_contract(run_folder):
+    to_tests_phase(run_folder, design("T1", added_then=["an empty cart totals 0"]))
+    contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
+    assert contract["tests"][0]["then"] == ["it is 5", "an empty cart totals 0"]
+    assert "    - an empty cart totals 0" in (run_folder / "cc_contract.md").read_text(encoding="utf-8")
+
+
+def test_design_added_then_must_hold_non_empty_strings(run_folder):
+    to_design(run_folder)
+    assert "added_then[0]" in refused(run_folder, "design/T1/r1.json", design("T1", added_then=[" "]))
+
+
+EVAL_TWO = dict(EVALUATION, behaviours=EVALUATION["behaviours"] + [{"statement": "empty is 0", "source": "l3"}])
+B1 = CONTRACT["behaviours"][0]
+
+
+@pytest.mark.parametrize("contract, reason", [
+    (CONTRACT, "evaluation behaviour 1 is neither traced nor dropped"),
+    (dict(CONTRACT, behaviours=[dict(B1, from_evaluation=[0, 5])], dropped=[{"index": 1, "reason": "dup"}]),
+     "5 is out of range"),
+    (dict(CONTRACT, behaviours=[dict(B1, from_evaluation=[0, 1])], dropped=[{"index": 1, "reason": "dup"}]),
+     "1 is both traced and dropped"),
+    (dict(CONTRACT, behaviours=[{k: v for k, v in B1.items() if k != "from_evaluation"}],
+          dropped=[{"index": 1, "reason": "dup"}]), "missing field 'from_evaluation'"),
+])
+def test_the_contract_traces_every_evaluation_behaviour(run_folder, contract, reason):
+    accept(run_folder, EVAL_TWO, "evaluation/r1.json")
+    out = refused(run_folder, "contract/r1.json", contract)
+    assert reason in out and "TF_TASK: write-contract" in out
+
+
+def test_a_dropped_evaluation_behaviour_is_accepted_and_recorded(run_folder):
+    accept(run_folder, EVAL_TWO, "evaluation/r1.json")
+    dropped = [{"index": 1, "reason": "the spec states it only as an example"}]
+    accept(run_folder, dict(CONTRACT, dropped=dropped), "contract/r1.json")
+    contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
+    assert contract["dropped"] == dropped and contract["behaviours"][0]["from_evaluation"] == [0]
+
+
+@pytest.mark.parametrize("contract, reason", [
+    (dict(CONTRACT, behaviours=[dict(B1, from_evaluation=[0, "1"])]), "from_evaluation[1]: must be int"),
+    (dict(CONTRACT, behaviours=[dict(B1, from_evaluation=[0, True])]), "from_evaluation[1]: must be int"),
+    (dict(CONTRACT, dropped=[{"index": 1, "reason": "a"}, {"index": 1, "reason": "b"}]),
+     "dropped[1].index: 1 repeats"),
+    (dict(CONTRACT, dropped=[{"index": 1, "reason": "a"}, {"index": 7, "reason": "b"}]),
+     "dropped[1].index: 7 is out of range"),
+])
+def test_bad_trace_indices_are_refused(run_folder, contract, reason):
+    accept(run_folder, EVAL_TWO, "evaluation/r1.json")
+    assert reason in refused(run_folder, "contract/r1.json", contract)
+
+
+def test_check_forces_outside_the_forces_phase_is_a_gate_error(run_folder):
+    path = write(run_folder / "scratch.json", forces("INCREMENTAL", ["T1"]))
+    code, out = run_cli("check", "forces", str(path))
+    assert code == 1 and "only in the FORCES phase" in out
+
+
+def test_a_design_must_say_whether_the_test_runs_in_process(run_folder):
+    to_design(run_folder)
+    doc = design("T1")
+    del doc["in_process"]
+    assert "missing field 'in_process'" in refused(run_folder, "design/T1/r1.json", doc)
+
+
+def test_in_process_reaches_the_contract_and_the_cc_contract(run_folder):
+    to_tests_phase(run_folder, design("T1", in_process=False))
+    contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
+    assert contract["tests"][0]["in_process"] is False
+    assert "outside the pytest process" in (run_folder / "cc_contract.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("path", ["src/test_cart.py", "src/cart_test.py", "src/conftest.py"])
+def test_a_stub_path_is_never_a_test_or_conftest_file(run_folder, path):
+    to_design(run_folder)
+    doc = design("T1", stubs=[{"path": path, "symbol": "total", "signature": "def total(lines)"}])
+    assert "pytest would collect it" in refused(run_folder, "design/T1/r1.json", doc)
+
+
+def test_covers_components_is_no_longer_a_design_field(run_folder):
+    to_design(run_folder)
+    doc = design("T1", covers_components=["cart"])
+    assert "unknown field 'covers_components'" in refused(run_folder, "design/T1/r1.json", doc)
+
+
+def test_the_contract_names_pytest_gremlins_and_the_cc_contract_its_targets(run_folder):
+    to_tests_phase(run_folder)
+    contract = json.loads((run_folder / "test_contract.json").read_text(encoding="utf-8"))
+    assert contract["mutation_tool"] == {"name": "pytest-gremlins", "min_version": "1.15.1"}
+    scope = (run_folder / "cc_contract.md").read_text(encoding="utf-8").split("## Phase STUBS")[0]
+    assert "pytest-gremlins" in scope and "`src/cart.py`" in scope
+
+
+def test_init_refuses_an_interpreter_that_does_not_exist(project):
+    code, out = run_cli("init", "cart", "--spec", str(project / "spec.md"),
+                        "--python", str(project / "no-such-python.exe"))
+    assert code == 1 and "has no pytest" in out
+    assert not (project / ".testing_forces" / "cart").exists()
+
+
+def test_init_refuses_a_real_interpreter_that_cannot_import_pytest(project, monkeypatch):
+    shadow = project / "shadow"
+    shadow.mkdir()
+    (shadow / "pytest.py").write_text("raise ImportError('no pytest here')\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(shadow))
+    code, out = run_cli("init", "cart", "--spec", str(project / "spec.md"), "--python", sys.executable)
+    assert code == 1 and "has no pytest" in out
+    assert not (project / ".testing_forces" / "cart").exists()
