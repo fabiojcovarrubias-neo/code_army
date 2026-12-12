@@ -8,7 +8,9 @@ OWNS: The production-code digest and its source roots; the project's test roots;
     checkpoint under coverage with node-id contexts; the verdict per test; the dependency map,
     dependency keys and INCREMENTAL selection; a checkpoint's record and green keys
     (`run_checkpoint`, used by BASELINE and FINAL; refused toward FAILURE_CAP when it cannot run);
-    the coverage stamp (state `coverage`) and the lines each test's own execution reached.
+    the coverage stamp (state `coverage`) and the lines each test's own execution reached; the
+    failure text of a non-green run in its checkpoint record; handing each checkpoint's measured
+    dependency map to ptm_depmap.py and logging the checkpoint.
 INPUTS: A run (ptm_run.Run): its project, interpreter, contract tests, state `green`, `deps` and
     `memory_per_worker`; the project's files.
 OUTPUTS: Outcomes per test and verdicts (green, red, flaky, missing); dependency file lists and
@@ -16,13 +18,15 @@ OUTPUTS: Outcomes per test and verdicts (green, red, flaky, missing); dependency
     reached lines per test; EnvironmentFailure when a run cannot execute, GateError when a
     checkpoint cannot or when reached lines are asked of coverage not shown to be of that code.
 INVARIANTS: A test never overlaps another copy of itself nor a `serial_with` partner; a test with
-    no PARALLEL determination, or isolation `none` with a resource, runs alone. A green result
-    counts only while the digest of every file it depended on is unchanged. The code digest
+    no PARALLEL determination, or isolation `none` with a resource, runs alone. The code digest
     covers every non-test `.py` file under the source roots and nothing under a hidden folder or
     `site-packages`. Every pytest command passes `--rootdir=<project>`. The suite checkpoint
     runs the contract nodes it is given, by file and `PTM_SUITE_NODES`, so a file that fails to
     collect in the suite never stops the other files. Reached lines are served only for the code
     digest the coverage stamp records, and only while coverage.json still has the stamped digest.
+    A green result counts while the digest of every file it depended on is unchanged, or while the
+    affected-set rule (ptm_affected.py) shows that no change since can affect it; `--full` reruns
+    every test.
 ASSUMES: The test roots are what pytest itself resolved at INIT (state `testpaths`, written by
     ptm_contexts.py), so every config form and glob pytest accepts is honoured. This module runs
     under the skill's own interpreter, which may lack coverage: coverage data is read through
@@ -32,6 +36,7 @@ EXCLUDES: Phase changes and caps (ptm_run.py, ptm_loop.py), except that `run_che
     test (DIAGNOSIS agents); mutants (ptm_gremlins.py).
 DEPENDS_ON: tf_tests_phase.py (run_red_checks, MAX_RED_WORKERS), tf_code_checks.py
     (run_pytest_node, RED_TIMEOUT), tf_formats.py (PYTEST_FILE), tf_loop.py (sha256_file);
+    tf_evidence.py (log_run); ptm_depmap.py (save_measured, affected_since_green);
     tf_run.py (write_json); ptm_contexts.py, ptm_gremlins.py (base_node) and ptm_loop.py (fail).
 SOURCE_OF_TRUTH: design §2 "Production-code digest", §2.2, §2.8, §4 "Worker count" and
     "Running tests"; references/schema.md D11 (reached lines, requester decision of 2026-12-08
@@ -47,13 +52,16 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ptm_depmap import affected_since_green, save_measured
 from ptm_gremlins import base_node
 from ptm_loop import fail
 from tf_code_checks import RED_TIMEOUT, run_pytest_node
+from tf_evidence import log_run
 from tf_formats import PYTEST_FILE
 from tf_loop import sha256_file
 from tf_run import write_json
@@ -72,6 +80,7 @@ SUITE_NOT_RUN = (2, 3, 4)
 COVERAGE_REPORT_TIMEOUT = 600  # seconds for `coverage json` over the checkpoint's data
 COVERAGE_REPORT = "coverage.json"  # the last checkpoint's line contexts, named by state `coverage`
 SCRIPTS = Path(__file__).resolve().parent
+OUTPUT_TAIL = 4000  # characters of a failure text kept in a checkpoint record
 
 
 class EnvironmentFailure(Exception):
@@ -184,7 +193,10 @@ def node_outcome(test: dict, cases: dict[str, str]) -> str:
     return next((o for o in ("error", "failed", "skipped") if o in mine), "passed")
 
 
-def run_once(run: Run, test: dict, extra: tuple[str, ...] = (), env: dict | None = None) -> str:
+def run_once(run: Run, test: dict, extra: tuple[str, ...] = (), env: dict | None = None,
+             failures: dict[str, str] | None = None) -> str:
+    """One run of one test; when it is not green, its failure text goes into `failures` (by test id),
+    so an agent diagnosing it reads the recorded text instead of running the test itself."""
     node = f"{test['test_file']}::{test['test_name']}"
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.xml"
@@ -196,7 +208,20 @@ def run_once(run: Run, test: dict, extra: tuple[str, ...] = (), env: dict | None
         if not report.is_file():
             raise EnvironmentFailure(f"{test['id']}: pytest wrote no report (exit {done.returncode}): "
                                      f"{done.stdout[-600:]}{done.stderr[-600:]}")
-        return node_outcome(test, outcome_of(report))
+        outcome = node_outcome(test, outcome_of(report))
+        if failures is not None and outcome != "passed":
+            failures.setdefault(test["id"], failure_text(report) or done.stdout[-OUTPUT_TAIL:])
+        return outcome
+
+
+def failure_text(report: Path, test: dict | None = None) -> str:
+    """The failure and error texts of a junit report's cases (only `test`'s cases when given), in
+    report order."""
+    classname, function = _junit_id(test) if test else (None, None)
+    texts = [element.text or "" for case in ET.parse(report).getroot().iter("testcase")
+             if test is None or case.get("classname") == classname and base_node(case.get("name", "")) == function
+             for element in case if element.tag in ("failure", "error")]
+    return "\n".join(texts)
 
 
 def plugin_env(**extra: str) -> dict[str, str]:
@@ -227,15 +252,16 @@ def repeat_copies(tests: list[dict], repeats: int = REPEATS) -> list[dict]:
     return out
 
 
-def per_test_runs(run: Run, tests: list[dict]) -> dict[str, list[str]]:
-    """Every test REPEATS times, each in its own process, all copies in one scheduler call."""
+def per_test_runs(run: Run, tests: list[dict], failures: dict[str, str] | None = None) -> dict[str, list[str]]:
+    """Every test REPEATS times, each in its own process, all copies in one scheduler call; the
+    first failure text of each non-green test goes into `failures`."""
     by_id = {t["id"]: t for t in tests}
     copies = repeat_copies(tests)
     outcomes: dict[str, str] = {}
 
     def check(copy_id: str) -> list[str]:
         try:
-            outcomes[copy_id] = run_once(run, by_id[copy_id.split("#")[0]])
+            outcomes[copy_id] = run_once(run, by_id[copy_id.split("#")[0]], failures=failures)
         except EnvironmentFailure as exc:
             return [str(exc)]
         return []
@@ -269,7 +295,7 @@ def write_coverage_rc(run: Run) -> Path:
     return rc
 
 
-def suite_checkpoint(run: Run, tests: list[dict]) -> tuple[dict[str, str], dict[str, list[str]]]:
+def suite_checkpoint(run: Run, tests: list[dict]) -> tuple[dict[str, str], dict[str, list[str]], dict]:
     """One pytest process over every given node under coverage: outcomes and dependency files."""
     rc, data = write_coverage_rc(run), run.folder / "coverage.data"
     data.unlink(missing_ok=True)
@@ -292,7 +318,7 @@ def suite_checkpoint(run: Run, tests: list[dict]) -> tuple[dict[str, str], dict[
         raise EnvironmentFailure(f"the suite checkpoint did not run its tests (exit {done.returncode}): "
                                  f"{done.stdout[-600:]}{done.stderr[-600:]}")
     cases = outcome_of(report)
-    return {t["id"]: node_outcome(t, cases) for t in tests}, dependency_map(run, tests, data)
+    return ({t["id"]: node_outcome(t, cases) for t in tests}, *dependency_map(run, tests, data))
 
 
 def _conftests(project: Path, test_file: str) -> list[str]:
@@ -344,11 +370,13 @@ def lines_by_test(tests: list[dict], contexts: dict[str, dict[str, list[str]]]) 
     return reached
 
 
-def dependency_map(run: Run, tests: list[dict], data_file: Path) -> dict[str, list[str]]:
-    """Per test: its file, the conftests on its path, and every file with a line in its contexts."""
+def dependency_map(run: Run, tests: list[dict], data_file: Path) -> tuple[dict[str, list[str]], dict]:
+    """Per test: its file, the conftests on its path, and every file with a line in its contexts;
+    and the lines it reached, per file."""
     reached = lines_by_test(tests, line_contexts(run, data_file))
-    return {t["id"]: sorted({t["test_file"], *_conftests(run.project, t["test_file"]), *reached[t["id"]]})
+    deps = {t["id"]: sorted({t["test_file"], *_conftests(run.project, t["test_file"]), *reached[t["id"]]})
             for t in tests}
+    return deps, reached
 
 
 def coverage_stamp(run: Run, measured: str) -> dict:
@@ -385,11 +413,15 @@ def run_checkpoint(run: Run, kind: str = "baseline") -> tuple[dict, list[str]]:
     non-green tests in contract order. A node the per-test runs did not collect stays out of the
     suite, so it cannot stop the suite's collection and turn every other test `missing`."""
     tests = run.tests()
+    started = time.monotonic()
     try:
-        repeated = per_test_runs(run, stale_tests(run, tests))
+        failures: dict[str, str] = {}
+        stale = stale_tests(run, tests)
+        print(f"Checkpoint: {len(stale)} of {len(tests)} tests stale, {REPEATS} runs each, then the suite.", flush=True)
+        repeated = per_test_runs(run, stale, failures)
         collected = [t for t in tests if "missing" not in repeated.get(t["id"], [])]
         measured = code_digest(run)
-        suite, deps = suite_checkpoint(run, collected)
+        suite, deps, reached = suite_checkpoint(run, collected)
     except EnvironmentFailure as exc:
         fail(run, f"the checkpoint could not execute:\n{exc}")
     run.state["checkpoint"] += 1
@@ -401,9 +433,19 @@ def run_checkpoint(run: Run, kind: str = "baseline") -> tuple[dict, list[str]]:
         in_suite = suite.get(test["id"], "missing")
         record["tests"][test["id"]] = {"outcomes": outcomes, "suite": in_suite,
                                        "verdict": verdict(outcomes, in_suite)}
+        if test["id"] not in failures and in_suite in ("failed", "error") and (run.folder / "suite.xml").is_file():
+            # failing in the suite only: its text sits beside the entries, whose shape stays fixed
+            record.setdefault("suite_failures", {})[test["id"]] = failure_text(run.folder / "suite.xml", test)[
+                -OUTPUT_TAIL:]
+        if test["id"] in failures:  # what diagnose-red reads; a green test's entry is unchanged
+            record["tests"][test["id"]]["output"] = failures[test["id"]][-OUTPUT_TAIL:]
     write_json(run.folder / "runs" / f"checkpoint-{run.state['checkpoint']}.json", record)
     run.state["deps"] = deps
     run.state["coverage"] = coverage_stamp(run, measured)
+    save_measured(run.folder, run.project, collected, deps, reached, _production_rels(run))
+    log_run(run.folder, kind="checkpoint", phase=run.state["phase"], item=kind, ran=True,
+            tests=len(stale), selected=[t["id"] for t in stale], seconds=round(time.monotonic() - started, 3),
+            workers=worker_count(REPEATS * max(1, len(stale)), run.state["memory_per_worker"]))
     not_green = []
     for test in tests:
         if record["tests"][test["id"]]["verdict"] == "green" and test["id"] in deps:
@@ -416,7 +458,16 @@ def run_checkpoint(run: Run, kind: str = "baseline") -> tuple[dict, list[str]]:
 
 
 def stale_tests(run: Run, tests: list[dict]) -> list[dict]:
-    """INCREMENTAL selection: tests not green, or whose dependency key changed since their green."""
+    """INCREMENTAL selection: tests not green, or green with a changed dependency key that the
+    affected-set rule says the change can affect (ptm_affected.py); every test under `--full`."""
+    if run.full:
+        return list(tests)
     green, deps = run.state.get("green", {}), run.state.get("deps", {})
-    return [t for t in tests if t["id"] not in green
-            or dependency_key(run, deps.get(t["id"]) or default_deps(run, t)) != green[t["id"]]]
+    changed = [t["id"] for t in tests if t["id"] in green
+               and dependency_key(run, deps.get(t["id"]) or default_deps(run, t)) != green[t["id"]]]
+    affected = affected_since_green(run.folder, run.project, changed, _production_rels(run)) if changed else {}
+    return [t for t in tests if t["id"] not in green or t["id"] in affected]
+
+
+def _production_rels(run: Run) -> list[str]:
+    return [f.relative_to(run.project).as_posix() for f in production_files(run)]

@@ -9,7 +9,8 @@ OWNS: A kill's candidates (the kill's operator, on a line of the stub symbol's A
     mapping of a coverage or gremlin line to its statement's first line (`statements_of`); the description
     match (owner decision C3: whole tokens, the "from" token before the "to" token); the script's
     bindings; the format and gate of a pair's bindings file; the result per (test, kill index);
-    the `no_kill_reason` contradictions; `comparison.json`; the IMPROVEMENT items and their order.
+    the `no_kill_reason` contradictions; `comparison.json`; the IMPROVEMENT items and their order;
+    on a lean-tests/1 contract, the risk scope of survivors (`out_of_scope_survivors`).
 INPUTS: A run (ptm_run.Run) in phase COMPARISON; `mutants.json`; the last checkpoint's reached
     lines (ptm_baseline.reached_lines); the production files; the bindings and audit files.
 OUTPUTS: `comparison.json`; state `comparison` and `improvement_items`; next-action text;
@@ -21,6 +22,8 @@ INVARIANTS: The script binds alone only when exactly one candidate's description
     or widens the candidates silently. A result is MET only when every bound gremlin names
     this test in `killed_by`; a bound gremlin that is timeout, invalid or pardoned makes it
     INCONCLUSIVE, never met. A MISSED kill is an IMPROVEMENT item even if another test kills it.
+    A survivor leaves a lean run's scope only when every covering test is known to be below high
+    risk and its coverage is fully known: the scope fails closed.
 EXCLUDES: Classifying mutants (ptm_gremlins.py, ptm_mutation.py); rounds, caps and audits
     (ptm_loop.py); the IMPROVEMENT phase itself.
 DEPENDS_ON: ptm_baseline.py (code_digest, reached_lines), ptm_gremlins.py (id_order), ptm_loop.py; tf_code_checks.py (_find_symbol),
@@ -29,13 +32,14 @@ SOURCE_OF_TRUTH: design §2.5, §2.6 "Items", §3 `bindings`, `comparison.json`;
     of 2026-12-08 (audit 3); references/schema.md D5 (a pardoned bound gremlin is INCONCLUSIVE)
     and D11 (candidates on reached lines and the one-match rule: requester decision of
     2026-12-08 after live run split-bill-1, whose builder split the stub into helpers, so 121 of
-    132 kills the right test made were reported NOT_GENERATED).
+    132 kills the right test made were reported NOT_GENERATED); D18 (lean-tests/1 risk scope).
 """
 
 from __future__ import annotations
 
 import ast
 import re
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -290,20 +294,56 @@ def compare(run: Run, mutants: list[dict]) -> dict:
     return {"results": results, "no_kill_reason_contradicted": [c for c in contradicted if c["killed"]]}
 
 
+LEAN_SCHEMA = "lean-tests/1"
+BELOW_HIGH = ("medium", "low")  # writing-lean-tests risk tiers below high (schema D18)
+
+
 def improvement_items(run: Run, mutants: list[dict], comparison: dict) -> list[str]:
-    """Suite survivors, then MISSED kills; within each, mutants a FORCES `watch` test covers first."""
+    """Suite survivors in scope, then MISSED kills; within each, mutants a FORCES `watch` test
+    covers first. On a lean contract a survivor is in scope only when high-risk coverage reaches it
+    (D18, P3); the others go to report.json `out_of_scope_survivors`."""
     watched = {t["id"] for t in run.tests()
                if t.get("forces", {}).get("improvement", {}).get("improvement") == "watch"}
     by_id = {m["id"]: m for m in mutants}
-
-    def order(gremlin_id: str) -> tuple:
-        m = by_id[gremlin_id]
-        return (not set(m.get("covering") or []) & watched, m["file"], m["line"], m["id"])
-
-    survivors = sorted((m["id"] for m in mutants if m["class"] == "survived"), key=order)
+    order = partial(_order, by_id, watched)
+    low = _not_high_tests(run)
+    survivors = sorted((m["id"] for m in mutants if m["class"] == "survived"
+                        and _in_scope(m, low)), key=order)
     missed = {(g, r["test"]) for r in comparison["results"] if r["result"] == "MISSED"
               for g in r["gremlins"] if r["test"] not in by_id[g]["killed_by"]}
-    return survivors + [f"{g}@{t}" for g, t in sorted(missed, key=lambda gt: order(gt[0]) + (id_order(gt[1]),))]
+    return survivors + [f"{g}@{t}" for g, t in sorted(missed, key=partial(_missed_order, order))]
+
+
+def _order(by_id: dict, watched: set[str], gremlin_id: str) -> tuple:
+    m = by_id[gremlin_id]
+    return (not set(m.get("covering") or []) & watched, m["file"], m["line"], m["id"])
+
+
+def _missed_order(order: partial, item: tuple[str, str]) -> tuple:
+    return order(item[0]) + (id_order(item[1]),)
+
+
+def _not_high_tests(run: Run) -> set[str]:
+    """On a lean contract, the tests whose recorded risk is known to be below high; any other value
+    (none, null, a misspelt tier, pass 2's own added tests) counts as high. Empty for any other
+    contract: everything is in scope."""
+    if run.contract.get("schema") != LEAN_SCHEMA:
+        return set()
+    return {t["id"] for t in run.tests() if t.get("risk") in BELOW_HIGH}
+
+
+def _in_scope(mutant: dict, not_high: set[str]) -> bool:
+    """Empty or unknown coverage (also a group whose coverage is unknown, as the group merge notes
+    it), or one covering test not known to be below high: fails closed."""
+    covering = mutant.get("covering")
+    return not covering or "covering_note" in mutant or any(t not in not_high for t in covering)
+
+
+def out_of_scope_survivors(run: Run, mutants: list[dict]) -> list[str]:
+    """The survivors a lean contract's improvement leaves alone: only lower-risk tests cover
+    them."""
+    low = _not_high_tests(run)
+    return sorted(m["id"] for m in mutants if m["class"] == "survived" and not _in_scope(m, low))
 
 
 def _finish(run: Run, mutants: list[dict]) -> str:

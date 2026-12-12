@@ -7,8 +7,6 @@ every gate runs real pytest processes on a real project.
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 
 from conftest import ptm_cli, ptm_state
 from test_ptm_run import ADULT, CORE, TOTAL, baseline, init, project_with, run_folder
@@ -112,8 +110,6 @@ def test_a_test_defect_is_fixed_by_code_commander_through_an_audited_phase(tmp_p
     assert code == 0 and "FIX-T1" in out
     contract = (run_folder(project) / "cc_contract.md").read_text(encoding="utf-8")
     assert "## Phase FIX-T1" in contract and "green-check T1" in contract
-    # The exit gate runs the interpreter that runs ptm_run.py, quoted: code_army installs anywhere.
-    assert f'"{Path(sys.executable).as_posix()}" -I ' in contract
     assert "assert that 3 is not an adult" in contract
     assert "Keep the assertions that kill these mutants" in contract and "return value to None" in contract
     assert "Seam: calc" in contract and "`src/calc/core.py` :: `is_adult`" in contract

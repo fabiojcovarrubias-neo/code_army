@@ -1,12 +1,12 @@
 ---
 name: proving-tests-with-mutants
 description: >
-  Use when the production code behind a testing-forces test contract now exists and its tests must
-  be proven: every contract test green on the real code and repeated, the code mutated with
+  Use when the production code behind a testing-forces or writing-lean-tests test contract now
+  exists and its tests must be proven: every contract test green on the real code and repeated, the code mutated with
   pytest-gremlins and every mutant classified from evidence, each test's stated kills compared with
   what it really kills, and the suite improved one surviving mutant at a time. Use for "prove the
   tests with mutants", "run pass 2 of testing-forces", "mutation-test this contract", or after a
-  builder has replaced the stubs of a testing-forces run.
+  builder has replaced the stubs of a testing-forces or writing-lean-tests run.
 ---
 
 # Proving tests with mutants
@@ -15,15 +15,20 @@ You are the coordinator. You run `ptm_run.py`, start the agent it names with the
 prints, and run code-commander when it says so. You never diagnose, bind, triage, design, audit,
 check or write a test yourself, and you never pass your own opinions to an agent.
 
-This is pass 2 of testing-forces. It takes one pass-1 `test_contract.json` whose stubs are now real
-code. Pass 2 never writes pass 1's files and never changes production code: a defect in the code
+This is pass 2 of testing-forces. It takes one pass-1 `test_contract.json` (`testing-forces/1`, or
+`lean-tests/1` from writing-lean-tests, D18) whose stubs are now real code. Pass 2 never writes pass 1's files and never changes production code: a defect in the code
 goes back to the builder.
 
 `ptm_run.py` is the deterministic mechanism: it runs the tests and pytest-gremlins, classifies every
 mutant from the kill guard's logs, checks every agent file against `references/schema.md`, and
 moves the run from phase to phase. Run it as one plain command:
 `{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/proving-tests-with-mutants/scripts/ptm_run.py" <command>`.
-Commands: `init`, `status`, `advance`, `resume`, `check`, `digest`, `green-check`, `prove`, `block`.
+Commands: `init`, `status`, `advance`, `resume`, `check`, `digest`, `green-check`, `improve-check`,
+`prove`, `block`. The script is the only thing that runs tests and Gremlins. Each gate runs once per
+state of its files and records the result under `<run folder>/evidence/`; every later gate call and
+`advance` read that record (`references/schema.md` D13). `--full` before the command reuses no
+record and narrows no selection. After a change only the tests and mutants it can affect run again
+(D15), and every group's Gremlins session runs at once (D16).
 When your working directory is not the project, pass the run folder before the command:
 `ptm_run.py --run <run folder> <command>`.
 
@@ -37,7 +42,7 @@ When your working directory is not the project, pass the run folder before the c
 | WAITING_BUILDER | — | the human's builder | `resume` after the code is fixed |
 | MUTATION | each group of tests | none | one Gremlins session per group, every mutant classified |
 | COMPARISON | each test with kills the script cannot bind | `ptm-evaluator` (bind-kills), `ptm-auditor` | every expected kill bound and judged |
-| IMPROVEMENT | each survivor, then each missed kill | `ptm-evaluator` (triage-survivor), `ptm-auditor`; `ptm-author` (write-design), `ptm-auditor`; code-commander; `ptm-evaluator` (check-test), `ptm-auditor` | each item closed with a reason, or killed by an accepted test |
+| IMPROVEMENT | each survivor, then each missed kill | `ptm-evaluator` (triage-survivor), `ptm-auditor`; `ptm-author` (write-design), `ptm-auditor`; code-commander (gate `improve-check`); one targeted proof session in `advance`; `ptm-evaluator` (check-test), `ptm-auditor` | each item closed with a reason, or killed by an accepted test |
 | FINAL | every group | none | a green checkpoint, a final session per group, `report.json` |
 | DONE | — | — | — |
 
@@ -56,8 +61,8 @@ When your working directory is not the project, pass the run folder before the c
    - If it names code-commander, invoke the `code-commander` skill with exactly the request it
      prints (`Implement <run>/cc_contract.md phase FIX-T<k>` or `phase IMPROVE-<item>`) and let it
      run to its end.
-   - Then run `advance`. It runs the tests and Gremlins sessions itself (one group's session per
-     call), accepts audited work, or prints what is still missing, and exits 0. It exits 1 only
+   - Then run `advance`. It runs the tests and Gremlins sessions itself (every pending
+     group's session at once), accepts audited work, or prints what is still missing, and exits 0. It exits 1 only
      on a refusal: an invalid or stale file, a failed gate, an interrupted session, or a cap that
      blocks the run. Do what it prints; an interrupted session is rerun by the next `advance`.
    - **Long commands.** In BASELINE, MUTATION, FINAL and an IMPROVEMENT `write` step (whose
@@ -91,6 +96,7 @@ cannot see.
 | "The bug is in the code; I'll fix it quickly" | Production code belongs to the builder. Report `defects.json` and stop. |
 | "Gremlins says zapped; that's a kill" | Only the kill guard's log makes a kill. `advance` classifies; you never read the report yourself. |
 | "The session timed out; I'll lower the mutant timeout" | The 30 s limit is kept. Run `advance` again: it purges and reruns. |
+| "I'll run the test or a mutant copy to see for myself" | Read the records in `runs/`, `gremlins/` and `evidence/`. Only `ptm_run.py` runs code. |
 | "I'll run Gremlins myself with other flags" | Every session runs through `advance`, `prove` or FINAL, with the guard and the group's store. |
 | "I'll tell the evaluator what the auditor meant" | The prompt is the five lines. Agents read the files. |
 | "I'll edit state.json, contract.json or cc_contract.md to unblock" | Only `ptm_run.py` writes them. |

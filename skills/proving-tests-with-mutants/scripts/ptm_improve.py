@@ -8,9 +8,12 @@ INTENT: Improve the suite only on audited judgement and measured proof: each ite
     then stays MISSED in FINAL's comparison (design risk reported for the owner).
 OWNS: The item loop (closing an item already killed before its turn, and reopening it when a
     later pass's table no longer shows it killed); the steps of an item
-    (`triage`, `design`, `write`, `check`, `select`); the `prove` gate; accepting a test into the run's
-    contract (`added_tests`, or a strengthened test's `then`), merging its session into
-    `mutants.json`, and INCREMENTAL selection after it.
+    (`triage`, `design`, `write`, `check`, `select`); the cheap `improve-check` exit gate of an IMPROVE
+    phase; the `prove` step and its record `evidence/prove/<item>.json`; the proof's targets (the
+    item's gremlin, plus every gremlin a strengthened test killed before) and nodes (the proving test
+    and the targets' covering tests); accepting a test into the run's contract (`added_tests`, or a
+    strengthened test's `then`), merging the proof's rows into `mutants.json` cell by cell, and
+    INCREMENTAL selection after it.
 INPUTS: A run (ptm_run.Run) in phase IMPROVEMENT; `mutants.json`; the triage, design, check and
     audit files of the round; the project's tests and code.
 OUTPUTS: Next-action text; GateError on a refusal or a cap; `contract.json` and `mutants.json`
@@ -19,20 +22,30 @@ INVARIANTS: An item closes as `equivalent` or `unspecified` only on an audited t
     accepted only after `prove` passes and its audited check matches. `prove` requires the item's
     gremlin to be fresh in the proving session and `killed` with this test failing in `call`; a
     strengthened test keeps no fewer assertions and still kills every gremlin it killed before.
+    `prove` runs at most one Gremlins session per state of the test, its contract entry, the
+    production code and `mutants.json` (unless `--full`); a targeted proof keeps only rows whose
+    covering set it knows whole, so a merged row equals the row a full session would give.
 EXCLUDES: Sessions, purges and classification (ptm_gremlins.py, ptm_mutation.py); rounds, caps,
     audits (ptm_loop.py); formats (ptm_formats.py); rendering cc_contract.md (ptm_cc_contract.py).
 DEPENDS_ON: ptm_baseline.py, ptm_cc_contract.py, ptm_diagnosis.py, ptm_formats.py, ptm_gremlins.py,
     ptm_loop.py, ptm_mutation.py; tf_formats.py, tf_loop.py, tf_run.py of the testing-forces skill.
-SOURCE_OF_TRUTH: design §2.6; §2 caps; ruling 5 (code-commander writes test code), ruling 7.
+SOURCE_OF_TRUTH: design §2.6; §2 caps; ruling 5 (code-commander writes test code), ruling 7;
+    SPEC-parallel-by-default rev 2 "Targeted Gremlins session" (its fallback: pytest-gremlins 1.15.1
+    cannot select single gremlins), user stories 18-22, owner decisions 1 and 2.
 """
 
 from __future__ import annotations
 
+import time
+from functools import partial
 from typing import TYPE_CHECKING
 
-from ptm_baseline import EnvironmentFailure, code_digest, per_test_runs, stale_tests
+from ptm_baseline import EnvironmentFailure, per_test_runs, stale_tests
 from ptm_cc_contract import cc_command, render_cc_contract
+from ptm_concurrent import gremlin_id_at
+from ptm_depmap import test_digests
 from ptm_diagnosis import assertion_count, judge_check, record_green, start_diagnosis
+from ptm_evidence import green_digests, green_once, reusable, why_run
 from ptm_formats import check_design, check_triage
 from ptm_gremlins import Group, forget_gremlins, group_key, groups_of, merge_groups
 from ptm_loop import (
@@ -47,8 +60,17 @@ from ptm_loop import (
     work_files,
     writer_lines,
 )
-from ptm_mutation import group_session, session_rows
-from tf_loop import GateError, block, read_json
+from ptm_mutation import (
+    group_session,
+    report_by_project_id,
+    root_of,
+    session_rows,
+    store_of,
+    targeted_session,
+    workers_for,
+)
+from tf_evidence import evidence_path, log_run
+from tf_loop import GateError, block, read_json, sha256_file
 from tf_run import write_json
 
 if TYPE_CHECKING:
@@ -99,6 +121,8 @@ def _next_item(run: Run) -> str:
     for item in run.state["improvement_items"]:
         if item in done and done[item].get("verdict") != KILLED_BEFORE:
             continue  # settled by an audited triage or an accepted test
+        if not already_killed(run, item):
+            recheck(run, item)
         if already_killed(run, item):
             done[item] = {"verdict": KILLED_BEFORE}
             continue
@@ -110,6 +134,38 @@ def _next_item(run: Run) -> str:
     run.state.update(phase="FINAL", item=None, step="checkpoint", round=0)
     run.save()
     return f"Every improvement item is settled. Next:\n{next_action(run)}"
+
+
+def recheck(run: Run, item: str) -> None:
+    """Before an item opens: an accepted test that ran its gremlin in its proof, which could not keep
+    the row whole (an earlier covering test was not selected), reclassifies it now in one targeted
+    session over its earlier covering tests and the accepted tests, so the item loop never opens a
+    mutant a full proof would have closed (affected-set rule: its covering tests changed)."""
+    gremlin = split_item(item)[0]
+    proofs = [r["proof"] for r in run.state.get("improvement", {}).values()
+              if r.get("verdict_after") == "accepted" and gremlin in r["proof"].get("covers", [])
+              and gremlin not in r["proof"].get("kept", [])]
+    if not proofs or run.state.setdefault("rechecked", {}).get(gremlin) == len(proofs):
+        return
+    groups = {g.key: g for g in groups_of(run.tests())}
+    for key in sorted({p["group"] for p in proofs}):
+        group, cell = groups[key], _mutants(run)[gremlin].get("groups", {}).get(key, {})
+        accepted = {r["test"] for r in run.state["improvement"].values() if r.get("verdict_after") == "accepted"}
+        wanted = set(cell.get("covering") or group.nodes.values()) | accepted
+        nodes = {node: t for node, t in group.nodes.items() if t in wanted}
+        number, report = targeted_session(run, group, nodes, [gremlin])
+        if not report:
+            fail(run, f"Gremlins skipped mutation testing in the recheck of {gremlin}")
+        rows = session_rows(run, Group(key, nodes, group.in_process), number, report,
+                            f"{key}-session-{number}", store=store_of(run, f"{key}-targeted"),
+                            keep=partial(_is_gremlin, gremlin))
+        _merge_rows(run, key, rows)
+    run.state["rechecked"][gremlin] = len(proofs)
+    run.save()
+
+
+def _is_gremlin(gremlin: str, row: dict) -> bool:
+    return row["id"] == gremlin
 
 
 def _valid_work(run: Run, work, errors: list[str]) -> None:
@@ -173,49 +229,125 @@ def proving_test(run: Run, item: str) -> dict:
             "added_by": item}
 
 
+def improve_check(run: Run, item: str) -> list[str]:
+    """The exit gate of IMPROVE-<item>: the test green on the real code (its repeats only), the
+    production code unchanged, and a strengthened test keeping its assertions. Cheap by design:
+    the one Gremlins proof is `advance`'s (`prove`), never code-commander's."""
+    test = proving_test(run, item)
+    before = run.state["improvement"][item].get("assertions", 0)
+    return green_once(run, test, assertion_count(run, test), before)
+
+
+def proof_targets(run: Run, item: str, test: dict, group_key_: str) -> list[str]:
+    """The item's gremlin, then every gremlin a strengthened test killed before (it must keep them)."""
+    gremlin = split_item(item)[0]
+    if "assertions" not in run.state["improvement"][item]:
+        return [gremlin]
+    before = sorted(g for g, m in _mutants(run).items()
+                    if test["id"] in m.get("groups", {}).get(group_key_, {}).get("killed_by", []))
+    return [gremlin] + [g for g in before if g != gremlin]
+
+
+def proof_nodes(run: Run, group: Group, targets: list[str], test: dict) -> dict[str, str]:
+    """The proving test and every test covering a target in the last accepted table; the whole
+    group when a target's covering set is unknown (an out-of-process group, owner decision 2)."""
+    mutants = _mutants(run)
+    wanted = {test["id"]}
+    for gremlin in targets:
+        covering = mutants[gremlin].get("groups", {}).get(group.key, {}).get("covering")
+        if covering is None:
+            return dict(group.nodes)
+        wanted |= set(covering)
+    return {node: test_id for node, test_id in group.nodes.items() if test_id in wanted}
+
+
 def prove(run: Run, item: str) -> list[str]:
-    """The exit gate of IMPROVE-<item> (§2.6 step 3); on success the proof is kept for the merge."""
+    """The proof of IMPROVE-<item> (§2.6 step 3), run once per state: the cheap gate, then one
+    targeted Gremlins session; on success the proof is kept for the merge."""
     test = proving_test(run, item)
     record = run.state["improvement"][item]
-    errors = []
-    if code_digest(run) != run.state["code_sha256"]:
-        errors.append("the production-code digest changed; a new test may never change production code")
-    if "assertions" in record and assertion_count(run, test) < record["assertions"]:
-        errors.append(f"{test['id']} lost assertions: fewer than the {record['assertions']} before")
-    try:
-        outcomes = per_test_runs(run, [test])[test["id"]]
-    except EnvironmentFailure as exc:
-        return errors + [str(exc)]
-    if outcomes != ["passed"] * len(outcomes):
-        return errors + [f"{test['id']} is not green on the real code: {outcomes}"]
+    path = evidence_path(run.folder, "prove", f"{item}.json")
     tests = [t for t in run.tests() if t["id"] != test["id"]] + [test]
     group = next(g for g in groups_of(tests) if g.key == group_key(test))
+    in_group = [t for t in tests if t["id"] in group.nodes.values()]
+    digests = green_digests(run, test, record.get("assertions", 0)) | {
+        "mutants": sha256_file(run.folder / "mutants.json"),
+        "group_tests": test_digests(run.project, in_group, run.state.get("deps", {}))}
+    reused = reusable(run, path, digests, "prove", item)
+    if reused is not None:
+        if reused["outcome"] == "pass":
+            record["proof"] = reused["proof"]
+        return reused["errors"]
+    errors = improve_check(run, item)
+    if errors:
+        return errors
+    why = why_run(run, path)
+    targets = proof_targets(run, item, test, group.key)
+    nodes = group.nodes if run.full else proof_nodes(run, group, targets, test)
+    started = time.monotonic()
+    number, report, rows = _proving_session(run, group, tests, targets, nodes)
+    errors = _proof_errors(run, item, test, number, report, rows, targets)
+    node = f"{test['test_file']}::{test['test_name']}"
+    covers = sorted(g for g, row in report_by_project_id(run, group.key, report).items()
+                    if node in (row.get("selected_tests") or []))  # every mutated row the proving test ran
+    proof = {"session": number, "group": group.key, "classes": f"classes-{group.key}-session-{number}.json",
+             "covers": covers, "kept": [r["id"] for r in rows]}
+    seconds = round(time.monotonic() - started, 3)
+    write_json(path, {"kind": "prove", "item": item, "digests": digests, "mutants": targets,
+                      "kept": [r["id"] for r in rows], "selected": sorted(nodes), "session": number,
+                      "outcome": "fail" if errors else "pass", "errors": errors, "proof": proof,
+                      "workers": workers_for(run, group), "seconds": seconds})
+    log_run(run.folder, kind="prove", phase="IMPROVEMENT", item=item, ran=True, why=why, seconds=seconds,
+            session=number)
+    if not errors:
+        record["proof"] = proof
+    return errors
+
+
+def _proof_errors(run: Run, item: str, test: dict, number: int, report: dict, rows: list[dict],
+                  targets: list[str]) -> list[str]:
     gremlin = split_item(item)[0]
-    number, report, rows = _proving_session(run, group, tests, gremlin)
-    row = next((r for r in report["results"] if r["gremlin_id"] == gremlin), None)
+    row = report_by_project_id(run, group_key(test), report).get(gremlin)
     mutant = next((m for m in rows if m["id"] == gremlin), None)
+    errors = []
     if row is None or "selected_tests" not in row:
         errors.append(f"{gremlin} was not rerun fresh in session {number}")
     elif mutant is None or mutant["class"] != "killed" or test["id"] not in mutant["killed_by"]:
         errors.append(f"{gremlin} is not killed by {test['id']} in session {number}")
-    if "assertions" in record:
-        before = {m["id"] for m in _mutants(run).values()
-                  if test["id"] in m.get("groups", {}).get(group.key, {}).get("killed_by", [])}
+    if "assertions" in run.state["improvement"][item]:
         after = {m["id"] for m in rows if test["id"] in m["killed_by"]}
-        errors += [f"{test['id']} no longer kills {g}" for g in sorted(before - after)]
-    if not errors:
-        record["proof"] = {"session": number, "group": group.key}
+        errors += [f"{test['id']} no longer kills {g}" for g in targets[1:] if g not in after]
     return errors
 
 
-def _proving_session(run: Run, group: Group, tests: list[dict], gremlin: str) -> tuple[int, dict, list[dict]]:
-    """The item's gremlin is forgotten by the cache first, so every proving session reruns it
-    fresh, even when an earlier `prove` (code-commander's exit gate) already ran these files."""
-    forget_gremlins(run.project, [gremlin])
-    number, report = group_session(run, group, tests)
+def _proving_session(run: Run, group: Group, tests: list[dict], targets: list[str],
+                     nodes: dict[str, str]) -> tuple[int, dict, list[dict]]:
+    """One session over `nodes` that mutates the targets' files; it keeps the targets' rows and
+    every row whose covering set it now knows whole: the proving test covers it, and every test
+    that covered it before was selected (the affected-set rule: its covering tests changed).
+    Under `--full` it is the group's full, cached session, the targets forgotten by the cache first."""
+    full = run.full and nodes == group.nodes
+    if full:
+        files = {g: m["file"] for g, m in _mutants(run).items()}
+        root = root_of(run, group.key)
+        forget_gremlins(root, [gremlin_id_at(g, files[g], root) for g in targets])
+        number, report = group_session(run, group, tests)
+    else:
+        number, report = targeted_session(run, group, nodes, targets)
     if not report:
         fail(run, "Gremlins skipped mutation testing: a test fails on the unmutated code")
-    return number, report, session_rows(run, group, number, report, f"{group.key}-session-{number}")
+    before = {g: m.get("groups", {}).get(group.key, {}).get("covering") for g, m in _mutants(run).items()}
+    keep = None if full else partial(_known_whole, targets, tests[-1]["id"], before, set(nodes.values()))
+    store = None if full else store_of(run, f"{group.key}-targeted")
+    return number, report, session_rows(run, Group(group.key, nodes, group.in_process), number, report,
+                                        f"{group.key}-session-{number}", store=store, keep=keep)
+
+
+def _known_whole(targets: list[str], proving: str, before: dict[str, list[str] | None], selected: set[str],
+                 row: dict) -> bool:
+    """A target, or a row the proving test now covers whose earlier covering tests were all selected."""
+    old = before.get(row["id"])
+    return row["id"] in targets or (proving in (row["covering"] or []) and old is not None and set(old) <= selected)
 
 
 def _advance_write(run: Run) -> str:
@@ -263,20 +395,27 @@ def accept(run: Run, test: dict) -> str:
         contract["added_tests"].append(test)
     run.save_contract(contract)
     proof = record["proof"]
-    rows = read_json(run.folder / "gremlins" / f"classes-{proof['group']}-session-{proof['session']}.json")["rows"]
-    accepted = read_json(run.folder / "mutants.json")
-    per_group: dict[str, list[dict]] = {}
-    for m in accepted["mutants"]:
-        for key, cell in m["groups"].items():
-            per_group.setdefault(key, []).append({**{k: m[k] for k in ("id", "file", "line", "operator",
-                                                                        "description")}, **cell})
-    per_group[proof["group"]] = rows
-    write_json(run.folder / "mutants.json", dict(accepted, mutants=merge_groups(per_group)))
+    rows = read_json(run.folder / "gremlins" / proof.get("classes",
+                     f"classes-{proof['group']}-session-{proof['session']}.json"))["rows"]
+    _merge_rows(run, proof["group"], rows)
     record["verdict_after"] = "accepted"
     record_green(run, test["id"])
     run.state["step"] = "select"  # accepted: a retry reruns only the selection below
     run.save()
     return _select(run)
+
+
+def _merge_rows(run: Run, key: str, rows: list[dict]) -> None:
+    """Replace, in `mutants.json`, only the cells of group `key` that `rows` reclassified."""
+    accepted = read_json(run.folder / "mutants.json")
+    per_group: dict[str, list[dict]] = {}
+    for m in accepted["mutants"]:
+        for group, cell in m["groups"].items():
+            per_group.setdefault(group, []).append({**{k: m[k] for k in ("id", "file", "line", "operator",
+                                                                          "description")}, **cell})
+    proved = {r["id"] for r in rows}
+    per_group[key] = [r for r in per_group.get(key, []) if r["id"] not in proved] + rows
+    write_json(run.folder / "mutants.json", dict(accepted, mutants=merge_groups(per_group)))
 
 
 def _select(run: Run) -> str:

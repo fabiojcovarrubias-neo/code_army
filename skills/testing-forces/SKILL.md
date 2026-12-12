@@ -27,6 +27,11 @@ against `references/schema.md`, merges audited work into `test_contract.json`, a
 and red checks. Run it as one plain command:
 `{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/testing-forces/scripts/tf_run.py" <command>`.
 Commands: `init`, `status`, `advance`, `check`, `digest`, `stub-check`, `red-check`, `block`.
+The script is the only thing that runs tests. Each red check runs once per state of its test and
+stub files and is recorded in `<run folder>/evidence/red/T<k>.json`; every later `red-check`,
+`advance` and the final gate read that record while it holds, and the final gate reruns only the
+stale ones, at once (`references/schema.md`, "The red check"). `--full` before the command reuses
+no record.
 When your working directory is not the project, pass the run folder before the command:
 `tf_run.py --run <run folder> <command>`, for example `tf_run.py --run <run folder> advance`.
 `advance --run <run folder>` fails with "unrecognized arguments".
@@ -82,6 +87,7 @@ only for a blocker the script cannot see, such as a spec that contradicts itself
 | "I'll tell the author what the auditor meant" | The prompt is the five lines. Agents read the files. |
 | "The test passes already; that's fine" | A test that passes before the code exists proves nothing. `red-check` refuses it; code-commander fixes the test. |
 | "It fails with an ImportError; close enough" | Only a `NotImplementedError` from a stub counts (a failed assertion only for class-only stubs). The schema's red check says exactly. |
+| "I'll run pytest on the test to see how it fails" | Read `evidence/red/T<k>.json`. Only `tf_run.py` runs tests. |
 | "I'll put a little real logic in the stub so the test runs" | A stub body is `raise NotImplementedError` and nothing else. |
 | "I'll edit test_contract.json or cc_contract.md to unblock" | Only `tf_run.py` writes them. |
 | "Round 5 still has a major finding; one more round" | The cap is the human's. Report and stop. |

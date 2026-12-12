@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from conftest import ptm_cli, ptm_state
+from ptm_run import Run
 from test_ptm_diagnosis import audit, write
 from test_ptm_mutation import mutation_run
 from test_ptm_run import ADULT, TOTAL, run_folder
@@ -257,6 +258,10 @@ def test_the_report_lists_the_lines_the_tests_run_that_no_gremlin_mutates(tmp_pa
     final = json.loads((run_folder(project) / "mutants-final.json").read_text(encoding="utf-8"))["mutants"]
     assert not {m["line"] for m in final} & {u["line"] for u in report["unmutated_lines"]}
     assert "Unmutated src/calc/core.py:" in out  # the printed summary names them too
+    killers = {t for m in final for t in m["killed_by"]}  # D18 keys, on any contract
+    assert report["out_of_scope_survivors"] == []  # a testing-forces/1 contract: all in scope
+    every_test = {t["id"] for t in Run(run_folder(project)).tests()}  # pass 1's and pass 2's
+    assert killers and set(report["tests_without_kills"]) == every_test - killers
 
 
 def test_final_refuses_to_report_unmutated_lines_from_coverage_it_cannot_tie_to_the_code(tmp_path, monkeypatch):

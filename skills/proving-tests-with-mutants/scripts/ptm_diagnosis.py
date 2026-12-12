@@ -24,7 +24,7 @@ INVARIANTS: A diagnosis or check is acted on only when its audit names that file
     test that keeps coming back as a test defect blocks the run instead of looping.
 EXCLUDES: Running a test (ptm_baseline.py); refusals, rounds, caps and next actions (ptm_loop.py);
     the state file and phase order (ptm_run.py); rendering cc_contract.md (ptm_cc_contract.py).
-DEPENDS_ON: ptm_baseline.py, ptm_cc_contract.py, ptm_formats.py, ptm_loop.py; tf_code_checks.py
+DEPENDS_ON: ptm_baseline.py, ptm_cc_contract.py, ptm_evidence.py, ptm_formats.py, ptm_loop.py; tf_code_checks.py
     (_find_symbol), tf_formats.py (check_check, SERIOUS), tf_loop.py of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2.3; §2 caps (ROUND_CAP, CHECK_CAP); ruling 6.
 """
@@ -34,14 +34,10 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING
 
-from ptm_baseline import (
-    EnvironmentFailure,
-    code_digest,
-    default_deps,
-    dependency_key,
-    per_test_runs,
-)
+from ptm_baseline import default_deps, dependency_key
 from ptm_cc_contract import cc_command, render_cc_contract
+from ptm_depmap import mark_unmeasured
+from ptm_evidence import green_once
 from ptm_formats import check_diagnosis
 from ptm_loop import (
     BUILDER_CAP,
@@ -80,22 +76,11 @@ def assertion_count(run: Run, test: dict) -> int:
 
 
 def green_check(run: Run, test_id: str) -> list[str]:
-    """The exit gate of a FIX phase: green REPEATS times, no weaker, production code unchanged."""
+    """The exit gate of a FIX phase: green REPEATS times, no weaker, production code unchanged, run
+    once per state of its files and read from its record after that (ptm_evidence.py)."""
     test = run.test(test_id)
-    errors = []
-    if code_digest(run) != run.state["code_sha256"]:
-        errors.append("the production-code digest changed; a test fix may never change production code")
     before = run.state.get("fixes", {}).get(test_id, {}).get("assertions", 0)
-    if assertion_count(run, test) < before:
-        errors.append(f"{test_id} has {assertion_count(run, test)} assert/pytest.raises, fewer than the "
-                      f"{before} before the fix")
-    try:
-        outcomes = per_test_runs(run, [test])[test_id]
-    except EnvironmentFailure as exc:
-        return errors + [str(exc)]
-    if outcomes != ["passed"] * len(outcomes):
-        errors.append(f"{test_id} is not green on the real code: {outcomes}")
-    return errors
+    return green_once(run, test, assertion_count(run, test), before)
 
 
 def start_diagnosis(run: Run, not_green: list[str]) -> None:
@@ -112,8 +97,10 @@ def enter_item(run: Run, test_id: str) -> None:
 
 
 def record_green(run: Run, test_id: str) -> None:
+    """Green on its files now, measured without coverage: its lines wait for the next checkpoint."""
     files = run.state.get("deps", {}).get(test_id) or default_deps(run, run.test(test_id))
     run.state["green"][test_id] = dependency_key(run, files)
+    mark_unmeasured(run.folder, run.project, run.test(test_id), files)
 
 
 # ---------------------------------------------------------------- steps

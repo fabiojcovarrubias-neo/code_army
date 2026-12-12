@@ -155,8 +155,8 @@ def next_action(run: Run) -> str:
     if phase == "DONE":
         return f"DONE. Report {(run.folder / 'report.json').as_posix()} to the human, then stop."
     if phase == "FINAL":
-        return ("Run `advance`: the final checkpoint, then one final Gremlins session per group, one per "
-                "call, then the report.")
+        return ("Run `advance` in the background: the final checkpoint (rerun only when a test changed), "
+                "then every group's changed mutants in one session per group at once, then the report.")
     if phase == "BLOCKED":
         return f"BLOCKED: {run.state.get('blocked')}. Report this to the human and stop."
     if phase == "WAITING_BUILDER":
@@ -166,10 +166,11 @@ def next_action(run: Run) -> str:
     if phase == "BASELINE":
         return "Run `advance`: it runs the stale tests on the real code and then the suite checkpoint."
     if phase == "MUTATION":
-        return "Run `advance`: it runs the next group's Gremlins session, one group per call."
+        return "Run `advance` in the background: it runs every pending group's Gremlins session at once."
     if phase == "IMPROVEMENT" and step == "write":
         item = run.state["item"]
-        return f"{cc_command(run, f'IMPROVE-{item}')}\nThen run `advance` (it runs prove {item})."
+        return (f"{cc_command(run, f'IMPROVE-{item}')}\nThen run `advance` in the background: it reads the "
+                f"improve-check record and runs the one targeted proof session of {item}.")
     if phase == "DIAGNOSIS" and step == "fix":
         item = run.state["item"]
         return f"{cc_command(run, f'FIX-{item}')}\nThen run `advance` (it runs green-check {item})."

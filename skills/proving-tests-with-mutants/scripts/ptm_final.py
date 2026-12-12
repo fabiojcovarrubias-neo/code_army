@@ -1,42 +1,66 @@
 """The FINAL phase: one last checkpoint, one last Gremlins session per group, and the report.
 
-INTENT: End a run only on fresh evidence: every contract and added test green in a full-suite
-    checkpoint, every group's mutants classified again with the cache, the comparison recomputed,
-    and every mutant that was killed before and is no longer killed listed as `regressed`.
-OWNS: The FINAL steps (`checkpoint`, `sessions`); the final mutant table; regressions against the
+INTENT: End a run only on evidence valid for the files now: every contract and added test green
+    (rerun only when stale or unmeasured), every mutant row reused when its covering tests are
+    unchanged and rerun otherwise, the comparison recomputed, and every mutant that was killed
+    before and is no longer killed listed as `regressed`.
+OWNS: The FINAL steps (`checkpoint`, `sessions`); reusing the checkpoint when no test is stale and
+    every test's lines are measured; per group, the rows to rerun (ptm_affected.stale_cells over the
+    tests' digests and the lines each test covers now) and their one targeted session; the final
+    mutant table; regressions against the
     last accepted `mutants.json`; the unmutated lines (production statements the run's tests ran
-    that carry no gremlin); `report.json` and the printed summary; the move to DONE.
+    that carry no gremlin); `tests_without_kills`; `report.json` (with ptm_compare's
+    `out_of_scope_survivors`) and the printed summary; the move to DONE.
 INPUTS: A run (ptm_run.Run) in phase FINAL; `mutants.json`, `comparison.json`, `defects.json` and
     state `fixes`, `improvement`, `comparison`.
 OUTPUTS: `gremlins/classes-final-<group>.json`, `mutants-final.json`, `report.json`; next-action
     text and the summary; GateError on a refusal.
 INVARIANTS: FINAL runs only on the code recorded at INIT. A red final checkpoint is a refused
     attempt (FAILURE_CAP) before it goes to DIAGNOSIS. `regressed` also lists an accepted
-    improvement whose test no longer kills its gremlin. The report's score is killed / (killed + survived); timeout and invalid mutants are
+    improvement whose test no longer kills its gremlin. The report's score is killed / (killed +
+    survived); timeout and invalid mutants are
     reported together as unresolved, pardoned ones apart; Gremlins' `percentage` is never used
     (F4). A red test in the checkpoint goes to DIAGNOSIS, never into the report as passing.
+    `runs` sums the run log by phase and never decides anything.
     `unmutated_lines` comes from the final checkpoint's coverage of the INIT code only (refused
-    otherwise), is sorted by file and line, and never blocks the run.
+    otherwise), is sorted by file and line, and never blocks the run. `tests_without_kills` is
+    evidence only, never a deletion.
 EXCLUDES: Sessions, purges and classification (ptm_gremlins.py, ptm_mutation.py); the green runs
     (ptm_baseline.py); the comparison rules (ptm_compare.py).
-DEPENDS_ON: ptm_baseline.py (reached_lines, production_files), ptm_compare.py (statement_starts,
+DEPENDS_ON: ptm_affected.py, ptm_depmap.py; ptm_baseline.py (reached_lines, production_files),
+ptm_compare.py (statement_starts,
     statements_of), ptm_diagnosis.py, ptm_gremlins.py, ptm_loop.py, ptm_mutation.py; tf_loop.py,
     tf_run.py of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2.7 and §3 `report.json`; §2.4 "Score"; references/schema.md D12
     (unmutated lines: requester decision of 2026-12-08 after live run split-bill-1, where spec rule
-    6 had no mutation proof and the report did not say so).
+    6 had no mutation proof and the report did not say so); SPEC-parallel-by-default rev 2
+    "FINAL", user stories 24, 25, 36 (`--full` reruns every row in the group's full session);
+    D18 (lean-tests/1 report keys).
 """
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
-from ptm_baseline import code_digest, production_files, reached_lines, run_checkpoint
-from ptm_compare import compare, statement_starts, statements_of
+from ptm_affected import stale_cells
+from ptm_baseline import code_digest, production_files, reached_lines, run_checkpoint, stale_tests
+from ptm_compare import compare, out_of_scope_survivors, statement_starts, statements_of
+from ptm_depmap import measured, read_depmap, test_digests
 from ptm_diagnosis import start_diagnosis
-from ptm_gremlins import groups_of, merge_groups
+from ptm_gremlins import Group, groups_of, merge_groups, targets_of
 from ptm_loop import DEFECTS, count_refusal, fail, next_action
-from ptm_mutation import group_session, session_rows
+from ptm_mutation import (
+    Launch,
+    launch_sessions,
+    refuse_interrupted,
+    session_rows,
+    store_of,
+    targeted_launch,
+)
+from tf_evidence import RUN_LOG, evidence_path, log_run
 from tf_loop import read_json
 from tf_run import write_json
 
@@ -45,34 +69,135 @@ if TYPE_CHECKING:
 
 
 def advance_final(run: Run) -> str:
-    """One FINAL step per call: the checkpoint, then one group's final session, then the report."""
+    """The checkpoint; then every group's final rows at once, each pending group's session in
+    parallel (ptm_concurrent.py); then the report."""
     if code_digest(run) != run.state["code_sha256"]:
         fail(run, "the production-code digest changed since INIT; FINAL classifies only that code (F16)")
     if run.state["step"] == "checkpoint":
-        record, not_green = run_checkpoint(run, kind="final")
-        if not_green:
-            count_refusal(run, f"the final checkpoint is not green: {not_green}")
-            start_diagnosis(run, not_green)
-            return f"The final checkpoint is not green: {not_green}. Next:\n{next_action(run)}"
-        run.state.update(step="sessions", final_done=[])
-        run.save()
-        return f"The final checkpoint is green. Next:\n{next_action(run)}"
+        return _final_checkpoint(run)
     tests = run.tests()
     pending = [g for g in groups_of(tests) if g.key not in run.state["final_done"]]
     if not pending:
         return finish(run)
-    group = pending[0]
-    number, report = group_session(run, group, tests)
-    if not report:
-        note = count_refusal(run, f"Gremlins skipped mutation testing in final session {number}")
+    plans = [_final_plan(run, group, tests) for group in pending]
+    launched = [p for p in plans if p.launch is not None]
+    results = launch_sessions(run, [p.launch for p in launched]) if launched else []
+    by_key = {p.group.key: result for p, result in zip(launched, results)}
+    skipped = next((number for number, report in results if report == {}), None)
+    if skipped is not None:
+        note = count_refusal(run, f"Gremlins skipped mutation testing in final session {skipped}")
         run.state.update(phase="BASELINE", step=None)
         run.save()
-        return f"Gremlins skipped mutation testing in session {number}; back to BASELINE {note}.\n{next_action(run)}"
-    rows = session_rows(run, group, number, report, f"final-{group.key}")
-    run.state.setdefault("final_sessions", []).append(number)
-    run.state["final_done"].append(group.key)
+        return f"Gremlins skipped mutation testing in session {skipped}; back to BASELINE {note}.\n{next_action(run)}"
+    lines = [_final_collect(run, plan, by_key.get(plan.group.key)) for plan in plans
+             if plan.launch is None or by_key[plan.group.key][1]]
+    refuse_interrupted(run, [p.launch for p in launched], results)
+    return "\n".join(lines) + f"\nNext:\n{next_action(run)}"
+
+
+def _final_checkpoint(run: Run) -> str:
+    """The green checkpoint, rerun only when a test is stale or a test's lines are unmeasured."""
+    tests = run.tests()
+    if run.full or stale_tests(run, tests) or not measured(run.folder, [t["id"] for t in tests]):
+        _, not_green = run_checkpoint(run, kind="final")
+        if not_green:
+            count_refusal(run, f"the final checkpoint is not green: {not_green}")
+            start_diagnosis(run, not_green)
+            return f"The final checkpoint is not green: {not_green}. Next:\n{next_action(run)}"
+    else:
+        _reuse_checkpoint(run, tests)
+    run.state.update(step="sessions", final_done=[])
     run.save()
-    return f"Final session {number} ({group.key}) classified {len(rows)} mutants. Next:\n{next_action(run)}"
+    return f"The final checkpoint is green. Next:\n{next_action(run)}"
+
+
+def _reuse_checkpoint(run: Run, tests: list[dict]) -> None:
+    """Every test green on unchanged files with measured lines: the record says so without a run."""
+    run.state["checkpoint"] += 1
+    record = {"kind": "final", "repeats": 0, "reused": True,
+              "tests": {t["id"]: {"outcomes": [], "suite": "reused", "verdict": "green"} for t in tests}}
+    write_json(run.folder / "runs" / f"checkpoint-{run.state['checkpoint']}.json", record)
+    log_run(run.folder, kind="checkpoint", phase="FINAL", item="FINAL", ran=False,
+            why="every test green and measured")
+
+
+@dataclass
+class FinalPlan:
+    """One group's final rows: the accepted rows, the ones to rerun, and the session that reruns them
+    (None when every row is reused)."""
+
+    group: Group
+    accepted: list[dict]
+    stale: set[str]
+    launch: Launch | None
+
+
+def _final_plan(run: Run, group: Group, tests: list[dict]) -> FinalPlan:
+    """Each accepted row whose covering tests are unchanged is reused; the rest are rerun in one
+    session over their covering tests. Every row is rerun in the group's full session under `--full`,
+    or when some mutant has no row in this group yet (a group an accepted test created)."""
+    table = read_json(run.folder / "mutants.json")["mutants"]
+    accepted = [dict({k: m[k] for k in ("id", "file", "line", "operator", "description")}, **m["groups"][group.key])
+                for m in table if group.key in m["groups"]]
+    in_group = [t for t in tests if t["id"] in group.nodes.values()]
+    covering_now = _covering_now(run, accepted, in_group)
+    if run.full or len(accepted) < len(table):  # a group with no row for some mutant: nothing to reuse there
+        return FinalPlan(group, accepted, {r["id"] for r in accepted},
+                         Launch(group, targets_of(tests), store_of(run, group.key), cache=True))
+    digests = test_digests(run.project, in_group, run.state.get("deps", {}))
+    stale = stale_cells({r["id"]: r for r in accepted}, digests, covering_now)
+    if not stale:
+        return FinalPlan(group, accepted, stale, None)
+    nodes = _final_nodes(group, accepted, stale, covering_now)
+    return FinalPlan(group, accepted, stale, targeted_launch(run, group, nodes, sorted(stale)))
+
+
+def _final_collect(run: Run, plan: FinalPlan, result: tuple[int, dict] | None) -> str:
+    """The group's rows: the reused accepted rows plus the session's rows of the stale ones."""
+    number, kept = None, []
+    if result is not None:
+        number, report = result
+        launch = plan.launch
+        kept = session_rows(run, launch.group, number, report, f"final-{plan.group.key}-session-{number}",
+                            store=launch.store, keep=None if launch.cache else partial(_is_stale, plan.stale))
+        run.state.setdefault("final_sessions", []).append(number)
+    rows = [r for r in plan.accepted if r["id"] not in plan.stale] + kept
+    write_json(run.folder / "gremlins" / f"classes-final-{plan.group.key}.json", {"session": number, "rows": rows})
+    log_run(run.folder, kind="final-rows", phase="FINAL", item=plan.group.key, ran=number is not None,
+            session=number, mutants=sorted(plan.stale), reused=len(plan.accepted) - len(plan.stale),
+            why="--full" if run.full else "covering tests changed or newly covering")
+    run.state["final_done"].append(plan.group.key)
+    run.save()
+    how = f"session {number}" if number is not None else "no session: every row reused"
+    return f"Final {plan.group.key} ({how}) holds {len(rows)} mutants."
+
+
+def _final_nodes(group: Group, accepted: list[dict], stale: set[str],
+                 covering_now: dict[str, set[str]]) -> dict[str, str]:
+    """Every test that covered a stale row before or covers it now; the whole group for a row whose
+    covering set is unknown (owner decision 2)."""
+    wanted: set[str] = set()
+    for row in accepted:
+        if row["id"] in stale:
+            wanted |= set(row["covering"] if row["covering"] is not None else group.nodes.values())
+            wanted |= covering_now.get(row["id"], set())
+    return {node: t for node, t in group.nodes.items() if t in wanted}
+
+
+def _is_stale(stale: set[str], row: dict) -> bool:
+    return row["id"] in stale
+
+
+def _covering_now(run: Run, rows: list[dict], tests: list[dict]) -> dict[str, set[str]]:
+    """Per mutant: the in-process tests whose measured lines include its line now."""
+    entries = read_depmap(run.folder)["tests"]
+    covering: dict[str, set[str]] = {}
+    for row in rows:
+        for test in tests:
+            lines = (entries.get(test["id"], {}).get("lines") or {}).get(row["file"], [])
+            if test.get("in_process", True) and row["line"] in lines:
+                covering.setdefault(row["id"], set()).add(test["id"])
+    return covering
 
 
 def mutation_counts(mutants: list[dict]) -> dict:
@@ -124,6 +249,8 @@ def report_of(run: Run, final: list[dict], regressed: list[str]) -> dict:
         "defects": defects, "test_fixes": sorted(run.state.get("fixes", {})),
         "mutation": mutation_counts(final), "comparison": compare(run, final),
         "unmutated_lines": unmutated_lines(run, final),
+        "out_of_scope_survivors": out_of_scope_survivors(run, final),
+        "tests_without_kills": tests_without_kills(run, final),
         "improvements": [{"item": i, "verdict": r["verdict"], "test": r["test"],
                           "proof": f"gremlins/session-{r['proof']['session']}.json"}
                          for i, r in improvement.items() if r.get("verdict_after") == "accepted"],
@@ -131,7 +258,35 @@ def report_of(run: Run, final: list[dict], regressed: list[str]) -> dict:
                    for i, r in improvement.items() if r["verdict"] in ("equivalent", "unspecified")],
         "unresolved": unresolved + [{"item": g, "why": "regressed"} for g in regressed
                                     if g not in {u["item"] for u in unresolved}],
+        "runs": runs_summary(run.folder),
     }
+
+
+def tests_without_kills(run: Run, final: list[dict]) -> list[str]:
+    """The run's tests (pass 1's and pass 2's) in no final mutant's `killed_by` (D18, P4): evidence
+    for the human, never a deletion."""
+    killers = {t for m in final for t in m.get("killed_by", [])}
+    return [t["id"] for t in run.tests() if t["id"] not in killers]
+
+
+def runs_summary(folder) -> dict:
+    """What ran and what was reused, per phase, from the run log (`evidence/runs.jsonl`): tests run,
+    reuses (a record read, a checkpoint kept, mutant rows reused), Gremlins sessions and seconds;
+    and every session with its phase, group, workers, tests, targets and seconds."""
+    log = evidence_path(folder, RUN_LOG)
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+    phases: dict[str, dict] = {}
+    for entry in entries:
+        phase = phases.setdefault(entry.get("phase", "UNKNOWN"),
+                                  {"tests_run": 0, "reused": 0, "sessions": 0, "seconds": 0.0})
+        phase["tests_run"] += entry.get("tests", 0) if entry["kind"] == "checkpoint" and entry["ran"] else 0
+        phase["tests_run"] += 1 if entry["kind"] == "green-check" and entry["ran"] else 0
+        phase["reused"] += entry["reused"] if "reused" in entry else (0 if entry["ran"] else 1)
+        phase["sessions"] += 1 if entry["kind"] == "session" else 0
+        phase["seconds"] = round(phase["seconds"] + entry.get("seconds", 0.0), 3)
+    sessions = [{k: e.get(k) for k in ("phase", "group", "session", "workers", "tests", "targets", "targeted",
+                                       "seconds")} for e in entries if e["kind"] == "session"]
+    return {"by_phase": phases, "sessions": sessions}
 
 
 def summary(report: dict) -> str:

@@ -2,7 +2,9 @@
 
 INTENT: Give code-commander one contract per run whose phases are the seam stubs and one red
     test each, so the tests are written by code-commander and gated by tf_run.py's commands.
-OWNS: The text of cc_contract.md: its scope rules, the STUBS phase, one phase per test with its
+OWNS: The text of cc_contract.md: its scope rules (including that a T gate records and reuses its
+    red-check result and that no agent runs pytest or another phase's gate), the STUBS phase, one
+    phase per test with its
     plan, stubs, expected kills (or the design's no_kill_reason in their place) and the review
     findings of a fix round, and each exit gate.
 INPUTS: A run (tf_run.Run): its accepted contract and the fix findings in its state.
@@ -17,7 +19,6 @@ SOURCE_OF_TRUTH: the skill's SKILL.md "Run" step 2 and 3.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,8 +34,7 @@ ENTRY_POINT = Path(__file__).resolve().with_name("tf_run.py")
 def render_cc_contract(run: Run) -> None:
     contract = run.contract
     script = ENTRY_POINT.as_posix()
-    # code_army: the interpreter running this script is the one install.py chose; reuse it.
-    gate = f'"{Path(sys.executable).as_posix()}" -I {script} --run {run.folder.as_posix()}'
+    gate = f"python3.12 -I {script} --run {run.folder.as_posix()}"
     stubs = {(s["path"], s["symbol"]): s["signature"] for t in contract["tests"] for s in t.get("stubs", [])}
     lines = [
         f"# Test-writing contract: {contract['component']['name']}",
@@ -49,6 +49,14 @@ def render_cc_contract(run: Run) -> None:
         "  never registered as a proof file, and cc-proof-author never writes or edits it.",
         "- Each phase's only proof is the command in its exit gate. It passes when the stubs match the",
         "  contract (STUBS) or when the test fails for the right reason (T phases).",
+        "- A T phase's exit gate runs the test's red check once and records its result in",
+        f"  `{(run.folder / 'evidence' / 'red').as_posix()}/<T>.json`; while the test and stub files are",
+        "  unchanged it reads that record instead of running pytest again. Focused verification and the",
+        "  completion audit re-execute the gate, which then checks that the record is valid (owner",
+        "  decision 1). Never run pytest yourself: run the exit gate.",
+        "- Run only this phase's exit gate: never run another phase's exit gate, including in a drift",
+        "  check of the verification map. An earlier test whose record went stale is re-checked by the",
+        "  run's final gate.",
         "- Never implement production behaviour. A stub body is exactly `raise NotImplementedError`,",
         "  optionally after a docstring. The production code is built later, elsewhere. The Given / When /",
         "  Then of a T phase describes what the test must check, not behaviour to implement.",

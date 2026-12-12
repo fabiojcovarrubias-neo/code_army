@@ -7,7 +7,9 @@ OWNS: The seam-stub check (AST), the assertion check, the pytest subprocess of o
     the judging of its junit report.
 INPUTS: A run (its project folder, accepted contract, and the interpreter recorded at `init`);
     the stub and test files in the project.
-OUTPUTS: A list of error strings; empty when every stub matches or the test is red.
+OUTPUTS: A list of error strings, empty when every stub matches or the test is red; a red check's
+    list (`RedResult`) also carries its node, command, raised exception, output and whether the run
+    could not execute.
 INVARIANTS: A stub body is only `raise NotImplementedError`, optionally after a docstring. A test
     is red only when every one of its pytest cases fails with a NotImplementedError raised in one
     of its declared stub files, or, only when every stub the test declares is a class, with an
@@ -157,6 +159,11 @@ def _has_assertion(project: Path, test: dict) -> bool:
     return False
 
 
+def pytest_node_command(python: str, node: str, junit_path: Path, extra: tuple[str, ...] = ()) -> list[str]:
+    return [python, "-m", "pytest", node, "-p", "no:cacheprovider", "--tb=long", "-q",
+            f"--junitxml={junit_path}", *extra]
+
+
 def run_pytest_node(python: str, project: Path, node: str, junit_path: Path, timeout: int,
                     extra: tuple[str, ...] = (), env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One pytest node in its own interpreter, reported to `junit_path`; raises TimeoutExpired.
@@ -164,34 +171,52 @@ def run_pytest_node(python: str, project: Path, node: str, junit_path: Path, tim
     Why public: the mutation-testing pass (proving-tests-with-mutants) runs each test the same way,
     with its own plugins in `extra` and `env`.
     """
-    command = [python, "-m", "pytest", node, "-p", "no:cacheprovider", "--tb=long", "-q",
-               f"--junitxml={junit_path}", *extra]
+    command = pytest_node_command(python, node, junit_path, extra)
     return subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=timeout,
                           stdin=subprocess.DEVNULL, env=env)
 
 
-def red_check(run: Run, test_id: str) -> list[str]:
+class RedResult(list):
+    """A red check's errors (empty when red), with what the run itself showed: the node it ran,
+    its command, the exception of the raising frame, its output, and whether it could not run
+    at all (`environment`, a timeout or no report: never evidence about the test)."""
+
+    def __init__(self, errors: list[str], node: str | None = None, command: list[str] | None = None,
+                 exception: str | None = None, output: str = "", environment: bool = False) -> None:
+        super().__init__(errors)
+        self.node, self.command, self.exception = node, command, exception
+        self.output, self.environment = output, environment
+
+
+def red_check(run: Run, test_id: str) -> RedResult:
     """Run one test with pytest and accept it only if every case fails for the right reason."""
     test = run.test(test_id)
     if "test_file" not in test:
-        return [f"{test_id} has no design yet"]
+        return RedResult([f"{test_id} has no design yet"])
     test_file = run.project / test["test_file"]
     if not test_file.is_file():
-        return [f"{test_id}: {test['test_file']} does not exist"]
+        return RedResult([f"{test_id}: {test['test_file']} does not exist"])
     errors = [f"{test_id}: {e}" for e in stub_check(run, test_id)]
     if not _has_assertion(run.project, test):
         errors.append(f"{test_id}: {test['test_name']} has no assert and no pytest.raises")
+    node = f"{test['test_file']}::{test['test_name']}"
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.xml"
-        node = f"{test['test_file']}::{test['test_name']}"
+        command = pytest_node_command(run.state["python"], node, report)
         try:
             done = run_pytest_node(run.state["python"], run.project, node, report, RED_TIMEOUT)
         except subprocess.TimeoutExpired:
-            return errors + [f"{test_id}: pytest did not finish within {RED_TIMEOUT}s"]
+            return RedResult(errors + [f"{test_id}: pytest did not finish within {RED_TIMEOUT}s"], node, command,
+                             environment=True)
+        output = done.stdout + done.stderr
         if not report.exists():
-            return errors + [f"{test_id}: pytest wrote no report (exit {done.returncode}): "
-                             f"{done.stdout[-800:]}{done.stderr[-800:]}"]
-        return errors + [f"{test_id}: {e}" for e in judge_report(ET.parse(report).getroot(), run.project, test)]
+            return RedResult(errors + [f"{test_id}: pytest wrote no report (exit {done.returncode}): "
+                                       f"{done.stdout[-800:]}{done.stderr[-800:]}"], node, command, output=output,
+                             environment=True)
+        errors += [f"{test_id}: {e}" for e in judge_report(ET.parse(report).getroot(), run.project, test)]
+        frames = list(TB_FRAME.finditer(done.stdout))
+        raised = frames[-1]["exc"].rsplit(".", 1)[-1] if frames else None
+        return RedResult(errors, node, command, raised, output)
 
 
 def judge_report(root: ET.Element, project: Path, test: dict) -> list[str]:

@@ -213,9 +213,30 @@ alone. The two are built differently, never equal and never compared: a test's c
 while its own test file is unchanged, even when a shared stub file or another test's phase has
 made its red record stale. For the current test, `advance` re-runs the red check; a test already
 accepted is caught only before DONE, when the final gate runs the stub check again and
-re-checks every test (its red check).
+re-checks every test (its red check) whose record is stale.
 
-The final gate runs the stub check first, then the red checks concurrently, each still its own
+Every red check that runs writes `evidence/red/T<k>.json`:
+
+```json
+{"kind": "red-check", "item": "T3",
+ "digests": {"red_key": "<sha256>", "test_file": "<sha256>", "stubs": {"src/cart.py": "<sha256>"},
+             "conftests": {"tests/conftest.py": "<sha256>"}, "support": {"tests/factories.py": "<sha256>"},
+             "contract_entry": "<sha256 of the test's contract entry>"},
+ "command": ["<python>", "-m", "pytest", "tests/test_cart.py::test_total", "..."],
+ "selected": ["tests/test_cart.py::test_total"], "outcome": "red", "errors": [],
+ "exception": "NotImplementedError", "output": "<the run's trimmed output>",
+ "workers": 1, "seconds": 0.8}
+```
+
+A record holds while every digest it names equals the digest now. Then `red-check`, `advance` and
+the final gate read it instead of running pytest again, a failing record (`outcome` `not_red`)
+included, so code-commander's focused verification and completion audit re-execute the exit gate
+without a second run. A run that could not execute (a timeout, no report) is never recorded.
+Every run and every reuse is a line of `evidence/runs.jsonl` (`kind`, `item`, `ran`, `why`), and
+the final gate writes `evidence/final-gate.json` (`selected`: the tests it ran, `reused`,
+`workers`, `seconds`). `tf_run.py --full <command>` reuses no record.
+
+The final gate runs the stub check first, then the stale tests' red checks concurrently, each still its own
 pytest subprocess with its own report file and timeout, on one worker per CPU up to
 `MAX_RED_WORKERS` (`tf_tests_phase.py`). It reads
 each test's `forces.parallel`:

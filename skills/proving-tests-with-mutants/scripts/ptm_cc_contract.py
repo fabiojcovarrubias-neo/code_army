@@ -5,7 +5,7 @@ INTENT: Give code-commander one contract per run whose phases are the test fixes
     and accepted only on evidence the script measures.
 OWNS: The text of cc_contract.md: its scope rules; one `IMPROVE-<item>` phase per IMPROVEMENT
     item with an audited design (the new or strengthened test, the mutant, the killing assertion,
-    review findings, the `prove` exit gate); and one `FIX-T<k>` phase per test with an
+    review findings, the cheap `improve-check` exit gate); and one `FIX-T<k>` phase per test with an
     audited TEST_DEFECT diagnosis, carrying the test's whole contract entry, the diagnosis and the
     findings of a later fix round, and its exit gate.
 INPUTS: A run (ptm_run.Run): its contract tests, state `fixes` and `improvement`; the audited
@@ -23,7 +23,6 @@ SOURCE_OF_TRUTH: design §2.3 "Verdict TEST_DEFECT, fixable within the contract"
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,7 +39,14 @@ SCOPE = [
     "",
     "- The deliverables are the test functions each phase names. They are this contract's production",
     "  artifacts: cc-implementer writes them. A test file is never registered as a proof file.",
-    "- Each phase's only proof is the command in its exit gate.",
+    "- Each phase's only proof is the command in its exit gate. It runs the test once per state of the",
+    "  test and production files and records its result under the run's `evidence/` folder; focused",
+    "  verification and the completion audit re-execute it, and it then reads that record (owner",
+    "  decision 1). Never run pytest yourself, nor pytest-gremlins or a copy of the code: run the",
+    "  exit gate. An IMPROVE gate is the cheap check; the run proves the mutant killed afterwards in",
+    "  one targeted Gremlins session of its own.",
+    "- Run only this phase's exit gate: never run another phase's exit gate, including in a drift",
+    "  check of the verification map.",
     "- Never change production code: every exit gate refuses a change to the production-code digest.",
     "- Never delete, skip, xfail or loosen a test, and never lower its count of `assert` and",
     "  `pytest.raises`: the exit gate refuses a lower count.",
@@ -54,8 +60,7 @@ def cc_command(run: Run, phase: str) -> str:
 
 
 def gate(run: Run) -> str:
-    # code_army: the interpreter running this script is the one install.py chose; reuse it.
-    return f'"{Path(sys.executable).as_posix()}" -I {ENTRY_POINT.as_posix()} --run {run.folder.as_posix()}'
+    return f"python3.12 -I {ENTRY_POINT.as_posix()} --run {run.folder.as_posix()}"
 
 
 def _fix_phase(run: Run, test_id: str, fix: dict) -> list[str]:
@@ -124,11 +129,13 @@ def _improve_phase(run: Run, item: str, record: dict) -> list[str]:
         lines += [f"    - {outcome}" for outcome in design["then"]]
         lines += ["  - It must defeat these gaming implementations:"] + [f"    - {g}" for g in design["anti_gaming"]]
         lines += [f"  - It reaches the code {'inside' if design['in_process'] else 'outside'} the pytest process."]
-    lines += [f"  - The assertion that fails on this mutant: {design['killed_by']}"]
+    lines += [f"  - The assertion that fails on this mutant: {design['killed_by']}",
+              f"  - After this gate the run itself proves the mutant killed (`prove {item}`, one targeted",
+              "    Gremlins session inside `advance`); never run it yourself."]
     if record.get("findings"):
         lines += ["  - Review findings to fix in this round:"]
         lines += [f"    - [{f['severity']}] {f['issue']} (evidence: {f['evidence']})" for f in record["findings"]]
-    return lines + ["", f"- Exit gate: `{gate(run)} prove {item}` exits 0.", ""]
+    return lines + ["", f"- Exit gate: `{gate(run)} improve-check {item}` exits 0.", ""]
 
 
 def render_cc_contract(run: Run) -> None:

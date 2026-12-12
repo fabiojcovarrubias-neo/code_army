@@ -26,9 +26,11 @@ INVARIANTS: A session's report is read only when the session exited 0 or 1, afte
     survived (a group that does not cover a mutant reports a vacuous `survived`, F17). The design
     ranks invalid and timeout equally; invalid is put first so the order is total. A pardon is a
     source pragma, the same in every group, so it is decided first.
-ASSUMES: Groups are disjoint (keyed by safe and `in_process`, design §4) and every session of a
-    group selects all of that group's nodes (MUTATION, prove and FINAL sessions alike, §2.4 and
-    §2.6 step 3). The cached-row check "every logged node is a node of this group" rejects another
+ASSUMES: Groups are disjoint (keyed by safe and `in_process`, design §4) and every session that
+    writes into a group's own store selects all of that group's nodes (the full MUTATION, FINAL and
+    `prove --full` sessions, §2.4 and §2.6 step 3); a session over a subset of the nodes (a targeted
+    proof or FINAL session) runs without the cache and in its own store, so its logs never meet a
+    full session's cached rows. The cached-row check "every logged node is a node of this group" rejects another
     group's log only under these two facts: a gremlin's own selection is the covering subset
     (F17), so equality with the group's nodes cannot be required.
 EXCLUDES: When a session runs, when the cache is purged, resume and the phase gates
@@ -205,7 +207,8 @@ def merge_groups(per_group: dict[str, list[dict]]) -> list[dict]:
         for row in rows:
             mutant = merged.setdefault(row["id"], {k: row[k] for k in ("id", "file", "line", "operator",
                                                                         "description")} | {"groups": {}})
-            mutant["groups"][key] = {k: row.get(k) for k in ("class", "killed_by", "infra_in", "covering")}
+            mutant["groups"][key] = {k: row.get(k) for k in ("class", "killed_by", "infra_in", "covering",
+                                                              "tests_sha")}
     for mutant in merged.values():
         _merge_cells(mutant)
     return sorted(merged.values(), key=lambda m: (m["file"], m["line"], m["id"]))
@@ -271,10 +274,13 @@ def forget_gremlins(project: Path, gremlin_ids: list[str]) -> int:
 
 
 def session_command(python: str, project: Path, group: Group, targets: str, workers: int,
-                    clear_cache: bool) -> list[str]:
+                    clear_cache: bool, cache: bool = True) -> list[str]:
+    """`cache=False` for a session over a subset of the group's nodes: Gremlins keys its cache on
+    the selected test files, not nodes (cache/incremental.py `_build_cache_key`), so a subset
+    session would store results that a full session of the same files later reads as its own."""
     command = [python, "-m", "pytest", "-p", "no:cacheprovider", f"--rootdir={project}", *group.nodes,
-               "--gremlins", f"--gremlin-targets={targets}", "--gremlin-report=json", "--gremlin-cache",
-               f"--gremlin-workers={workers}"]
+               "--gremlins", f"--gremlin-targets={targets}", "--gremlin-report=json",
+               *(["--gremlin-cache"] if cache else []), f"--gremlin-workers={workers}"]
     if not group.in_process:
         command.append("--gremlin-no-coverage-filter")  # coverage cannot see a subprocess's code
     if clear_cache:

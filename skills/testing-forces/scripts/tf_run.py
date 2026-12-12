@@ -5,8 +5,9 @@ INTENT: Be the deterministic mechanism of the testing-forces skill, so the order
     depend on the coordinator remembering them.
 OWNS: The CLI (the only entry point), the run-folder layout and the run's state and contract
     (`Run`: only it writes `state.json` and `test_contract.json`), the phase order and the items
-    of each phase, `init`, advancing an author-auditor round (ROUND_CAP), merging an accepted
-    fragment into the contract, and keeping a clean audit's minor findings as state `minors` for
+    of each phase, `init`, the `--full` flag (`Run.full`: no evidence record is reused),
+    advancing an author-auditor round (ROUND_CAP), merging an accepted fragment into the contract,
+    and keeping a clean audit's minor findings as state `minors` for
     the next author-auditor writer (`record_minors`).
 INPUTS: The component spec named at `init`; agents' files in the run folder; the project's pytest,
     run by the interpreter recorded at `init`.
@@ -22,7 +23,7 @@ EXCLUDES: Judging the content of an evaluation, contract, behaviour, forces dete
     primitives and status (tf_loop.py); the TESTS phase (tf_tests_phase.py); rendering
     cc_contract.md (tf_cc_contract.py); the format checks (tf_formats.py); the stub and red checks
     (tf_code_checks.py).
-DEPENDS_ON: tf_loop.py, tf_tests_phase.py, tf_cc_contract.py, tf_formats.py, tf_code_checks.py,
+DEPENDS_ON: tf_loop.py, tf_tests_phase.py, tf_cc_contract.py, tf_formats.py, tf_code_checks.py, tf_evidence.py,
     all in this script's folder.
 SOURCE_OF_TRUTH: the skill's SKILL.md and references/schema.md.
 """
@@ -30,7 +31,6 @@ SOURCE_OF_TRUTH: the skill's SKILL.md and references/schema.md.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import subprocess
@@ -44,7 +44,8 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 from tf_cc_contract import render_cc_contract  # noqa: E402
-from tf_code_checks import red_check, stub_check  # noqa: E402
+from tf_code_checks import stub_check  # noqa: E402
+from tf_evidence import write_json_atomic  # noqa: E402
 from tf_formats import (  # noqa: E402
     FORCES_ITEMS,
     check_audit,
@@ -78,6 +79,8 @@ from tf_loop import (  # noqa: E402
 from tf_tests_phase import (  # noqa: E402
     CHECK_CAP,  # noqa: F401  (re-exported: the tests read the caps through tf_run)
     _advance_tests,
+    red_check_once,
+    red_record_path,
 )
 
 ROOT = ".testing_forces"
@@ -90,8 +93,9 @@ RUN_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
 def write_json(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    """Every state and contract file is replaced whole (tf_evidence.py), so concurrent runs and an
+    interrupted command never leave half a file."""
+    write_json_atomic(path, value)
 
 
 # ---------------------------------------------------------------- the run
@@ -104,6 +108,7 @@ class Run:
         self.folder = folder
         self.state = read_json(folder / STATE)
         self.project = Path(self.state["project"])
+        self.full = False  # `--full`: no record is reused, every check runs again
 
     # -- persistence
 
@@ -354,6 +359,7 @@ def cmd_check(run: Run, kind: str, path: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tf_run.py")
     parser.add_argument("--run", help="run folder (default: the project's active run)")
+    parser.add_argument("--full", action="store_true", help="reuse no evidence record: rerun every check")
     sub = parser.add_subparsers(dest="command", required=True)
     init = sub.add_parser("init")
     init.add_argument("run_id")
@@ -388,6 +394,7 @@ def _dispatch(args: argparse.Namespace) -> str:
     if args.command == "digest":
         return sha256_file(Path(args.path))
     run = find_run(args.run)
+    run.full = args.full
     if args.command == "status":
         s = run.state
         return f"Phase {s['phase']}, item {s.get('item')}, round {s.get('round')}.\n{next_action(run)}"
@@ -396,10 +403,12 @@ def _dispatch(args: argparse.Namespace) -> str:
     if args.command == "check":
         return cmd_check(run, args.kind, args.path)
     if args.command == "red-check":
-        errors = red_check(run, args.test)
+        errors = red_check_once(run, args.test)
+        record = red_record_path(run, args.test)
+        where = f" (recorded in {record.relative_to(run.folder).as_posix()})" if record.is_file() else " (not recorded)"
         if errors:
-            raise GateError("\n".join(errors))
-        return f"{args.test} is red for the right reason"
+            raise GateError("\n".join(errors) + f"\n{where.strip()}")
+        return f"{args.test} is red for the right reason{where}"
     if args.command == "stub-check":
         errors = stub_check(run, args.test)
         if errors:

@@ -4,11 +4,14 @@ INTENT: Be the deterministic mechanism of the proving-tests-with-mutants skill, 
     work, every gate and every state change never depend on the coordinator remembering them.
 OWNS: The CLI (the only entry point); putting this folder and pass 1's scripts folder on
     sys.path; the run-folder layout and `Run`, the only writer of `state.json` and
-    `contract.json`; `init` and its gate (contract shape, stubs now real with unchanged
+    `contract.json`; `init` and its gate (contract shape for both pass-1 schemas, a lean
+    contract's `test_deps` importable at exactly their versions, stubs now real with unchanged
     signatures, pytest and pytest-gremlins 1.15.1 importable, peak memory measured); the phase
-    order and the dispatch of `advance` to each phase's module; `resume` after the builder's fix (one builder return counted
+    order and the dispatch of `advance` to each phase's module; `resume` after the builder's fix
+    (one builder return counted
     per defective test, then the INIT gate again); the exit-gate commands `green-check` and `prove`
-    (`GATES`); the agents' own `check` command for every agent-file kind.
+    (`GATES`, each naming the evidence record it wrote or read), `improve-check` among them; the
+    `--full` flag (`Run.full`); the agents' own `check` command for every agent-file kind.
 INPUTS: The pass-1 `test_contract.json` named at `init`; the project's files; the interpreter
     recorded at `init`.
 OUTPUTS: CLI subcommands (see `main`); exit 0 on success, 1 on a refusal (the reason on stdout),
@@ -16,7 +19,8 @@ OUTPUTS: CLI subcommands (see `main`); exit 0 on success, 1 on a refusal (the re
 INVARIANTS: Pass 2 never writes pass 1's files. A test is green only for the files it was
     measured on. A stub still `raise NotImplementedError`, or with a changed signature, is a code
     defect for the builder, never something this run fixes. `resume` reruns the INIT gate, so a
-    builder's fix is measured before BASELINE selects the tests it made stale.
+    builder's fix is measured before BASELINE selects the tests it made stale. A lean contract
+    without a hypothesis pin, or whose pins do not import at their versions, is refused at INIT.
 EXCLUDES: Running a test (ptm_baseline.py); caps, refusals and the next action (ptm_loop.py);
     the DIAGNOSIS phase, its green-check gate and the BUILDER_CAP block (ptm_diagnosis.py);
     mutants (ptm_gremlins.py); judging a test or a diagnosis (the agents); writing test code
@@ -28,7 +32,7 @@ SOURCE_OF_TRUTH: design §2 phase table, §2.1, §2.2, §2.3 (resume, BUILDER_CA
     (`prove`), §2.7, §3 "Run
     folder"; for the shapes that differ
     from §3 (the baseline checkpoint record, an INIT defect, the added state keys),
-    references/schema.md "Deltas from the approved design" D1-D3.
+    references/schema.md "Deltas from the approved design" D1-D3 and D18 (lean-tests/1).
 """
 
 from __future__ import annotations
@@ -71,7 +75,7 @@ from ptm_diagnosis import (  # noqa: E402
 )
 from ptm_final import advance_final  # noqa: E402
 from ptm_formats import CHECK_KINDS, check_agent_file, check_design  # noqa: E402
-from ptm_improve import advance_improvement, prove, proving_test  # noqa: E402
+from ptm_improve import advance_improvement, improve_check, prove, proving_test  # noqa: E402
 from ptm_loop import DEFECTS, fail, next_action  # noqa: E402
 from ptm_mutation import advance_mutation  # noqa: E402
 from tf_code_checks import (  # noqa: E402
@@ -87,7 +91,7 @@ ROOT = ".proving_tests"
 POINTER = "current"
 STATE = "state.json"
 CONTRACT = "contract.json"
-SCHEMA = "testing-forces/1"
+SCHEMAS = ("testing-forces/1", "lean-tests/1")  # pass 1's and writing-lean-tests' (D18)
 GREMLINS_VERSION = "1.15.1"  # exact: the guard and the cache purge rest on its internals (§5.1)
 RUN_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TEST_FIELDS = ("test_file", "test_name", "stubs", "forces")
@@ -100,6 +104,7 @@ class Run:
         self.folder = folder
         self.state = read_json(folder / STATE)
         self.project = Path(self.state["project"])
+        self.full = False  # `--full`: no evidence record is reused and no selection narrows a run
 
     def save(self) -> None:
         write_json(self.folder / STATE, self.state)
@@ -137,8 +142,14 @@ def find_run(run_arg: str | None) -> Run:
 
 
 def contract_errors(contract: dict) -> list[str]:
-    if contract.get("schema") != SCHEMA:
-        return [f"schema must be {SCHEMA}"]
+    if contract.get("schema") not in SCHEMAS:
+        return [f"schema must be one of {', '.join(SCHEMAS)}"]
+    deps = contract.get("test_deps", {})
+    if not isinstance(deps, dict) or not all(isinstance(v, str) for v in deps.values()):
+        return ["test_deps: a map of package name to its exact version"]
+    if contract["schema"] == SCHEMAS[1] and "hypothesis" not in deps:
+        return ["test_deps: a lean-tests/1 contract pins hypothesis (its properties were proven red "
+                "under that version)"]
     tests = contract.get("tests")
     if not isinstance(tests, list) or not tests:
         return ["tests: the contract lists no test"]
@@ -194,6 +205,28 @@ def require_tools(python: str) -> None:
         raise GateError(f"pytest-gremlins is {done.stdout.strip()}; this skill needs exactly {GREMLINS_VERSION}")
 
 
+DEP_PROBE = ("import importlib, importlib.metadata, json, sys\nfound = {}\n"
+             "for name in sys.argv[1:]:\n    try:\n        importlib.import_module(name)\n"
+             "        found[name] = importlib.metadata.version(name)\n"
+             "    except Exception:\n        found[name] = None\nprint(json.dumps(found))\n")
+
+
+def dependency_errors(python: str, test_deps: dict[str, str]) -> list[str]:
+    """Each `test_deps` package imports in the project's interpreter at exactly its recorded version
+    (D18, P7): a lean contract's properties were proven red under that Hypothesis."""
+    if not test_deps:
+        return []
+    try:
+        done = subprocess.run([python, "-c", DEP_PROBE, *sorted(test_deps)], capture_output=True,
+                              text=True, timeout=120, stdin=subprocess.DEVNULL)
+        found = json.loads(done.stdout) if done.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        found = {}
+    return [f"{name}=={version} is in the contract's test_deps; the interpreter {python} has "
+            f"{found.get(name) or 'none'}" for name, version in sorted(test_deps.items())
+            if found.get(name) != version]
+
+
 def measure_project(run: Run) -> None:
     """One per-test run under ptm_contexts: memory_per_worker = max(MEMORY_FLOOR, 2 x its peak)
     (§4), and the test roots pytest itself resolved (every command passes `--rootdir`)."""
@@ -225,6 +258,8 @@ def cmd_init(args: argparse.Namespace) -> str:
         raise GateError(f"run folder {folder} already exists")
     python = args.python or _default_python(project)
     require_tools(python)
+    if dep_errors := dependency_errors(python, contract.get("test_deps", {})):
+        raise GateError("\n".join(dep_errors))
     folder.mkdir(parents=True)
     write_json(folder / CONTRACT, dict(contract, source_sha256=sha256_file(source), added_tests=[]))
     write_json(folder / STATE, {
@@ -340,6 +375,7 @@ def advance(run: Run) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ptm_run.py")
     parser.add_argument("--run", help="run folder (default: the project's active run)")
+    parser.add_argument("--full", action="store_true", help="reuse no record and select no subset: run everything")
     sub = parser.add_subparsers(dest="command", required=True)
     init = sub.add_parser("init")
     init.add_argument("run_id")
@@ -352,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
     proving.add_argument("item")
     green = sub.add_parser("green-check")
     green.add_argument("test")
+    improving = sub.add_parser("improve-check")
+    improving.add_argument("item")
     check = sub.add_parser("check")
     check.add_argument("kind", choices=CHECK_KINDS)
     check.add_argument("path")
@@ -369,8 +407,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # The exit gates code-commander runs: the check and what passing it means.
-GATES = {"prove": (prove, "the test is green, the code unchanged, and the mutant killed by it in a fresh rerun"),
-         "green-check": (green_check, "green on the real code, no weaker, and the production code is unchanged")}
+GATES = {"prove": (prove, "the test is green, the code unchanged, and the mutant killed by it in a fresh session"),
+         "green-check": (green_check, "green on the real code, no weaker, and the production code is unchanged"),
+         "improve-check": (improve_check, "green on the real code, no weaker, and the production code is unchanged")}
+RECORDS = {"prove": "prove", "green-check": "green", "improve-check": "green"}
+
+
+def _record_name(run: Run, command: str, target: str) -> str:
+    """The record a gate wrote: a test's green record, named by the item's test for improve-check."""
+    return proving_test(run, target)["id"] if command == "improve-check" else target
 
 
 def _dispatch(args: argparse.Namespace) -> str:
@@ -379,6 +424,7 @@ def _dispatch(args: argparse.Namespace) -> str:
     if args.command == "digest":
         return sha256_file(Path(args.path))
     run = find_run(args.run)
+    run.full = args.full
     if args.command == "status":
         s = run.state
         return f"Phase {s['phase']}, item {s.get('item')}, round {s.get('round')}.\n{next_action(run)}"
@@ -390,11 +436,12 @@ def _dispatch(args: argparse.Namespace) -> str:
         return cmd_check(run, args.kind, args.path)
     if args.command in GATES:
         check, done = GATES[args.command]
-        target = args.item if args.command == "prove" else args.test
+        target = args.test if args.command == "green-check" else args.item
         errors = check(run, target)
+        where = f"evidence/{RECORDS[args.command]}/{_record_name(run, args.command, target)}.json"
         if errors:
-            raise GateError("\n".join(errors))
-        return f"{target}: {done}"
+            raise GateError("\n".join(errors) + f"\n(recorded in {where})")
+        return f"{target}: {done} (recorded in {where})"
     block(run, args.reason)
     return f"BLOCKED: {args.reason}"
 

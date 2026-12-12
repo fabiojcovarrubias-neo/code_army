@@ -85,9 +85,9 @@ per designed improvement, each with its exit gate (`green-check`, `prove`). FINA
   IMPROVEMENT's `select` step reruns the INCREMENTAL selection after an accepted test. An
   optional field written as `null` is read as absent. State `final_sessions` lists FINAL's session
   numbers. A MUTATION pass on changed code voids `improvement` and `improvement_items`.
-- **D10. Proving and log checks.** `prove` deletes the item's gremlin from the Gremlins cache before
-  its session, so the proof is always a fresh execution even when an earlier `prove` already ran
-  the same files. A cached row's kill log counts when every node it selected is one of the
+- **D10. Proving and log checks.** A proof is always a fresh execution: its targeted session (D14)
+  runs without the Gremlins cache, and under `--full` `prove` deletes the targets from the cache
+  before the group's full session. A cached row's kill log counts when every node it selected is one of the
   group's nodes (a gremlin's own selection is its covering subset, F17); a fresh row's log must
   have selected exactly the row's `selected_tests` (owner decision C1). Merged classes: pardoned,
   then killed, then invalid, then timeout, then survived.
@@ -117,3 +117,89 @@ per designed improvement, each with its exit gate (`green-check`, `prove`). FINA
   `type(value) is not int` guard of spec rule 6 got no mutation proof and the report did not say so.
 - **D4. A DIAGNOSIS defect's `expected`.** The diagnosis shape has no expected-value field, so
   `expected` repeats the diagnosis's quoted `spec_source`.
+- **D13. Evidence records; only the script runs code.** No agent runs pytest, pytest-gremlins or a
+  copy of the code; each reads what the script recorded. A gate run writes a record under
+  `evidence/` with the digests it was taken on, the selected tests and mutants, the outcome,
+  errors, failure text, workers and seconds, and every later `advance`, `green-check`,
+  `improve-check` or `prove` reads it while its digests still equal the files now:
+  - `evidence/green/T<k>.json` (`green-check` of a FIX phase, `improve-check` of an IMPROVE phase):
+    digests `test_file`, `entry` (the test's contract entry), `deps` (its dependency key), `support`
+    (every non-test `.py` file under the test's folder, which a new import may use), `code`
+    (the production-code digest), `assertions_before`; `outcomes`, `output`, `outcome`.
+  - `evidence/prove/<item>.json`: the green digests plus `mutants` (`mutants.json`) and
+    `group_tests` (every test digest of the proving group); `mutants` (the targets), `kept` (the rows merged), `selected` (its nodes),
+    `session`, `proof`, `outcome`.
+  - A run that could not execute is never recorded. Every run and reuse is a line of
+    `evidence/runs.jsonl` (`kind`, `item`, `ran`, `why`, `seconds`). `ptm_run.py --full <command>`
+    reuses no record and narrows no selection.
+  - A non-green test's entry in `runs/checkpoint-<n>.json` adds `output`, its first failure text
+    (from its own runs; a test that fails only in the suite has its text in the record's
+    `suite_failures[<test id>]` instead),
+    which `diagnose-red` and its audit read instead of running the test.
+  - The exit gate of `IMPROVE-<item>` is `improve-check <item>`: green REPEATS times on the real
+    code, the production code unchanged, a strengthened test keeping its assertions. The one
+    Gremlins proof runs afterwards in `advance` (`prove`). Owner decision 1 (2026-12-08):
+    code-commander accepts the runner's valid record; re-executing its gate checks the record.
+- **D14. The targeted proof session.** pytest-gremlins 1.15.1 cannot select single gremlins (its
+  options select operators, target files and excluded globs only), and a gremlin id is a per-file
+  counter over every operator, so a proof mutates whole target files: the files that hold the
+  item's gremlin and, for a strengthened test, every gremlin it killed before. It selects only the
+  proving test and the targets' covering tests of the last accepted table (the whole group when a
+  covering set is unknown: an out-of-process group, owner decision 2), runs without the Gremlins
+  cache (whose key names test files, not nodes) and in its own store
+  `gremlins/killlog/<group>-targeted`. It keeps the targets' rows and every row the proving test
+  now covers whose earlier covering tests were all selected; `accept` merges only those rows into
+  `mutants.json`, cell by cell, so every merged row is the row a full session would give. Proofs
+  are not batched across items (spec user story 23): IMPROVEMENT keeps one item at a time, so at
+  most one written fix ever waits for its proof; FINAL's one session per group is where every
+  changed row is proven together. A proof records `covers`, every mutated row the proving test ran;
+  before an item opens whose gremlin an accepted proof covered but could not keep, the item is
+  rechecked in one targeted session over its earlier covering tests and the accepted tests.
+- **D15. The affected set.** `depmap.json`, written at every suite checkpoint, holds per test its
+  dependency files with their digests then, the production lines its own execution ran, whether it
+  runs in process, and `production` (every production file's digest then); `snapshots/<sha>` keeps
+  each mapped file's text. A green test whose dependency key changed reruns only when the change
+  can affect it (`ptm_affected.py`): anything in its test file but the other contract tests in it
+  changed (its function, a fixture or helper whatever its name, a module-level line), or its test
+  cannot be found by name;
+  a non-production file it depends on changed; a production function whose lines it ran changed;
+  it runs out of process; or its lines are unmeasured (a test made green by a fix or an accepted
+  improvement, until the next checkpoint). A production change outside every function body (an
+  import, a module-level or class-level statement, a file added or removed) makes every test
+  stale: the map cannot see who reads it (owner decision 2). FINAL's checkpoint reruns only when a
+  test is stale or unmeasured; otherwise it writes `checkpoint-<n>.json` with `"reused": true`.
+  Each classified row stamps `tests_sha`, per covering test a digest of its test file without its
+  sibling tests plus every other file it depends on; FINAL reuses every accepted row whose
+  covering tests' digests are unchanged and that no test newly covers, and reruns the rest in one
+  targeted session per group (D14's rules) over every test that covers them before or now. A
+  group with no row for some mutant (one an accepted test created) gets its full session.
+  `--full` reruns every test and every row in the group's full session.
+- **D16. Concurrent sessions.** MUTATION and FINAL start every pending group's session in one
+  `advance`: every safe group and at most one serial group per wave, launched in group order one
+  second apart. A lone session takes the budget of `workers_for`; in a wave of several, each serial
+  group gets 1 worker and the safe groups share the rest. pytest-gremlins 1.15.1 writes its report
+  and cache under the rootdir, so the run's first group runs in the project and every other group
+  in its own mirror `gremlins/mirror/<group>`, re-copied before each session (version control,
+  run folders, caches, virtual environments and `.env` files excluded). Gremlins hashes a file's
+  absolute path into its gremlin ids, so a mirror's rows are renamed to the project's ids, and a
+  session refuses when that rule does not reproduce Gremlins' own ids or when it mutated files
+  outside its root. The project group is pinned in state `project_group` at the run's first
+  session. No mirror is used, and every group runs in the project one at a time, when the project
+  interpreter's own import path reaches into the project (an editable install, a PYTHONPATH entry):
+  a mirror's tests would import the project's code. One `session_running` marker covers the
+  batch (`group` lists its groups); a finished session is classified even when another in its
+  batch was interrupted, and the next `advance` reruns only the unfinished groups.
+- **D17. The run's account.** Every checkpoint, gate, proof, session and FINAL group writes a line
+  to `evidence/runs.jsonl` with its `phase`. `report.json` adds `runs`: `by_phase` (`tests_run`,
+  `reused`, `sessions`, `seconds`) and `sessions` (each with `phase`, `group`, `session`, `workers`,
+  `tests`, `targets`, `targeted`, `seconds`).
+- **D18. A writing-lean-tests contract.** INIT accepts `schema` `lean-tests/1` beside
+  `testing-forces/1` (P1). Its `test_deps` (`{package: exact version}`) must pin `hypothesis` and
+  must each import in the project's interpreter at that version, or INIT refuses (P7). Its tests
+  carry `risk` and no `expected_kills`, so COMPARISON has nothing to bind. IMPROVEMENT is
+  risk-scoped (P3), failing closed: a survivor is an item unless every covering test is known to be
+  below high (`risk` `medium` or `low`; any other value, none, and pass 2's own added tests count
+  as high) and its coverage is fully known (empty, unknown, or partly unknown after the group merge,
+  `covering_note`, keeps it an item); the others go to `report.json` `out_of_scope_survivors`. On any contract `report.json` adds `tests_without_kills`: the run's
+  tests in no final mutant's `killed_by`, evidence only, never a deletion (P4). Gremlins mirrors
+  never copy `.lean_tests` or `.hypothesis` (P8).
