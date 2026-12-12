@@ -414,7 +414,7 @@ def cmd_gate(run: Run) -> str:
                       f"gate-r{run.state['round']}", run.full)
     if result["errors"]:
         raise GateError("\n".join(result["errors"]))
-    return f"The gate passes: every test is red for the right reason (ran {result['selected']})."
+    return f"The gate passes: every test fails at its stub (ran {result['selected']})."
 
 
 def main(argv: list[str] | None = None) -> int:

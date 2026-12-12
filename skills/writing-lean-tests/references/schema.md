@@ -28,7 +28,7 @@ read it. Design: `writing-lean-tests` design revision 3 with audit 3's findings 
  "rules": [{"id": "R1", "statement": "...", "source": "spec rule 1, quoted", "risk": "high",
             "risk_reason": "...", "budget": 2, "budget_reason": "only when budget is above the tier default"}],
  "seams": [{"name": "billing.split.split_bill", "path": "src/billing/split.py", "symbol": "split_bill",
-            "signature": "def split_bill(total_cents, people)"}],
+            "signature": "def split_bill(total_cents: int, people: int) -> list[int]"}],
  "boundaries": [{"id": "BD1", "rule": "R4", "seam": "billing.split.split_bill",
                  "args": {"total_cents": 10, "people": 0}, "expect": "ValueError"}],
  "open_questions": ["..."]}
@@ -41,7 +41,14 @@ read it. Design: `writing-lean-tests` design revision 3 with audit 3's findings 
   (`Class.method` for a method).
 - A boundary names one rule and one seam; its `args` are keyed by that seam's parameter names
   (each a JSON literal) and supply the values one call takes together.
-- `open_questions` are listed, never resolved.
+- A seam's `signature` keeps the spec's annotations. The return annotation and every stated clause
+  about the output's type or shape join the `statement` of the rule describing the output; when
+  no stated rule describes it, they join the highest-tier rule whose statement concerns that seam (the lowest id on a
+  tie), whose `source` then also cites the signature. This is not a new rule, and not a split. A
+  seam no rule concerns keeps its annotations in its stub signature only, which must fit the
+  spec; no lost clause follows.
+- `open_questions` are listed, never resolved; a question the spec's text or signature answers is
+  not open.
 
 ### Tiers (Q2)
 
@@ -62,7 +69,7 @@ The evaluator raises a tier only with a `risk_reason` the evaluation audit accep
             "anti_gaming": ["generated inputs defeat constants and lookups"], "boundaries": [],
             "test_file": "tests/test_split_properties.py", "test_name": "test_shares_sum_to_total",
             "stubs": [{"path": "src/billing/split.py", "symbol": "split_bill",
-                       "signature": "def split_bill(total_cents, people)"}],
+                       "signature": "def split_bill(total_cents: int, people: int) -> list[int]"}],
             "in_process": true, "resources": [], "isolation": "none", "serial_with": [],
             "tier": "every_change", "fixtures": [], "doubles": []}],
  "icaa_outcome": "VERIFIED_LOCAL", "icaa_open": [], "icaa_audits": 1, "evaluation_defects": [],
@@ -212,8 +219,15 @@ decorates, and the guard checks the settings the run really uses.
 
 Why the profile: derandomized examples make the red check, pass 2's BASELINE and its kill logs
 reproducible; `deadline=None` stops timing flakes under Gremlins load; dropping `explain` avoids
-tracing each failure under coverage contexts. `database=None` does not keep `.hypothesis/` out of
-the project: a failing run still writes `.hypothesis/patches/` and `.hypothesis/constants/`. The
+tracing each failure under coverage contexts. Derandomized draws are reproducible, not stable:
+the seed hashes the test's name, body and signature (decorators and comments stripped), so any
+edit of its name, body or strategies draws other inputs, and no gate can see before the code
+exists which draws a kill needs. A kill of a wrong algorithm, type or shape, cap or early return
+therefore counts only through an explicit example or a table row ("How a cheat's kills count",
+below); the gate runs the lean profile alone (item 6 of the
+2026-12-12 review, decided by an evaluator-auditor pair: no explicit-only gate run).
+`database=None` does not keep `.hypothesis/` out of the project: a failing run still writes
+`.hypothesis/patches/` and `.hypothesis/constants/`. The
 human ignores `.hypothesis/` in the target's `.gitignore`; pass 2 never copies it into a Gremlins
 mirror.
 
@@ -246,17 +260,44 @@ runs the checks concurrently through `run_red_checks` with each projected row's 
 
 ### Severities
 
-- **critical:** a cheat or broken implementation passes every test of a rule (evidence: a code
-  sketch); a rule lost; a test asserting what the spec contradicts.
+- **critical:** a cheat or broken implementation passes every test of a high rule (evidence: a
+  code sketch; how kills count is below); a rule lost; a lost clause of a
+  high rule; a test asserting what the spec contradicts. A **lost clause** is a clause of a
+  rule's statement, its output type or shape included, that none of the rule's own tests
+  asserts, or that the evaluation parks as an open question although the spec's text,
+  signature or annotations answer it.
 - **major:** an invented rule; a vacuous or too-narrow property; properties leaving the output
-  undetermined with no example pin; nondeterminism; a stub signature not fitting the spec;
-  coupling to the implementation; a passing cheat noticed on a medium or low rule; a `presence`
-  boundary binding that does not run the boundary; in `audit-evaluation`, a wrong tier, a missing
-  seam or boundary, a split or merged rule, a wrong boundary literal.
+  undetermined with no example pin; a lost clause of a medium or low rule; nondeterminism; a stub
+  signature not fitting the spec; coupling to the implementation; a passing cheat on a medium or
+  low rule (kills counted as below); a `presence` boundary binding
+  that does not run the boundary; in `audit-evaluation`, a wrong tier, a missing seam or boundary
+  (a meeting of rules the spec decides included), a split or merged rule, a wrong boundary
+  literal.
 - **redundant:** a test, row or property proving nothing beyond the tests in `covered_by`, or
-  assertions or anti-gaming beyond its rule. Holds the loop like major (Q3); the author cuts,
-  merges or disputes it, and coverage never lets a cut drop a rule's last test or a boundary.
+  assertions or anti-gaming beyond its rule, shown by the plausible wrong implementations the
+  auditor tried, each failing a `covered_by` row (a kill counted as "How a cheat's kills count"
+  says); a row that alone fails one of them is not redundant. Holds the loop like major (Q3); the
+  author cuts, merges or disputes it, and coverage never lets a cut drop a rule's last test or a
+  boundary.
 - **minor:** never holds the loop.
+
+**How a cheat's kills count.** Against a constant, a lookup of the example rows or a special case
+on test inputs, a property's generated draws count: they defeat those under any seed. Against every
+other plausible wrong implementation (a wrong algorithm; the right values in the wrong type or
+shape; an answer capped or changed beyond the largest tested input; an early return that skips a
+rejection) only explicit examples and table rows count, since generated draws change with any edit
+of the test (above, "Why the profile") and nothing records which ran. A wrong branch is plausible
+when it is keyed on a value or condition the spec, the signature or a natural algorithm names (a
+spec special case, a type, `None` or a falsy value, zero or one, a size or overflow limit), and
+arbitrary when keyed on an in-domain value nothing names; an arbitrary branch off the test inputs
+is neither a cheat nor a broken implementation, and an answer changed beyond the largest tested
+input counts only at such a named limit. A branch keyed on a named value is plausible even when a
+test input has that value; "a special case on test inputs" means a branch on an arbitrary test
+input. The same test of plausibility decides redundancy. Why: no finite set of rows kills every
+arbitrary branch, so without this line no tests audit could close (2026-12-12 review fixes). A
+cheat is judged as one kind, never stacked: one that combines a lookup or special case on test
+inputs with another wrong implementation is judged as that other implementation alone, as if the
+lookup were absent.
 
 ## `test_contract.json` (DONE only)
 

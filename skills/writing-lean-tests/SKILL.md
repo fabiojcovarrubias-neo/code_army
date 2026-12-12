@@ -3,7 +3,8 @@ name: writing-lean-tests
 description: >
   Use when a component's tests must be written before its production code exists, quickly: spec
   rules tagged by risk, property tests and parametrised tables written against signature-only
-  stubs through master-coder-ICAA, every test proven red for the right reason by a script, and one
+  stubs through master-coder-ICAA, every test shown by a script to reach its stub and fail there
+  (which proves the call, not the assertions), and one
   batched audit that can add or cut tests; output is a contract proving-tests-with-mutants
   accepts. Use for "write the tests first", "write the tests before the code", "write lean
   tests", "lean pass 1", or "tests first for this spec, fast".
