@@ -11,7 +11,7 @@ OUTPUTS: Record files and log lines; a valid record or None.
 INVARIANTS: A record counts only while every digest it names equals the digest now; a write
     replaces the whole file or nothing; log lines from concurrent threads never interleave.
 EXCLUDES: What a record holds and which digests key it (each pass's runner: tf_tests_phase.py,
-    proving-tests-with-mutants' ptm_evidence.py); running code; judging a result.
+    execute-testing-forces' ptm_evidence.py); running code; judging a result.
 DEPENDS_ON: the standard library only.
 SOURCE_OF_TRUTH: SPEC-parallel-by-default rev 2, "Implementation Decisions": "Evidence
     records", "One runner of code per pass"; user stories 4, 9, 29 and 37.

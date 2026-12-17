@@ -168,7 +168,7 @@ def run_pytest_node(python: str, project: Path, node: str, junit_path: Path, tim
                     extra: tuple[str, ...] = (), env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One pytest node in its own interpreter, reported to `junit_path`; raises TimeoutExpired.
 
-    Why public: the mutation-testing pass (proving-tests-with-mutants) runs each test the same way,
+    Why public: the mutation-testing pass (execute-testing-forces) runs each test the same way,
     with its own plugins in `extra` and `env`.
     """
     command = pytest_node_command(python, node, junit_path, extra)

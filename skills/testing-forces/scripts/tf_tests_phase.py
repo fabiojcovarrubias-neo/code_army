@@ -9,7 +9,10 @@ OWNS: STUBS acceptance; the red-check evidence record of each test (`evidence/re
     check and audit round; the fix round (CHECK_CAP) that re-renders cc_contract.md; the
     final gate that re-checks every stub and every test before DONE, rerunning only the tests whose
     record is stale (`evidence/final-gate.json`); and the schedule of the final
-    gate's red checks, concurrent where the tests' FORCES PARALLEL determinations allow it.
+    gate's red checks, concurrent where the tests' FORCES PARALLEL determinations allow it, on as many
+    workers as CPUs, tests and free memory allow (`red_workers`, `size_workers`, `available_memory`);
+    where the platform cannot measure free memory, from CPUs and tests alone, with a printed notice
+    and `memory_measured` false in `evidence/final-gate.json`.
 INPUTS: A run (tf_run.Run) in phase TESTS, the project's stub and test files, and the check and
     audit files of the current round.
 OUTPUTS: Next-action text, including a hand-over to the checker or its auditor; GateError on a
@@ -27,16 +30,19 @@ EXCLUDES: The stub and red checks themselves (tf_code_checks.py), each its own p
     the author-auditor phases and merge (tf_run.py); atomic writes and the run log (tf_evidence.py).
     `advance`'s red check of the current test stays one run.
 DEPENDS_ON: tf_loop.py, tf_cc_contract.py, tf_code_checks.py, tf_evidence.py, tf_formats.py.
-SOURCE_OF_TRUTH: the skill's SKILL.md TESTS row and "Run" step 3; references/schema.md
+SOURCE_OF_TRUTH: ISSUES C5 (worker sizing, the user's ruling of 2026-12-14; unmeasurable memory: the
+    coordinator's ruling on WP-base review_1 m1); the skill's SKILL.md TESTS row and "Run" step 3; references/schema.md
     "The red check" and the `PARALLEL` row of "Forces"; SPEC-parallel-by-default rev 2, "Pass 1
     TESTS changes" (owner decision 1: code-commander's gate reads the valid record).
 """
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
+import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -71,11 +77,11 @@ if TYPE_CHECKING:
     from tf_run import Run
 
 CHECK_CAP = 3  # check-and-fix rounds per test
-# Each red check is a whole pytest interpreter that may run for up to RED_TIMEOUT. More than 8 at
-# once mostly adds memory and scheduler contention on a workstation that also runs the agent
-# session, and contention that pushes a run past its timeout turns a correct test into a false
-# gate failure.
-MAX_RED_WORKERS = 8
+# Memory one red check's pytest interpreter may need: twice the largest pytest process sampled in a
+# 4-worker session (execute-testing-forces F23, its MEMORY_FLOOR); pass 1 measures no test's memory.
+RED_CHECK_MEMORY = 200 * 2**20
+# Printed, and recorded as `memory_measured` false, when workers are sized without free memory.
+MEMORY_UNMEASURED = "free memory cannot be measured on this platform; workers are sized from CPUs alone"
 
 
 def _advance_tests(run: Run) -> str:
@@ -159,7 +165,7 @@ def _write_gate_evidence(run: Run, stale: list[dict], reused: dict[str, dict], w
         log_run(run.folder, kind="red-check", item=test_id, ran=False, why="final gate: record valid")
     write_json_atomic(evidence_path(run.folder, "final-gate.json"), {
         "selected": [t["id"] for t in stale], "reused": list(reused), "workers": workers,
-        "seconds": round(seconds, 3), "full": run.full})
+        "memory_measured": available_memory() is not None, "seconds": round(seconds, 3), "full": run.full})
 
 
 # ---------------------------------------------------------------- red-check evidence
@@ -249,9 +255,40 @@ def _run_and_record(run: Run, test_id: str) -> list[str]:
     return result
 
 
+def available_memory() -> int | None:
+    """Free physical memory in bytes, as the system reports it now; None on a platform that defines no
+    measure of it (macOS has no `SC_AVPHYS_PAGES`: `os.sysconf` raises ValueError for the name)."""
+    if sys.platform == "win32":
+        class Status(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                                  "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                                  "ullAvailExtendedVirtual")]
+        status = Status()
+        status.dwLength = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            raise OSError("GlobalMemoryStatusEx failed")
+        return status.ullAvailPhys
+    try:
+        pages = os.sysconf("SC_AVPHYS_PAGES")
+    except ValueError:  # the name is not defined here; any other error stays loud
+        return None
+    return pages * os.sysconf("SC_PAGE_SIZE")
+
+
+def size_workers(jobs: int, memory_per_worker: int, free_memory: int | None) -> int:
+    """W = max(1, min(CPUs, jobs, free memory // memory per worker)), no fixed ceiling (the user's ruling
+    of 2026-12-14, ISSUES C5); from CPUs and jobs alone, with MEMORY_UNMEASURED printed, when
+    `free_memory` is None."""
+    if free_memory is None:
+        print(f"Notice: {MEMORY_UNMEASURED}.", flush=True)
+        return max(1, min(os.cpu_count() or 1, jobs))
+    return max(1, min(os.cpu_count() or 1, jobs, free_memory // memory_per_worker))
+
+
 def red_workers(test_count: int) -> int:
-    """One worker per CPU, at most MAX_RED_WORKERS and one per test, never fewer than one."""
-    return max(1, min(os.cpu_count() or 1, MAX_RED_WORKERS, test_count))
+    """One worker per CPU and per test, fewer when free memory holds fewer red checks (size_workers)."""
+    return size_workers(test_count, RED_CHECK_MEMORY, available_memory())
 
 
 def _parallel_of(test: dict) -> dict | None:

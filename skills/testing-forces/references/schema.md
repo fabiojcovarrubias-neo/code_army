@@ -234,11 +234,13 @@ included, so code-commander's focused verification and completion audit re-execu
 without a second run. A run that could not execute (a timeout, no report) is never recorded.
 Every run and every reuse is a line of `evidence/runs.jsonl` (`kind`, `item`, `ran`, `why`), and
 the final gate writes `evidence/final-gate.json` (`selected`: the tests it ran, `reused`,
-`workers`, `seconds`). `tf_run.py --full <command>` reuses no record.
+`workers`, `memory_measured`, `seconds`). `tf_run.py --full <command>` reuses no record.
 
 The final gate runs the stub check first, then the stale tests' red checks concurrently, each still its own
-pytest subprocess with its own report file and timeout, on one worker per CPU up to
-`MAX_RED_WORKERS` (`tf_tests_phase.py`). It reads
+pytest subprocess with its own report file and timeout, on one worker per CPU, fewer when
+available memory is below 200 MiB per worker (`red_workers`, `tf_tests_phase.py`). Where the platform
+cannot measure free memory (macOS), the workers follow the CPUs alone: the gate prints a notice and
+records `memory_measured` false. It reads
 each test's `forces.parallel`:
 - two tests where either lists the other in `serial_with` never run at the same time;
 - a test with isolation `none` and a non-empty `resources` runs alone: nothing keeps what it

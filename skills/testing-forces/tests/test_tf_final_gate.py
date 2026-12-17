@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -153,14 +154,63 @@ def test_the_gate_reports_in_contract_order_whatever_order_runs_finish(project, 
     assert blocked.index("T1: broken") < blocked.index("T2: broken") < blocked.index("T3: broken")
 
 
-@pytest.mark.parametrize("cpus, tests, workers", [
-    (64, 100, "the cap"),
-    (None, 100, 1),
-    (2, 100, 2),
-    (64, 3, 3),
-    (64, 0, 1),
+AMPLE = 2**40  # 1 TiB free: memory allows any worker count these rows ask for
+RED_CHECK = 200 * 2**20
+
+
+# Replaces test_the_worker_count_follows_the_cpu_count_up_to_the_cap: the user's ruling of
+# 2026-12-14 (ISSUES C5) sizes workers from CPU and memory only, with no fixed ceiling.
+@pytest.mark.parametrize("cpus, tests, memory, workers", [
+    (64, 100, AMPLE, 64),
+    (64, 100, 5 * RED_CHECK, 5),
+    (None, 100, AMPLE, 1),
+    (2, 100, AMPLE, 2),
+    (64, 3, AMPLE, 3),
+    (64, 0, AMPLE, 1),
+    (64, 100, 0, 1),
 ])
-def test_the_worker_count_follows_the_cpu_count_up_to_the_cap(monkeypatch, cpus, tests, workers):
+def test_the_worker_count_follows_the_cpu_count_and_memory(monkeypatch, cpus, tests, memory, workers):
     monkeypatch.setattr(tf_tests_phase.os, "cpu_count", lambda: cpus)
-    expected = tf_tests_phase.MAX_RED_WORKERS if workers == "the cap" else workers
-    assert tf_tests_phase.red_workers(tests) == expected
+    monkeypatch.setattr(tf_tests_phase, "available_memory", lambda: memory)
+    assert tf_tests_phase.red_workers(tests) == workers
+
+
+def unmeasurable_memory(monkeypatch, error: type[Exception] = ValueError) -> None:
+    """A POSIX platform without `SC_AVPHYS_PAGES` (macOS): `os.sysconf` rejects the name, as CPython
+    does with ValueError for a name the platform does not define."""
+    def sysconf(name: str) -> int:
+        if name == "SC_AVPHYS_PAGES":
+            raise error("unrecognized configuration name")
+        return 4096
+
+    monkeypatch.setattr(tf_tests_phase, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(tf_tests_phase.os, "sysconf", sysconf, raising=False)
+
+
+def test_unmeasurable_memory_sizes_the_workers_from_cpus_alone_with_a_notice(monkeypatch, capsys):
+    unmeasurable_memory(monkeypatch)
+    monkeypatch.setattr(tf_tests_phase.os, "cpu_count", lambda: 6)
+    assert tf_tests_phase.available_memory() is None
+    capsys.readouterr()
+    assert tf_tests_phase.red_workers(100) == 6
+    assert tf_tests_phase.MEMORY_UNMEASURED in capsys.readouterr().out
+    assert tf_tests_phase.red_workers(2) == 2
+
+
+def test_another_failure_to_read_memory_is_not_taken_for_an_unmeasurable_platform(monkeypatch):
+    unmeasurable_memory(monkeypatch, error=OSError)
+    with pytest.raises(OSError):
+        tf_tests_phase.red_workers(4)
+
+
+@pytest.mark.parametrize("measurable", [True, False])
+def test_the_final_gate_records_whether_memory_was_measured(project, run_folder, monkeypatch, measurable):
+    run = contract_run(run_folder, {t: {} for t in ("T1", "T2")})
+    write_stub(project, "def total(lines):\n    raise NotImplementedError\n")
+    monkeypatch.setattr(tf_tests_phase, "stub_check", lambda gate_run, only=None: [])
+    monkeypatch.setattr(tf_tests_phase, "red_check", lambda gate_run, test_id: [])
+    if not measurable:
+        unmeasurable_memory(monkeypatch)
+    tf_tests_phase._final_gate(run)
+    gate = json.loads((run_folder / "evidence" / "final-gate.json").read_text(encoding="utf-8"))
+    assert gate["memory_measured"] is measurable
