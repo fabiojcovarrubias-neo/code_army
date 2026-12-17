@@ -308,3 +308,35 @@ def test_dispatcher_refuses_to_run_without_isolation(project: Path) -> None:
     result = subprocess.run([sys.executable, str(HOOKS / "global_hooks.py"), "code-commander"],
                             input="{}", capture_output=True, text=True, check=False)
     assert result.returncode == 2 and "-I" in result.stderr
+
+
+def test_an_interpreter_too_old_for_the_testing_forces_scripts_is_warned_about(monkeypatch) -> None:
+    module = load_install_module()
+    monkeypatch.setattr(module, "interpreter_version", lambda python: (3, 11))
+    warning = module.script_python_warning("py-old")
+    assert warning and "py-old" in warning and "3.11" in warning and "3.12" in warning
+    assert all(skill in warning for skill in module.SCRIPT_SKILLS)
+    assert "The hooks still work" in warning
+    for version, found, fail in ((None, "could not be run", "may fail"), ((3, 9), "3.9", "will fail")):
+        monkeypatch.setattr(module, "interpreter_version", lambda python, v=version: v)
+        warning = module.script_python_warning("py-bad")
+        assert found in warning and "still work" not in warning and fail in warning
+    monkeypatch.setattr(module, "interpreter_version", lambda python: (3, 12))
+    assert module.script_python_warning("py-new") is None
+
+
+def test_the_running_interpreter_reports_its_version(project: Path) -> None:
+    module = load_install_module()
+    assert module.interpreter_version(sys.executable) == sys.version_info[:2]
+    assert module.interpreter_version(str(project / "no-such-python.exe")) is None
+
+
+def test_old_copies_of_renamed_skills_are_reported_and_kept(project: Path) -> None:
+    old = project / ".claude" / "skills" / "writing-lean-tests"
+    old.mkdir(parents=True)
+    (old / "SKILL.md").write_text("old", encoding="utf-8")
+    result = install("--project", str(project))
+    assert result.returncode == 0, result.stderr
+    assert "writing-lean-tests" in result.stderr and "deploy-testing-forces" in result.stderr
+    assert "proving-tests-with-mutants" not in result.stderr
+    assert (old / "SKILL.md").read_text(encoding="utf-8") == "old"

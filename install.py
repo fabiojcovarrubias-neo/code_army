@@ -9,13 +9,15 @@ INTENT: Give anyone who clones code_army one standard-library command that copie
     paths the copies need, and shows the settings hooks block that wires the gates.
 OWNS: The install plan (which file goes where), placeholder substitution in installed `.md`
     files, the refusal to overwrite a file that differs, the check that every planned file landed,
-    the hooks block, and its merge into the target settings file when asked.
+    the hooks block, and its merge into the target settings file when asked. The warnings that the
+    hooks interpreter cannot run or is too old for the hooks or for the testing-forces skills'
+    scripts, which run with it, and that the target still holds an old copy of a renamed skill.
 INPUTS: This repository's `skills/`, `agents/` and `hooks/`; the command-line flags.
 OUTPUTS: Files under the target `.claude` folder; the hooks block on stdout; with
     --write-settings, the merged settings file plus a timestamped backup of the old one. The
     settings file is `~/.claude/settings.json` for a user install and
     `<DIR>/.claude/settings.local.json` (per machine, not committed) for a project install.
-    Exit 0 on success; 1 when a differing file blocks the install, a planned file is missing or
+    Warnings go to stderr and never change the exit code. Exit 0 on success; 1 when a differing file blocks the install, a planned file is missing or
     different after the copy, or settings cannot be merged.
 INVARIANTS: Nothing is written when any target file differs and --force is absent, and nothing
     at all with --dry-run. Settings are written only with --write-settings, after a backup.
@@ -34,6 +36,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -41,6 +44,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 MIN_PYTHON = (3, 10)
+# The skills whose scripts run with the hooks interpreter, and the Python they were verified on.
+SCRIPT_SKILLS = ("testing-forces", "deploy-testing-forces", "execute-testing-forces")
+SCRIPT_PYTHON = (3, 12)
+VERSION_PROBE_SECONDS = 30
+# Former skill names -> current names; install.py never deletes, so an old copy can linger.
+RENAMED_SKILLS = {"writing-lean-tests": "deploy-testing-forces",
+                  "proving-tests-with-mutants": "execute-testing-forces"}
 SKIPPED_NAMES = frozenset(
     {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv", "venv", ".git"}
 )
@@ -318,6 +328,55 @@ def interpreter(requested: str) -> str:
     raise InstallError(f"--python {requested} is neither a file nor a command on PATH")
 
 
+def interpreter_version(python: str) -> tuple[int, int] | None:
+    """Return the interpreter's (major, minor) version, or None when it cannot be run."""
+    probe = [python, "-I", "-c", "import sys; print(*sys.version_info[:2])"]
+    try:
+        result = subprocess.run(probe, capture_output=True, text=True, errors="replace",
+                                check=False, timeout=VERSION_PROBE_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    parts = result.stdout.split()
+    if result.returncode != 0 or len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return None
+    return int(parts[0]), int(parts[1])
+
+
+def script_python_warning(python: str) -> str | None:
+    """Return the warning for an interpreter the testing-forces scripts cannot rely on, else None."""
+    version = interpreter_version(python)
+    if version is not None and version >= SCRIPT_PYTHON:
+        return None
+    found = "could not be run" if version is None else f"is Python {version[0]}.{version[1]}"
+    needed = f"{SCRIPT_PYTHON[0]}.{SCRIPT_PYTHON[1]}"
+    return (f"warning: the interpreter {python} {found}; {', '.join(SCRIPT_SKILLS)} run their "
+            f"scripts with it and need Python {needed} or later. {hooks_scope(version)} "
+            f"Re-run with --python <a Python {needed}+ interpreter>.")
+
+
+def hooks_scope(version: tuple[int, int] | None) -> str:
+    """Return the sentence saying whether the hooks still run with an interpreter of this version."""
+    if version is None:
+        return "The hooks run with it too, so they may fail as well."
+    if version < MIN_PYTHON:
+        return "The hooks run with it too, so they will fail as well."
+    return "The hooks still work with it."
+
+
+def renamed_skill_warnings(claude_dir: Path) -> list[str]:
+    """Return one warning per old copy of a renamed skill that is still in the target folder."""
+    return [f"warning: {posix(claude_dir / 'skills' / old)} is an old copy of {new} under its "
+            f"former name; remove that folder (install.py never deletes files)"
+            for old, new in RENAMED_SKILLS.items()
+            if long_path(claude_dir / "skills" / old).is_dir()]
+
+
+def print_warnings(python: str, claude_dir: Path) -> None:
+    """Print the interpreter and renamed-skill warnings to stderr; they never stop the install."""
+    for warning in filter(None, [script_python_warning(python), *renamed_skill_warnings(claude_dir)]):
+        print(warning, file=sys.stderr)
+
+
 def check_environment() -> None:
     if sys.version_info < MIN_PYTHON:
         raise InstallError(f"Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+ is required")
@@ -331,6 +390,7 @@ def run(args: argparse.Namespace) -> int:
     project = args.project is not None
     claude_dir = target_dir(args)
     values = placeholders(claude_dir, python, project)
+    print_warnings(python, claude_dir)
     placements = plan(claude_dir, values)
     print(f"code_army -> {posix(claude_dir)}" + (" (dry run)" if args.dry_run else ""))
     counts = report(placements, claude_dir)
