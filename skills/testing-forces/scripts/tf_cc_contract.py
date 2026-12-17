@@ -6,7 +6,8 @@ OWNS: The text of cc_contract.md: its scope rules (including that a T gate recor
     red-check result and that no agent runs pytest or another phase's gate), the STUBS phase, one
     phase per test with its
     plan, stubs, expected kills (or the design's no_kill_reason in their place) and the review
-    findings of a fix round, and each exit gate.
+    findings of a fix round, and each exit gate; `gate_command`, the exit-gate command text that
+    execute-testing-forces' ptm_cc_contract.py also uses.
 INPUTS: A run (tf_run.Run): its accepted contract and the fix findings in its state.
 OUTPUTS: `<run folder>/cc_contract.md`, rewritten whole.
 INVARIANTS: Every exit gate names tf_run.py, the only entry point, with this run's folder; a stub
@@ -19,6 +20,8 @@ SOURCE_OF_TRUTH: the skill's SKILL.md "Run" step 2 and 3.
 
 from __future__ import annotations
 
+import shlex
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,10 +34,21 @@ if TYPE_CHECKING:
 ENTRY_POINT = Path(__file__).resolve().with_name("tf_run.py")
 
 
+def gate_command(entry_point: Path, folder: Path) -> str:
+    """Return the command an exit gate runs: `entry_point --run folder`, under this interpreter.
+
+    Why: code-commander re-executes the gate on the user's machine, so it names the interpreter
+    running this script, which the skill was started with, not a versioned command name that
+    may not exist there. A part holding a space or another shell character is quoted, so it stays
+    one argument; plain paths are left as they are.
+    """
+    parts = [Path(sys.executable).as_posix(), "-I", entry_point.as_posix(), "--run", folder.as_posix()]
+    return " ".join(shlex.quote(part) for part in parts)
+
+
 def render_cc_contract(run: Run) -> None:
     contract = run.contract
-    script = ENTRY_POINT.as_posix()
-    gate = f"python3.12 -I {script} --run {run.folder.as_posix()}"
+    gate = gate_command(ENTRY_POINT, run.folder)
     stubs = {(s["path"], s["symbol"]): s["signature"] for t in contract["tests"] for s in t.get("stubs", [])}
     lines = [
         f"# Test-writing contract: {contract['component']['name']}",

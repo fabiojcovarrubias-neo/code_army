@@ -16,7 +16,7 @@ INVARIANTS: Every exit gate names ptm_run.py, the only entry point, with this ru
 EXCLUDES: When the contract is rendered and the gates themselves (ptm_run.py, ptm_diagnosis.py
     `green_check`, ptm_improve.py `prove`);
     pass 1's tf_cc_contract.py, whose text demands `raise NotImplementedError` stubs.
-DEPENDS_ON: tf_loop.py (read_json) of the testing-forces skill.
+DEPENDS_ON: tf_loop.py (read_json) and tf_cc_contract.py (gate_command) of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2.3 "Verdict TEST_DEFECT, fixable within the contract", §2.6 step 3,
     ruling 5 and 6.
 """
@@ -26,6 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from tf_cc_contract import gate_command
 from tf_loop import read_json
 
 if TYPE_CHECKING:
@@ -60,7 +61,7 @@ def cc_command(run: Run, phase: str) -> str:
 
 
 def gate(run: Run) -> str:
-    return f"python3.12 -I {ENTRY_POINT.as_posix()} --run {run.folder.as_posix()}"
+    return gate_command(ENTRY_POINT, run.folder)
 
 
 def _fix_phase(run: Run, test_id: str, fix: dict) -> list[str]:

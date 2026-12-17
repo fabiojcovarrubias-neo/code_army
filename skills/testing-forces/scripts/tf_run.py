@@ -37,7 +37,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Why: the skill runs this file as `python3.12 -I tf_run.py`, and -I (which implies -P) leaves the
+# Why: the skill runs this file as `<python> -I tf_run.py`, and -I (which implies -P) leaves the
 # script's own folder off sys.path, so its sibling modules are found only through this entry.
 _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:

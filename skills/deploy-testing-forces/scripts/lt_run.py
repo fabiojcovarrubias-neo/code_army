@@ -38,7 +38,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-# Why: the skill runs this file as `python3.12 -I lt_run.py`; -I leaves the script's folder off
+# Why: the skill runs this file as `<python> -I lt_run.py`; -I leaves the script's folder off
 # sys.path, and testing-forces' modules import each other by bare name from their own folder.
 _SCRIPTS = Path(__file__).resolve().parent
 PASS1_SCRIPTS = _SCRIPTS.parents[1] / "testing-forces" / "scripts"

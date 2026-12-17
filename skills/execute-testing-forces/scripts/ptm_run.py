@@ -51,7 +51,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-# Why: the skill runs this file as `python3.12 -I ptm_run.py`; -I leaves the script's folder off
+# Why: the skill runs this file as `<python> -I ptm_run.py`; -I leaves the script's folder off
 # sys.path, and pass 1's modules import each other by bare name from their own folder.
 _SCRIPTS = Path(__file__).resolve().parent
 PASS1_SCRIPTS = _SCRIPTS.parents[1] / "testing-forces" / "scripts"
