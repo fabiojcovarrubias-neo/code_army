@@ -69,6 +69,10 @@ testing-forces' author, are copied from mattpocock/skills and keep their MIT lic
 - Claude Code with the Skill, Agent and SendMessage tools.
 - git, and Python 3.10 or later for `install.py` and the hooks (standard library only).
 - select-algorithm's tool: Python 3.12 with `pyarrow`, `duckdb` and `pytest` (pinned in its `requirements.txt`).
+- testing-forces, deploy-testing-forces and execute-testing-forces: Python 3.12 or later as the
+  install interpreter (`--python`), because their scripts run with it (standard library only). The
+  project whose tests they write needs its own interpreter with `pytest`; see "Using the
+  testing-forces skills" for what each skill adds.
 - Optional: `ruff`, for the lint report of the optional master-coder gate; `pytest`, to run the tests.
 
 ## Get the repository
@@ -99,7 +103,9 @@ python install.py --write-settings   # install into ~/.claude and wire the hooks
   hand. With it, the block is merged into the target `settings.json` after a timestamped backup;
   earlier code_army entries are replaced and everything else is kept.
 - `--with-master-coder-gate` also wires the optional master-coder gate (see Hooks).
-- `--python PATH` sets the interpreter the hooks run with (default: the one running `install.py`).
+- `--python PATH` sets the interpreter the hooks and the testing-forces scripts run with (default:
+  the one running `install.py`). The installer warns when it is older than Python 3.12, which those
+  scripts need; the hooks themselves still work with Python 3.10 or 3.11.
 - The installer refuses to overwrite a file that differs from the repository's. After you update the
   clone, re-run with `--force`; replaced files are kept under `code_army/backup-<time>/`.
 
@@ -107,7 +113,9 @@ Restart Claude Code after installing. code_army installs by copying, not as a pl
 hooks and skills match skill and agent names exactly and plugins prefix them.
 
 What lands in the target folder: `skills/<name>/`, `agents/<name>.md` and `code_army/hooks/`. The
-installer fills the hook and interpreter paths into the installed agent files.
+installer fills the hook and interpreter paths into the installed skill and agent files. There is
+no separate manifest: every folder under `skills/`, every `agents/*.md` and `hooks/` (without its
+tests and caches) is installed.
 
 ## Using the skills
 
@@ -159,6 +167,18 @@ installer fills the hook and interpreter paths into the installed agent files.
   each run in `<project>/.proving_tests/<run-id>/`, never changes production code (a code defect goes back
   to you as `defects.json`), and needs no hook of its own. Some of its steps run the whole suite or a
   Gremlins session and can take minutes; the skill runs them in the background.
+- **Using the testing-forces skills, step by step**: install code_army with a Python 3.12+
+  `--python` and restart Claude Code. In the project to test, create its interpreter, for example
+  `python -m venv .venv`, and install what the skill you use needs:
+  - testing-forces: `pytest`;
+  - deploy-testing-forces: `pytest` and `hypothesis`, and pin it exactly in `pyproject.toml`, for
+    example under `[project.optional-dependencies]` `dev = ["hypothesis==6.140.0"]`;
+  - execute-testing-forces: `pytest`, `coverage` and `pytest-gremlins==1.15.1`.
+
+  The skills pick the project's `.venv` up on their own; pass `--python <path>` at `init` for
+  another interpreter. Then ask Claude, for example, "use testing-forces on `src/split_bill_spec.md`"
+  or "deploy-testing-forces on `<spec>`", and later "execute-testing-forces on
+  `.lean_tests/<run-id>/test_contract.json`" once the code exists.
 - **code-commander**: run it inside a git repository. At start it checks that its skills, agents and
   hooks are installed and stops with instructions if not. It keeps its run state in
   `.code_commander/`, which it git-ignores.
@@ -195,7 +215,8 @@ outside a git checkout.
 - **Not a plugin.** Install with `install.py`.
 - **Renamed skills.** writing-lean-tests is now deploy-testing-forces and proving-tests-with-mutants is
   now execute-testing-forces. `install.py` never deletes files, so after upgrading remove the old
-  `skills/writing-lean-tests` and `skills/proving-tests-with-mutants` folders from your Claude folder.
+  `skills/writing-lean-tests` and `skills/proving-tests-with-mutants` folders from your Claude folder;
+  `install.py` names any it finds.
   Run folders keep their names (`.lean_tests/`, `.proving_tests/`).
 - **Windows path length.** See "Get the repository" and select-algorithm above.
 - **Older Claude Code versions** that name the subagent tool `Task` instead of `Agent` are not supported.
