@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import tf_formats  # noqa: E402
 import tf_run  # noqa: E402
+from test_tf_cc_contract import rendered_with_spaced_entry_point  # noqa: E402
 
 
 # ---------------------------------------------------------------- helpers
@@ -657,10 +658,9 @@ def test_the_cc_contract_names_no_mutants_for_a_test_without_kills(run_folder):
     assert "## Phase T1" in cc and "must kill these mutants" not in cc
 
 
-def test_the_cc_contract_gates_call_tf_run_and_list_the_kills(run_folder):
-    to_tests_phase(run_folder)
-    cc = (run_folder / "cc_contract.md").read_text(encoding="utf-8")
-    assert "/scripts/tf_run.py --run " in cc and "must kill these mutants" in cc
+def test_the_cc_contract_gates_call_tf_run_and_list_the_kills(run_folder, tmp_path, monkeypatch):
+    cc = rendered_with_spaced_entry_point(run_folder, tmp_path, monkeypatch, to_tests_phase)
+    assert "must kill these mutants" in cc
 
 
 def test_the_schema_forces_example_is_a_valid_fragment():
