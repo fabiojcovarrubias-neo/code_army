@@ -203,7 +203,7 @@ python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
 python -m pytest skills/use-code-army/tests -p no:cacheprovider
 python -m pytest skills/testing-forces/tests -p no:cacheprovider
 <python with hypothesis> -m pytest skills/deploy-testing-forces/tests -p no:cacheprovider
-<python with pytest-gremlins 1.15.1 and coverage> -m pytest skills/execute-testing-forces/tests -p no:cacheprovider
+<python with pytest-gremlins 1.15.1, coverage, pytest-randomly 5.0.0 and pytest-timeout 2.4.0> -m pytest skills/execute-testing-forces/tests -p no:cacheprovider
 cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
 ```
 
