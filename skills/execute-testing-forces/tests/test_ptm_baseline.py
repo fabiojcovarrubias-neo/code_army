@@ -188,7 +188,7 @@ def test_per_test_runs_record_each_tests_slowest_plain_run(tmp_path, monkeypatch
 
     project, contract = project_with(tmp_path, {}, [ADULT, TOTAL], monkeypatch)
     init(project, contract)
-    real, lock, durations = ptm_baseline.run_pytest_node, threading.Lock(), []
+    real, lock, durations, arrivals = ptm_baseline.run_pytest_node, threading.Lock(), [], []
 
     def second_copy_of_t1_is_slow(python, root, node, *args, **kwargs):
         """T1 is state-free, so its copies may overlap (ISSUES C3); arrivals are counted under the lock, so
@@ -196,8 +196,9 @@ def test_per_test_runs_record_each_tests_slowest_plain_run(tmp_path, monkeypatch
         if not node.endswith("::test_adult"):
             return real(python, root, node, *args, **kwargs)
         started = time.monotonic()
-        with lock:
-            arrival = len(durations) + 1
+        with lock:  # counted as a call starts, not ends: copies that overlap must not both be first
+            arrivals.append(started)
+            arrival = len(arrivals)
         if arrival == 2:
             time.sleep(2)
         done = real(python, root, node, *args, **kwargs)
