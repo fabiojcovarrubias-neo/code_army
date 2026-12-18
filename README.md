@@ -218,6 +218,15 @@ outside a git checkout.
   `skills/writing-lean-tests` and `skills/proving-tests-with-mutants` folders from your Claude folder;
   `install.py` names any it finds.
   Run folders keep their names (`.lean_tests/`, `.proving_tests/`).
+- **Relative `--python` at `init`.** testing-forces and deploy-testing-forces record a relative
+  `--python` exactly as typed, so a later command run from another folder no longer finds the
+  interpreter. Pass an absolute path, or a bare name found on `PATH` (such as
+  `python`), or leave `--python` out so the project's `.venv` is picked up. execute-testing-forces
+  already resolves a relative path. A fix for the other two is pending.
+- **No `permitted_by_spec` verdict yet.** execute-testing-forces cannot close a surviving mutant as
+  permitted because the spec leaves its change free. Such a survivor can only be triaged as
+  `unspecified`: under scope `all` the run stops at WAITING_SPEC for you to amend the spec, and under
+  `risk` it is reported as `closed_unspecified`, a spec gap for you to settle. The verdict is pending.
 - **Windows path length.** See "Get the repository" and select-algorithm above.
 - **Older Claude Code versions** that name the subagent tool `Task` instead of `Agent` are not supported.
 - **Without `ruff`**, the master-coder gate still gates but gives no lint feedback.
