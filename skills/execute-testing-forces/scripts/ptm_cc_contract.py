@@ -1,8 +1,9 @@
-"""Render the code-commander contract `cc_contract.md` of an execute-testing-forces run.
+"""Render the test-fix contract `cc_contract.md` of an execute-testing-forces run.
 
-INTENT: Give code-commander one contract per run whose phases are the test fixes this run needs,
-    each gated by a ptm_run.py command, so test code is written only by code-commander (ruling 5)
-    and accepted only on evidence the script measures.
+INTENT: Give deploy-testing-forces' repair-one-test step one contract per run whose phases are the
+    test fixes this run needs, each gated by a ptm_run.py command, so test code is written only
+    outside this skill, by that step (ruling 5; CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 6), and
+    accepted only on evidence the script measures.
 OWNS: The text of cc_contract.md: its scope rules; one `IMPROVE-<item>` phase per IMPROVEMENT
     item with an audited design (the new or strengthened test, the mutant, the killing assertion,
     review findings, the cheap `improve-check` exit gate); and one `FIX-T<k>` phase per test with an
@@ -38,8 +39,8 @@ ENTRY_POINT = Path(__file__).resolve().with_name("ptm_run.py")
 SCOPE = [
     "## Scope",
     "",
-    "- The deliverables are the test functions each phase names. They are this contract's production",
-    "  artifacts: cc-implementer writes them. A test file is never registered as a proof file.",
+    "- The deliverables are the test functions each phase names. deploy-testing-forces'",
+    "  repair-one-test step writes them, one phase at a time; nothing else edits a test.",
     "- Each phase's only proof is the command in its exit gate. It runs the test once per state of the",
     "  test and production files and records its result under the run's `evidence/` folder; focused",
     "  verification and the completion audit re-execute it, and it then reads that record (owner",
@@ -57,7 +58,9 @@ SCOPE = [
 
 
 def cc_command(run: Run, phase: str) -> str:
-    return f"Run the code-commander skill with: Implement {(run.folder / CC_CONTRACT).as_posix()} phase {phase}"
+    """The hand-over of one FIX- or IMPROVE- phase to the step that writes tests (§3.6.3 item 6)."""
+    return (f"Run deploy-testing-forces' repair-one-test step on phase {phase} of "
+            f"{(run.folder / CC_CONTRACT).as_posix()}")
 
 
 def gate(run: Run) -> str:
@@ -88,7 +91,18 @@ def _fix_phase(run: Run, test_id: str, fix: dict) -> list[str]:
     if fix.get("findings"):
         lines += ["  - Review findings to fix in this round:"]
         lines += [f"    - [{f['severity']}] {f['issue']} (evidence: {f['evidence']})" for f in fix["findings"]]
+    lines += _reply_lines(fix)
     return lines + ["", f"- Exit gate: `{gate(run)} green-check {test_id}` exits 0.", ""]
+
+
+def _reply_lines(record: dict) -> list[str]:
+    """The Architect's round-8 reply, when `resume --reply` gave one: it directs this round's fix and
+    never changes an expected value (CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 4, §3.6.1)."""
+    reply = record.get("reply")
+    if not reply:
+        return []
+    return [f"  - The Architect's reply to round 8 directs this fix (`{reply['file']}`), keeping every expected value:",
+            f"    - {reply['text']}"]
 
 
 def _entry_lines(run: Run, test: dict) -> list[str]:
@@ -136,6 +150,7 @@ def _improve_phase(run: Run, item: str, record: dict) -> list[str]:
     if record.get("findings"):
         lines += ["  - Review findings to fix in this round:"]
         lines += [f"    - [{f['severity']}] {f['issue']} (evidence: {f['evidence']})" for f in record["findings"]]
+    lines += _reply_lines(record)
     return lines + ["", f"- Exit gate: `{gate(run)} improve-check {item}` exits 0.", ""]
 
 

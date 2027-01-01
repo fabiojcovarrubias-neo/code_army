@@ -20,6 +20,8 @@ import pytest
 HOOKS = Path(__file__).resolve().parents[1]
 REPO = HOOKS.parent
 FIXTURES = HOOKS / "tests" / "fixtures"
+CODE_COMMANDER_HOOKS = ("code-commander", "code-commander --fails-open", "code-commander --fails-closed",
+                        "plan-gate")
 CONTRACT = Path("skills") / "code-commander" / "references" / "CODE_COMMANDER_CONTRACT_V3.2.md"
 
 
@@ -110,12 +112,12 @@ def test_project_install_names_its_hooks_through_the_project_dir(project: Path) 
     assert "settings.local.json hooks block:" in result.stdout
     block_text = result.stdout.split("hooks block:", 1)[1].split("\n\n")[0]
     commands = block_commands(printed_block(result.stdout))
-    expected = (f'"{Path(sys.executable).absolute().as_posix()}" -I '
-                f'"$CLAUDE_PROJECT_DIR/.claude/code_army/hooks/global_hooks.py" code-commander')
-    assert commands and set(commands) == {expected}
+    launcher = (f'"{Path(sys.executable).absolute().as_posix()}" -I '
+                f'"$CLAUDE_PROJECT_DIR/.claude/code_army/hooks/global_hooks.py"')
+    assert set(commands) == {f"{launcher} {name}" for name in CODE_COMMANDER_HOOKS}
     assert project.resolve().as_posix() not in block_text
     if (REPO / "agents" / "cc-completion-auditor.md").exists():
-        assert frontmatter_command(project / ".claude") == expected
+        assert frontmatter_command(project / ".claude") == f"{launcher} code-commander"
 
 
 def test_user_install_names_absolute_paths_and_this_interpreter(tmp_path: Path) -> None:
@@ -160,7 +162,8 @@ def test_master_coder_gate_is_wired_only_on_request(project: Path) -> None:
     result = install("--project", str(project), "--with-master-coder-gate")
     assert result.returncode == 0
     block = result.stdout.split("hooks block:\n", 1)[1]
-    assert block.count("master-coder\"") == 3 and block.count("code-commander\"") == 5
+    assert block.count("global_hooks.py\\\" master-coder") == 3
+    assert block.count("global_hooks.py\\\" code-commander") == 8 and block.count("plan-gate") == 2
 
 
 def test_dry_run_writes_nothing(project: Path) -> None:
@@ -200,9 +203,45 @@ def test_write_settings_merges_backs_up_and_replaces_its_own_entries(project: Pa
     assert merged["model"] == "x"
     assert merged["hooks"]["Stop"][0] == {"hooks": [own]}
     text = json.dumps(merged)
-    assert text.count("code-commander") == 5 and "master-coder" not in text
+    assert text.count("code-commander") == 8 and text.count("plan-gate") == 2
+    assert "master-coder" not in text
     backups = sorted(settings.parent.glob("settings.local.json.code_army-backup-*"))
     assert backups and json.loads(backups[0].read_text(encoding="utf-8"))["model"] == "x"
+
+
+OLD_LIB = "C:/Users/someone/.claude/lib"
+OLD_HOOK = f"C:/py/python.exe -I {OLD_LIB}/global_hooks.py"
+OLD_PLAN_GATE = ('[ -f "$CLAUDE_PROJECT_DIR/.claude/hooks/code-commander.sh" ] || '
+                 f"PYTHONPATH={OLD_LIB} C:/py/python.exe -P -m tools.code_commander.plan_gate")
+NOT_OURS = ["echo mine", "python ~/.claude/lib/global_hooks.py my-own-hook",
+            "python ~/.claude/lib/notes.py code-commander",
+            'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/code-commander.sh"']
+
+
+@pytest.mark.parametrize("with_gate", [False, True])
+def test_write_settings_replaces_the_older_entries_of_the_hooks_it_wires(project: Path, with_gate: bool) -> None:
+    """Entries that run `~/.claude/lib` are an older install of these hooks: left beside the new ones,
+    every gate would run twice. The older master-coder gate goes only when its replacement is wired."""
+    def command(text: str) -> dict:
+        return {"type": "command", "command": text}
+
+    settings_file = project / ".claude" / "settings.local.json"
+    settings_file.parent.mkdir()
+    old = [f"{OLD_HOOK} code-commander", f'python -I "{OLD_LIB}/global_hooks.py" code-commander --fails-open',
+           f"{OLD_HOOK.replace('/', chr(92))} code-commander", OLD_PLAN_GATE]
+    settings_file.write_text(json.dumps({"hooks": {
+        "PreToolUse": [{"matcher": "*", "hooks": [command(text) for text in [*old, *NOT_OURS]]},
+                       {"matcher": "Edit", "hooks": [command(f"{OLD_HOOK} master-coder")]}],
+        "Stop": [{"hooks": [command(f"{OLD_HOOK} code-commander")]}]}}), encoding="utf-8")
+
+    flags = ["--with-master-coder-gate"] if with_gate else []
+    assert install("--project", str(project), "--write-settings", *flags).returncode == 0
+
+    hooks = json.loads(settings_file.read_text(encoding="utf-8"))["hooks"]
+    commands = [item["command"] for groups in hooks.values() for group in groups for item in group["hooks"]]
+    others = [text for text in commands if "code_army/hooks/global_hooks.py" not in text]
+    assert others == NOT_OURS + ([] if with_gate else [f"{OLD_HOOK} master-coder"])
+    assert len(hooks["Stop"]) == 1
 
 
 def test_invalid_settings_json_is_left_alone(project: Path) -> None:
@@ -302,6 +341,49 @@ def test_user_install_stands_down_when_the_project_wires_its_own(project: Path, 
     assert stood_down.returncode == 0 and stood_down.stdout.strip() == ""
     own = run_hook(project / ".claude", "code-commander", project, event)
     assert "Phase: CONVERGING" in own.stdout
+
+
+OLDER_COPIES = {
+    "code-commander": ('bash "$CLAUDE_PROJECT_DIR/.claude/hooks/code-commander.sh"',
+                       ".claude/hooks/code-commander.sh"),
+    "master-coder": ('bash "$CLAUDE_PROJECT_DIR/.claude/hooks/master-coder.sh"', ".claude/hooks/master-coder.sh"),
+    "plan-gate": ('cd "$CLAUDE_PROJECT_DIR" && python3.12 -m tools.code_commander.plan_gate',
+                  "tools/code_commander/plan_gate.py")}
+
+
+@pytest.mark.parametrize("own", OLDER_COPIES)
+def test_user_install_stands_down_only_for_the_older_hook_a_project_wires_and_has(
+        project: Path, tmp_path: Path, own: str) -> None:
+    """A project may run its own copies of the older kind. Wired without its file, or a file no settings
+    wire, gates nothing, so the user's install still does; so it does for every other hook."""
+    user_claude = tmp_path / "home" / ".claude"
+    assert install("--project", str(tmp_path / "home")).returncode == 0
+    start_run(project)
+    events = {"code-commander": captured("code_commander", "session_start"),
+              "master-coder": captured("master_coder", "session_start_compact"),
+              "plan-gate": json.loads((FIXTURES / "code_commander" / "host_events"
+                                       / "SubagentStop-cc-slice-auditor-auto.json").read_text(encoding="utf-8"))}
+
+    def silent() -> list[str]:
+        answers = {name: run_hook(user_claude, name, project, {**event, "cwd": str(project)})
+                   for name, event in events.items()}
+        assert {answer.returncode for answer in answers.values()} == {0}
+        return [name for name, answer in answers.items() if not answer.stdout + answer.stderr]
+
+    def wiring(text: str) -> str:
+        return json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": text}]}]}})
+
+    command, file_name = OLDER_COPIES[own]
+    settings_file, own_file = project / ".claude" / "settings.json", project / file_name
+    own_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.parent.mkdir(exist_ok=True)
+
+    settings_file.write_text(wiring(command), encoding="utf-8")
+    assert silent() == []
+    own_file.write_text("", encoding="utf-8")
+    assert silent() == [own]
+    settings_file.write_text(wiring("echo mine"), encoding="utf-8")
+    assert silent() == []
 
 
 def test_dispatcher_refuses_to_run_without_isolation(project: Path) -> None:

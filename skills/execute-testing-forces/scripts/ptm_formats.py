@@ -72,7 +72,8 @@ def check_agent_file(kind: str, doc: dict, item: str | None, round_no: int | Non
     raise ValueError(f"check_agent_file has no check for kind {kind!r}")
 
 
-TRIAGE_VERDICTS = ("equivalent", "unspecified", "missing_behaviour", "weak_assertion")
+TRIAGE_VERDICTS = ("equivalent", "unspecified", "permitted_by_spec", "missing_behaviour", "weak_assertion")
+PERMIT_FIELDS = ("change", "clause", "approval")  # a permitted_by_spec triage names all three (D24)
 TIERS = ("every_change", "checkpoint")
 ISOLATIONS = ("none", "tmp_dir", "own_process")
 
@@ -83,10 +84,13 @@ def _without_nulls(doc: dict, keys: tuple[str, ...]) -> dict:
 
 
 def check_triage(doc: dict, item: str, round_no: int) -> list[str]:
-    """§3 triage: one verdict per item; `for_test` names the test of a missed kill (`<id>@T<k>`)."""
-    doc = _without_nulls(doc, ("for_test", "test"))
+    """§3 triage: one verdict per item; `for_test` names the test of a missed kill (`<id>@T<k>`); a
+    `permitted_by_spec` names its `change`, `clause` and `approval` (D24: their content is checked
+    against the spec and the run's adjudications by ptm_spec_gaps.permitted_errors)."""
+    doc = _without_nulls(doc, ("for_test", "test", *PERMIT_FIELDS))
     errors = _require(doc, "triage", {"round": int, "mutant": str, "for_test?": str, "verdict": str,
-                                      "behaviour": str, "test?": str, "reason": str})
+                                      "behaviour": str, "test?": str, "reason": str,
+                                      **{f"{field}?": str for field in PERMIT_FIELDS}})
     gremlin, _, for_test = item.partition("@")
     if doc.get("round") != round_no:
         errors.append(f"round must be {round_no}")
@@ -98,6 +102,8 @@ def check_triage(doc: dict, item: str, round_no: int) -> list[str]:
         errors.append(f"verdict: one of {', '.join(TRIAGE_VERDICTS)}")
     if doc.get("verdict") == "weak_assertion" and not doc.get("test"):
         errors.append("test: a weak_assertion names the covering test that does not assert the change")
+    if doc.get("verdict") == "permitted_by_spec":
+        errors += [f"{field}: a permitted_by_spec triage names it (D24)" for field in PERMIT_FIELDS if not doc.get(field)]
     return errors
 
 

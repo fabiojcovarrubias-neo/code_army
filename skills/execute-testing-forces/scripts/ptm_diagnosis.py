@@ -2,13 +2,13 @@
 
 INTENT: Never weaken or delete a test to make it pass (ruling 6): a non-green test is diagnosed by
     an audited evaluator as a code defect for the builder or a test defect; a test defect is fixed
-    only by code-commander, accepted only when the fixed test is green, keeps its assertions and
-    leaves the production code unchanged, and is then checked against its unchanged contract entry.
+    only by deploy-testing-forces' repair-one-test step, accepted only when the fixed test is green,
+    keeps its assertions and leaves the production code unchanged, and is then checked against its
+    unchanged contract entry.
 OWNS: Advancing one DIAGNOSIS item through its steps (`diagnose`, `fix`, `check`); the green-check
-    gate; the assertion count of a test; the defects list handed to the builder and the
-    BUILDER_CAP block (`hand_to_builder`, also used by INIT); the fix rounds (CHECK_CAP) that
-    re-render cc_contract.md; the end of the phase (WAITING_BUILDER or BASELINE) once every
-    non-green test is diagnosed.
+    gate; the assertion count of a test; the defects list handed to the builder
+    (`hand_to_builder`, also used by INIT); the fix rounds that re-render cc_contract.md; the end
+    of the phase (WAITING_BUILDER or BASELINE) once every non-green test is diagnosed.
 INPUTS: A run (ptm_run.Run) in phase DIAGNOSIS (or INIT, for `hand_to_builder`); the diagnosis,
     check and audit files of the round;
     the project's test and production files.
@@ -18,30 +18,33 @@ INVARIANTS: A diagnosis or check is acted on only when its audit names that file
     current round and no critical or major finding. A fixed test is accepted only when green
     REPEATS times, its `assert` and `pytest.raises` count is not below the count before the fix,
     and the production-code digest equals the one recorded at INIT. A TEST_DEFECT whose contract
-    entry contradicts the spec blocks the run. A test already returned BUILDER_CAP times blocks
-    the run when it is found defective again, before the builder is asked once more. CHECK_CAP
-    counts a test's fix rounds over every DIAGNOSIS pass (`fixes[T].rounds`, never reset), so a
-    test that keeps coming back as a test defect blocks the run instead of looping.
+    entry contradicts the spec blocks the run. A test's builder returns and fix rounds
+    (`fixes[T].rounds`, over every DIAGNOSIS pass, never reset) are counted but never block it: its
+    rounds run in Code Commander's 8-round cycles with no cap (CODE_COMMANDER_CONTRACT_V3.2 §3.6.3
+    item 3); Code Commander's hook counts them and pauses at round 8 (§4.3). Outside Code Commander
+    nothing in this skill bounds a test's fix rounds: the human stops the run (an open question,
+    recorded, not ruled).
 EXCLUDES: Running a test (ptm_baseline.py); refusals, rounds, caps and next actions (ptm_loop.py);
     the state file and phase order (ptm_run.py); rendering cc_contract.md (ptm_cc_contract.py).
 DEPENDS_ON: ptm_baseline.py, ptm_cc_contract.py, ptm_evidence.py, ptm_formats.py, ptm_loop.py; tf_code_checks.py
     (_find_symbol), tf_formats.py (check_check, SERIOUS), tf_loop.py of the testing-forces skill.
-SOURCE_OF_TRUTH: design §2.3; §2 caps (ROUND_CAP, CHECK_CAP); ruling 6.
+SOURCE_OF_TRUTH: design §2.3; §2 caps (ROUND_CAP); ruling 6; CODE_COMMANDER_CONTRACT_V3.2 §3.6.3
+    item 3 (no per-test limit) and item 6 (the repair-one-test route).
 """
 
 from __future__ import annotations
 
 import ast
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ptm_baseline import default_deps, dependency_key
 from ptm_cc_contract import cc_command, render_cc_contract
+from ptm_continue import block_undecided
 from ptm_depmap import mark_unmeasured
 from ptm_evidence import green_once
 from ptm_formats import check_diagnosis
 from ptm_loop import (
-    BUILDER_CAP,
-    CHECK_CAP,
     DEFECTS,
     ROUND_CAP,
     fail,
@@ -126,8 +129,9 @@ def _advance_diagnose(run: Run, work, audit) -> str:
     if errors:
         fail(run, f"{work.name} is invalid:\n" + "\n".join(errors)
              + f"\nStart the evaluator again; it overwrites the file:\n{writer_lines(run)}")
-    if valid_audit(run, audit, work, targets=None)["verdict"] == "ISSUES":
-        return next_round(run, ROUND_CAP, "the audit found critical or major issues")
+    if valid_audit(run, audit, work, targets=None)["verdict"] == "ISSUES":  # no verdict yet: undecided at the cap
+        return next_round(run, ROUND_CAP, "the audit found critical or major issues",
+                          on_cap=partial(block_undecided, run, item))
     rel = work.relative_to(run.folder).as_posix()
     if doc["verdict"] == "CODE_DEFECT":
         run.state.setdefault("code_defects", []).append(
@@ -139,9 +143,6 @@ def _advance_diagnose(run: Run, work, audit) -> str:
                    "or the owner can change it")
         raise GateError(next_action(run))
     spent = run.state.get("fixes", {}).get(item, {}).get("rounds", 0)
-    if spent >= CHECK_CAP:
-        block(run, f"{item} is a test defect again after {CHECK_CAP} fix rounds")
-        raise GateError(next_action(run))
     run.state.setdefault("fixes", {})[item] = {"diagnosis": rel, "assertions": assertion_count(run, run.test(item)),
                                                "findings": [], "rounds": spent + 1}
     run.state["step"] = "fix"
@@ -154,9 +155,9 @@ def _advance_diagnose(run: Run, work, audit) -> str:
 def _advance_fix(run: Run) -> str:
     item = run.state["item"]
     errors = green_check(run, item)
-    if errors:
-        fail(run, f"green-check {item} fails; phase FIX-{item} is not done:\n" + "\n".join(errors)
-             + f"\n{cc_command(run, f'FIX-{item}')}")
+    if errors:  # a failed test-fix round, Code Commander's to count, never a refusal toward FAILURE_CAP (§4.3)
+        raise GateError(f"green-check {item} fails; phase FIX-{item} is not done:\n" + "\n".join(errors)
+                        + f"\n{cc_command(run, f'FIX-{item}')}")
     record_green(run, item)
     run.state["step"] = "check"
     run.save()
@@ -190,20 +191,20 @@ def _advance_check(run: Run, work, audit) -> str:
     if test_findings:
         return _fix_round(run, item, test_findings)
     if check_findings:
-        return next_round(run, CHECK_CAP, "the auditor rejected the check")
+        return next_round(run, ROUND_CAP, "the auditor rejected the check",
+                          on_cap=partial(block_undecided, run, item))
     return _next_item(run)
 
 
 def _fix_round(run: Run, item: str, findings: list[dict]) -> str:
     fix = run.state["fixes"][item]
-    if fix["rounds"] >= CHECK_CAP:
-        block(run, f"{item} still does not match its contract after {CHECK_CAP} fix rounds")
-        raise GateError(next_action(run))
     fix["rounds"] += 1
     fix["findings"] = [
         {"severity": f["severity"], "issue": f["issue"], "evidence": f["evidence"]} for f in findings]
+    fix.pop("reply", None)  # a round-8 reply directs round 8 only; the next cycle follows the audited design
     run.state["green"].pop(item, None)
-    run.state.update(step="fix", round=run.state["round"] + 1)
+    run.state["round"] += 1
+    run.state.update(step="fix", round_base=run.state["round"])  # the next check dispute counts from here
     run.save()
     render_cc_contract(run)
     return f"{item} does not match its contract; the findings are in phase FIX-{item}. Next:\n{next_action(run)}"
@@ -227,14 +228,7 @@ def _next_item(run: Run) -> str:
 
 
 def hand_to_builder(run: Run, defects: list[dict]) -> None:
-    """Write defects.json and wait for the builder, unless a test already came back BUILDER_CAP
-    times: then the run blocks now, before the builder works on it again."""
+    """Write defects.json and wait for the builder, however often a test came back (§3.6.3 item 3)."""
     write_json(run.folder / DEFECTS, {"defects": defects})
-    returns = run.state.get("builder_returns", {})
-    spent = sorted({d["test"] for d in defects if returns.get(d["test"], 0) >= BUILDER_CAP})
-    if spent:
-        block(run, f"{', '.join(spent)} came back from the builder {BUILDER_CAP} times and is still "
-                   f"defective ({DEFECTS})")
-        raise GateError(next_action(run))
     run.state.update(phase="WAITING_BUILDER", item=None, round=0, step=None)
     run.save()

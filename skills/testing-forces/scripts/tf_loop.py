@@ -6,12 +6,14 @@ OWNS: What both sides read: the contract and cc_contract file names, the STUBS i
     mutation tool, the phase-to-agent table; GateError; reading JSON and file digests; the next
     action (status) for every phase, with a note when state.json `minors` holds findings for an
     author-auditor writer; the red status of a test (its recorded red result counts
-    only for the file digests it measured); refusing an attempt (FAILURE_CAP), blocking the run,
+    only for the file digests it measured); refusing an attempt (FAILURE_CAP), blocking the run
+    and noting the cap that did (state `capped`), counting an item's rounds towards its cap,
     the next round at a given cap, and validating a round's work and audit files.
 INPUTS: A run (tf_run.Run): its folder, state, project folder and accepted contract.
 OUTPUTS: Next-action text; GateError on a refused attempt; state changes saved through the run.
-INVARIANTS: No item is refused more than FAILURE_CAP times; a round past its cap blocks the run
-    and raises GateError, a refusal; a test is red only while its recorded key equals the digest
+INVARIANTS: An item refused FAILURE_CAP times, or a round past its cap, blocks the run and raises
+    GateError, a refusal; only a recorded standing rule (state `standing_rules`) lets the item go
+    on, for one more cap; a test is red only while its recorded key equals the digest
     of its test and stub files now.
 EXCLUDES: The run's state file, its layout and writer, phase order, items, advance, merge and
     ROUND_CAP (tf_run.py); the TESTS-phase gates and CHECK_CAP (tf_tests_phase.py); rendering
@@ -87,12 +89,30 @@ def spawn_lines(run: Run, agent: str, task: str, out: Path) -> str:
 def next_action(run: Run) -> str:
     phase = run.state["phase"]
     if phase == "DONE":
-        return f"DONE. Report the contract {(run.folder / CONTRACT).as_posix()} and the red tests, then stop."
+        contract = (run.folder / CONTRACT).as_posix()
+        return (f"DONE. Report the contract {contract} and the red tests, then stop."
+                + rules_note(run.state))
     if phase == "BLOCKED":
-        return f"BLOCKED: {run.state.get('blocked')}. Report this to the human and stop."
+        return blocked_text(run.state)
     if phase in LOOP_PHASES:
         return _round_action(run)
     return _tests_action(run)
+
+
+def blocked_text(state: dict) -> str:
+    """What to do at a block; only one at a cap may go on under a standing rule."""
+    text = f"BLOCKED: {state.get('blocked')}. Report this to the human and stop"
+    if "capped" not in state:
+        return text + "."
+    return (text + ", unless their standing instructions cover this cap: then run `standing-rule` "
+            "(SKILL.md, \"Standing rules at a cap\").")
+
+
+def rules_note(state: dict) -> str:
+    """At DONE: how many caps were continued, so the report names them; empty when none."""
+    count = len(state.get("standing_rules", []))
+    return (f" Also report the {count} cap(s) continued under a standing rule (state.json "
+            "`standing_rules`)." if count else "")
 
 
 def writer_lines(run: Run) -> str:
@@ -188,22 +208,42 @@ def fail(run: Run, message: str) -> None:
     item = run.state["item"]
     failures[item] = failures.get(item, 0) + 1
     if failures[item] >= FAILURE_CAP:
-        block(run, f"{item} was refused {FAILURE_CAP} times; the last reason:\n{message}")
+        block(run, f"{item} was refused {FAILURE_CAP} times; the last reason:\n{message}", "refusals")
         raise GateError(next_action(run))
     run.save()
     raise GateError(f"{message}\n(refused attempt {failures[item]} of {FAILURE_CAP} for {item})")
 
 
+def rounds_used(run: Run) -> int:
+    """The item's rounds since it started or, once a standing rule continued its cap, since then."""
+    base = run.state.get("cap_base", {})
+    here = base.get("phase") == run.state["phase"] and base.get("item") == run.state["item"]
+    return run.state["round"] - (base["round"] if here else 0)
+
+
+def restart_rounds(run: Run) -> None:
+    """Count the current item's rounds towards its cap from here; its round numbers go on."""
+    run.state["cap_base"] = {key: run.state[key] for key in ("phase", "item", "round")}
+
+
 def _next_round(run: Run, cap: int, why: str) -> str:
-    if run.state["round"] >= cap:
-        block(run, f"{run.state['item']} still has critical or major findings after {cap} rounds")
+    if rounds_used(run) >= cap:
+        block(run, f"{run.state['item']} still has critical or major findings after {cap} rounds",
+              "rounds")
         raise GateError(next_action(run))
     run.state["round"] += 1
     run.save()
     return f"{why}; round {run.state['round']} of {run.state['item']}. Next:\n{next_action(run)}"
 
 
-def block(run: Run, reason: str) -> None:
+def block(run: Run, reason: str, cap: str | None = None) -> None:
+    """Block the run. `cap` ("rounds" or "refusals") names the cap that did it: state `capped` keeps
+    where, which is the only block a standing rule may continue (tf_standing_rule.py)."""
+    run.state.pop("capped", None)
+    if cap:
+        phase = run.state["phase"]
+        run.state["capped"] = {"cap": cap, "phase": phase, "item": run.state.get("item") or phase,
+                               "round": run.state.get("round"), "reason": reason}
     run.state.update(phase="BLOCKED", blocked=reason)
     run.save()
 

@@ -1,0 +1,126 @@
+{
+  "deploy_blocked": {
+    "files": [
+      "state.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "deploy_done": {
+    "files": [
+      "state.json",
+      "test_contract.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "deploy_done_open_questions": {
+    "files": [
+      "state.json",
+      "test_contract.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "deploy_write": {
+    "files": [
+      "state.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_baseline": {
+    "files": [
+      "state.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_blocked": {
+    "files": [
+      "state.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_blocked_undecided": {
+    "files": [
+      "state.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_diagnosis": {
+    "files": [
+      "state.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_done": {
+    "files": [
+      "state.json",
+      "report.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_fix_phase": {
+    "files": [
+      "state.json",
+      "cc_contract.md"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_improve_phase": {
+    "files": [
+      "state.json",
+      "cc_contract.md"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_waiting_builder": {
+    "files": [
+      "state.json",
+      "defects.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  },
+  "execute_waiting_spec": {
+    "files": [
+      "state.json",
+      "spec_gaps.json"
+    ],
+    "skill_blobs": {
+      "lt_run.py": "78c8d4710f67460ab9d6e914455784a9a6c2c6f0",
+      "ptm_run.py": "1a3ae6fc62dffa7d621e57c6a5ae566af0c8ff4c"
+    }
+  }
+}

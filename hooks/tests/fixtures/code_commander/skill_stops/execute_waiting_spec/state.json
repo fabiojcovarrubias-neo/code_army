@@ -1,0 +1,100 @@
+{
+  "run_id": "r1",
+  "project": "C:/captures/bt_exec/test_execute_waiting_spec0/p",
+  "python": "C:\\project\\.venv\\Scripts\\python.exe",
+  "contract_source": "C:/captures/bt_exec/test_execute_waiting_spec0/p/test_contract.json",
+  "contract_sha256": "48fc868fe3e71537d687a490fa624aeaaad69ebabcef74fbd2416a4e861c9b8d",
+  "improvement_scope": "all",
+  "checkpoint_run": false,
+  "built_pieces": false,
+  "left_out": [],
+  "memory_per_worker": 209715200,
+  "testpaths": [
+    "tests"
+  ],
+  "phase": "WAITING_SPEC",
+  "item": null,
+  "round": 0,
+  "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+  "cache_cleared": true,
+  "session": 1,
+  "checkpoint": 1,
+  "green": {
+    "T1": "0d76c44a62e50c4ec2bc894b391158181c6bc3aab08ec8f34ea2f631038fb9b6",
+    "T2": "f8f393f6b6d83fb18cefaa63c8cd9c7c1e19408b91e25bbb9fe43f0d1c729b50"
+  },
+  "deps": {
+    "T1": [
+      "src/calc/core.py",
+      "tests/test_adult.py"
+    ],
+    "T2": [
+      "src/calc/core.py",
+      "tests/test_total.py"
+    ]
+  },
+  "failures": {},
+  "fixes": {},
+  "builder_returns": {},
+  "checkpoint_order": {
+    "plugin": "randomly",
+    "seed": 1224509071
+  },
+  "plain_seconds": {
+    "T1": 8.172,
+    "T2": 8.188
+  },
+  "suite_batches": {
+    "batches": 2,
+    "cpus": 16,
+    "busy_cpus": 16.0,
+    "free_memory": 19259023360,
+    "memory_per_worker": 209715200,
+    "parallel_safe": 2,
+    "serial": 0
+  },
+  "baseline_checkpoint": 1,
+  "coverage": {
+    "checkpoint": 1,
+    "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+    "sha256": "b311d826da04cf4922aec2059e9d1b9824a6562e911086af4a3e43c887e3da0d"
+  },
+  "mutation_code": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+  "mutation": null,
+  "test_order": {
+    "plugin": "randomly",
+    "seed": 2355791817
+  },
+  "project_group": "safe-in",
+  "mirrors": false,
+  "purge_pending": false,
+  "comparison": {
+    "bound": {},
+    "pending": [],
+    "candidates": {}
+  },
+  "improvement_items": [
+    "core_1a17_g001",
+    "core_1a17_g003",
+    "core_1a17_g004"
+  ],
+  "step": null,
+  "improvement": {
+    "core_1a17_g001": {
+      "triage": "triage/core_1a17_g001/r1.json",
+      "verdict": "unspecified",
+      "reason": "spec.md states no rule for negative ages"
+    },
+    "core_1a17_g003": {
+      "triage": "triage/core_1a17_g003/r1.json",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    },
+    "core_1a17_g004": {
+      "triage": "triage/core_1a17_g004/r1.json",
+      "verdict": "unspecified",
+      "reason": "spec.md names only integer totals"
+    }
+  },
+  "round_base": 1
+}

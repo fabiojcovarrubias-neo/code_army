@@ -22,7 +22,8 @@ OUTPUTS: Files under the target `.claude` folder; the hooks block on stdout; wit
 INVARIANTS: Nothing is written when any target file differs and --force is absent, and nothing
     at all with --dry-run. Settings are written only with --write-settings, after a backup.
     Re-running is idempotent: identical files are left alone and earlier code_army hook entries
-    are replaced, not duplicated. The master-coder gate is wired only with
+    are replaced, not duplicated; so are the entries of an older install (`~/.claude/lib`) for a
+    hook this install wires. Every other hook is kept. The master-coder gate is wired only with
     --with-master-coder-gate; the Code Commander gates always are. The settings hook command and
     the agent frontmatter hook command are rendered from the same placeholder values, so they are
     identical strings. A project install names its hooks folder through `$CLAUDE_PROJECT_DIR`, so
@@ -35,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,19 +61,33 @@ HOOKS_SUBDIR = Path("code_army") / "hooks"
 PROJECT_HOOKS = "$CLAUDE_PROJECT_DIR/.claude/code_army/hooks"
 DISPATCHER = "global_hooks.py"
 DISPATCHER_MARK = "code_army/hooks/global_hooks.py"
+# What the entries of an older install of these hooks run from `~/.claude/lib`, as it wrote them.
+OLDER_DISPATCHER = re.compile(r"""/\.claude/lib/global_hooks\.py["']?\s+(?P<hook>[\w-]+)""")
+OLDER_PLAN_GATE = re.compile(r"""/\.claude/lib["']?\s.*-m tools\.code_commander\.plan_gate\b""")
 PYTHON_KEY = "{{CODE_ARMY_PYTHON}}"
 HOOKS_KEY = "{{CODE_ARMY_HOOKS}}"
 CLAUDE_KEY = "{{CLAUDE_DIR}}"
 SESSION_MATCHER = "startup|resume|clear|compact"
 FILE_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"
-# (event, matcher, hook name, timeout seconds); None means the entry has no matcher.
+# Each PreToolUse call has one Code Commander handler, so these two matchers must not overlap
+# (hooks/tools/code_commander/hook_entry.py).
+OPEN_TOOLS = "Skill|SubagentHandback"
+CLOSED_TOOLS = f"^(?!(?:{OPEN_TOOLS})$)"
+# (event, matcher, hook name and its flag, timeout seconds); None means the entry has no matcher.
 CODE_COMMANDER_ENTRIES = (
     ("SessionStart", SESSION_MATCHER, "code-commander", 60),
-    ("PreToolUse", "*", "code-commander", 60),
-    ("PostToolUse", "Agent", "code-commander", 60),
+    ("PreToolUse", OPEN_TOOLS, "code-commander --fails-open", 60),
+    ("PreToolUse", CLOSED_TOOLS, "code-commander --fails-closed", 60),
+    ("PreToolUse", "SubagentHandback", "plan-gate", 60),
+    ("PostToolUse", "Agent|Bash|Write", "code-commander", 60),
+    ("PostToolUseFailure", "Bash", "code-commander", 60),
     ("UserPromptSubmit", None, "code-commander", 60),
+    ("SubagentStop", None, "code-commander", 60),
+    ("SubagentStop", "cc-slice-auditor", "plan-gate", 60),
     ("Stop", None, "code-commander", 60),
 )
+# The entries whose failure to run must block the event instead of letting it through.
+BLOCKING_HOOKS = frozenset({"code-commander", "code-commander --fails-closed"})
 MASTER_CODER_ENTRIES = (
     ("SessionStart", SESSION_MATCHER, "master-coder", 30),
     ("PreToolUse", FILE_TOOLS, "master-coder", 30),
@@ -196,25 +212,47 @@ def hooks_block(values: dict[str, str], with_master_coder: bool) -> dict:
     block: dict[str, list] = {}
     for event, matcher, name, timeout in entries:
         group: dict = {"matcher": matcher} if matcher else {}
-        group["hooks"] = [{"type": "command", "command": hook_command(values, name),
-                           "timeout": timeout}]
+        hook = {"type": "command", "command": hook_command(values, name), "timeout": timeout}
+        group["hooks"] = [{**hook, "onFailure": "block"} if name in BLOCKING_HOOKS else hook]
         block.setdefault(event, []).append(group)
     return block
 
 
-def is_code_army_hook(item: object) -> bool:
+def command_text(item: object) -> str:
+    """Return a hook entry's command with forward slashes; empty when it has none."""
     command = item.get("command", "") if isinstance(item, dict) else ""
-    return DISPATCHER_MARK in str(command).replace("\\", "/")
+    return str(command).replace("\\", "/")
 
 
-def without_code_army(groups: list) -> list:
-    """Return an event's hook groups with every earlier code_army entry removed."""
+def older_hook(command: str) -> str | None:
+    """Return the name of the hook an older install's entry runs; None for any other command."""
+    if OLDER_PLAN_GATE.search(command):
+        return "plan-gate"
+    dispatched = OLDER_DISPATCHER.search(command)
+    return dispatched["hook"] if dispatched else None
+
+
+def wired_hooks(block: dict) -> set[str]:
+    """Return the names of the hooks a hooks block runs, without their flags."""
+    commands = [command_text(item) for groups in block.values() for group in groups for item in group["hooks"]]
+    return {command.split(f'{DISPATCHER_MARK}" ', 1)[1].split()[0] for command in commands}
+
+
+def is_replaced(item: object, wired: set[str]) -> bool:
+    """Return whether a new block takes this entry's place: an earlier code_army one, or an older
+    install's entry for a hook the block wires."""
+    command = command_text(item)
+    return DISPATCHER_MARK in command or older_hook(command) in wired
+
+
+def without_replaced(groups: list, wired: set[str]) -> list:
+    """Return an event's hook groups without the entries the new block replaces."""
     kept = []
     for group in groups:
         if not isinstance(group, dict):
             kept.append(group)
             continue
-        items = [item for item in group.get("hooks") or [] if not is_code_army_hook(item)]
+        items = [item for item in group.get("hooks") or [] if not is_replaced(item, wired)]
         if items:
             kept.append({**group, "hooks": items})
     return kept
@@ -222,10 +260,11 @@ def without_code_army(groups: list) -> list:
 
 def merged_settings(settings: dict, block: dict) -> dict:
     """Return settings whose code_army hook entries are exactly `block`; other hooks are kept."""
+    wired = wired_hooks(block)
     hooks = settings.get("hooks") or {}
     if not isinstance(hooks, dict):
         raise InstallError("the settings file has a `hooks` value that is not an object; fix it first")
-    merged = {event: without_code_army(groups) for event, groups in hooks.items()}
+    merged = {event: without_replaced(groups, wired) for event, groups in hooks.items()}
     for event, groups in block.items():
         merged[event] = merged.get(event, []) + groups
     return {**settings, "hooks": {event: groups for event, groups in merged.items() if groups}}

@@ -1,17 +1,19 @@
-"""The baseline mechanisms: repeat copies under pass 1's scheduler, the code digest, workers."""
+"""The baseline mechanisms: which repeat copies the runner lets overlap, the code digest, workers."""
 
 from __future__ import annotations
 
 import os
 import threading
 import time
+from types import SimpleNamespace
 
+import ptm_backend
 import ptm_baseline
+import ptm_copies
 import ptm_load
 import pytest
 from conftest import REAL_BATCH_COUNT, make_project
-from ptm_baseline import code_files, repeat_copies, source_roots, worker_count
-from tf_tests_phase import run_red_checks
+from ptm_baseline import code_files, source_roots, worker_count
 
 # the real reading: conftest's autouse one_suite_batch replaces only ptm_baseline's name for it
 REAL_CPU_READING = ptm_load.cpu_reading
@@ -37,15 +39,38 @@ class OverlapRecorder:
         return any(a in s and b in s for s in self.snapshots)
 
 
+@pytest.fixture
+def run_copies(tmp_path, monkeypatch):
+    """The tests' copies through what per_test_runs asks of the runner: its items with their conflicts, on the
+    real scheduler; only the process is the recorder's. Returns the ids of the copies that did not finish."""
+    run = SimpleNamespace(folder=tmp_path, project=tmp_path, state={"python": "python"})
+    monkeypatch.setattr(ptm_copies, "copy_seed", lambda _run, number: number)
+    monkeypatch.setattr(ptm_copies, "order_args", lambda _run, _number: ())
+    monkeypatch.setattr(ptm_copies, "measured_command", lambda *_args: ["python"])
+
+    def through_the_runner(tests: list[dict], recorder: OverlapRecorder, workers: int) -> list[str]:
+        def recorded(_project, source, item, _stop, _record):
+            recorder(item.id)
+            return ptm_backend.Result(source, item.id, item.kind, item.seed, "exited", 0, 0.0, "")
+
+        monkeypatch.setattr(ptm_backend, "_execute", recorded)
+        copies = ptm_copies._copies(run, [dict(t, test_file="tests/t.py", test_name="t") for t in tests])
+        backend = ptm_backend.LocalBackend(tmp_path, tmp_path / "store", workers, identify=lambda _project: "same")
+        results = backend.run("same", [copy.item for copy in copies])
+        return [copy.item.id for copy, result in zip(copies, results) if result is None or result.status != "exited"]
+
+    return through_the_runner
+
+
 def parallel(**fields) -> dict:
     return {"forces": {"parallel": {"resources": [], "isolation": "tmp_dir", "serial_with": [], **fields}}}
 
 
-def test_copies_of_one_test_and_of_its_serial_partners_never_overlap():
+def test_copies_of_one_test_and_of_its_serial_partners_never_overlap(run_copies):
     tests = [dict(id="T1", **parallel(serial_with=["T2"])), dict(id="T2", **parallel(serial_with=["T1"])),
              dict(id="T3", **parallel())]
     recorder = OverlapRecorder()
-    assert run_red_checks(repeat_copies(tests), recorder, 8) == []
+    assert run_copies(tests, recorder, 8) == []
     copies = {t: [f"{t}#{n}" for n in (1, 2, 3)] for t in ("T1", "T2", "T3")}
     for a in copies["T1"] + copies["T2"]:
         for b in copies["T1"] + copies["T2"]:
@@ -54,10 +79,10 @@ def test_copies_of_one_test_and_of_its_serial_partners_never_overlap():
     assert any(recorder.overlapped(c, d) for c in copies["T3"] for d in copies["T1"] + copies["T2"])
 
 
-def test_a_test_without_a_determination_runs_alone():
+def test_a_test_without_a_determination_runs_alone(run_copies):
     tests = [{"id": "T1", "forces": {}}, dict(id="T2", **parallel())]
     recorder = OverlapRecorder()
-    run_red_checks(repeat_copies(tests), recorder, 8)
+    run_copies(tests, recorder, 8)
     assert all(len(s) == 1 for s in recorder.snapshots if any(c.startswith("T1#") for c in s))
 
 
@@ -77,9 +102,9 @@ def most_copies_at_once(recorder: OverlapRecorder, test_id: str) -> int:
     return max(sum(c.startswith(f"{test_id}#") for c in s) for s in recorder.snapshots)
 
 
-def test_copies_of_a_state_free_test_overlap():
+def test_copies_of_a_state_free_test_overlap(run_copies):
     recorder = OverlapRecorder()
-    assert run_red_checks(repeat_copies([dict(id="T1", **state_free())]), recorder, 8) == []
+    assert run_copies([dict(id="T1", **state_free())], recorder, 8) == []
     assert most_copies_at_once(recorder, "T1") >= 2
 
 
@@ -89,23 +114,23 @@ def test_copies_of_a_state_free_test_overlap():
     dict(id="T1", **state_free(serial_with=["T2"])),
     lean(dict(id="T1", **state_free()), determined=False),
 ], ids=["tmp_dir", "a resource", "a serial partner", "undetermined lean"])
-def test_copies_of_a_test_that_is_not_state_free_never_overlap(t1):
+def test_copies_of_a_test_that_is_not_state_free_never_overlap(t1, run_copies):
     recorder = OverlapRecorder()
-    run_red_checks(repeat_copies([t1]), recorder, 8)
+    run_copies([t1], recorder, 8)
     assert most_copies_at_once(recorder, "T1") == 1
 
 
-def test_an_undetermined_lean_test_runs_alone():
+def test_an_undetermined_lean_test_runs_alone(run_copies):
     tests = [lean(dict(id="T1", **state_free()), determined=False), dict(id="T2", **state_free())]
     recorder = OverlapRecorder()
-    run_red_checks(repeat_copies(tests), recorder, 8)
+    run_copies(tests, recorder, 8)
     assert all(len(s) == 1 for s in recorder.snapshots if any(c.startswith("T1#") for c in s))
     assert most_copies_at_once(recorder, "T2") >= 2  # the rule holds T1 back, not the whole pool
 
 
-def test_a_determined_lean_test_with_no_resource_overlaps_its_copies():
+def test_a_determined_lean_test_with_no_resource_overlaps_its_copies(run_copies):
     recorder = OverlapRecorder()
-    run_red_checks(repeat_copies([lean(dict(id="T1", **state_free()), determined=True)]), recorder, 8)
+    run_copies([lean(dict(id="T1", **state_free()), determined=True)], recorder, 8)
     assert most_copies_at_once(recorder, "T1") >= 2
 
 
@@ -184,29 +209,33 @@ def test_per_test_runs_record_each_tests_slowest_plain_run(tmp_path, monkeypatch
     """A mutant's limit is sized from plain seconds (WP-mut M1.1): BASELINE times every copy's pytest
     process and keeps each test's slowest copy, the contended run a mutant's own run resembles."""
     from conftest import ptm_state
+    from runner_items import watch_copies
     from test_ptm_run import ADULT, TOTAL, baseline, init, project_with
 
     project, contract = project_with(tmp_path, {}, [ADULT, TOTAL], monkeypatch)
     init(project, contract)
-    real, lock, durations, arrivals = ptm_baseline.run_pytest_node, threading.Lock(), [], []
+    lock, durations, arrivals = threading.Lock(), [], []
 
-    def second_copy_of_t1_is_slow(python, root, node, *args, **kwargs):
+    def plain_t1(command) -> bool:
+        return "coverage" not in command and any(a.endswith("::test_adult") for a in command)
+
+    def second_copy_of_t1_is_slow(command, _env):
         """T1 is state-free, so its copies may overlap (ISSUES C3); arrivals are counted under the lock, so
         exactly one call is the second to arrive and is slowed."""
-        if not node.endswith("::test_adult"):
-            return real(python, root, node, *args, **kwargs)
-        started = time.monotonic()
+        if not plain_t1(command):
+            return
         with lock:  # counted as a call starts, not ends: copies that overlap must not both be first
-            arrivals.append(started)
+            arrivals.append(command)
             arrival = len(arrivals)
         if arrival == 2:
             time.sleep(2)
-        done = real(python, root, node, *args, **kwargs)
-        with lock:
-            durations.append(time.monotonic() - started)
-        return done
 
-    monkeypatch.setattr(ptm_baseline, "run_pytest_node", second_copy_of_t1_is_slow)
+    def timed(command, _env, started):
+        if plain_t1(command):
+            with lock:
+                durations.append(time.monotonic() - started)
+
+    watch_copies(monkeypatch, start=second_copy_of_t1_is_slow, end=timed)
     baseline(project)
     plain = ptm_state(project)["plain_seconds"]
     assert set(plain) == {"T1", "T2"}
@@ -258,8 +287,7 @@ def test_batch_count_never_exceeds_the_parallel_safe_tests():
 
 
 def test_a_busy_machine_reduces_the_batches_linearly_to_two():
-    """Schema D22, the human's "a busy machine should not drop batch to 1. It should reduce it linearly but
-    not have the default to 1" (2026-12-15): two or more parallel-safe tests never run in one batch."""
+    """Schema D22, ruled 2026-12-15: two or more parallel-safe tests never run in one batch."""
     batch_count = REAL_BATCH_COUNT  # conftest injects N = 1 elsewhere
 
     needs_cpus(8)
@@ -344,9 +372,10 @@ def test_suite_plan_gives_the_notice_when_the_load_cannot_be_read(monkeypatch, c
 
 def test_plain_seconds_are_the_slowest_unmeasured_copy(tmp_path, monkeypatch):
     """Slice 1b: copy 1 runs under coverage, so a test's plain seconds are the max over copies 2-3 alone. The
-    clock is a boundary: each copy's end reads its scripted duration, so the check is an equality."""
-    from types import SimpleNamespace
+    runner is a boundary: each copy's result carries its scripted duration, so the check is an equality."""
+    from dataclasses import replace
 
+    import ptm_copies
     from conftest import ptm_state
     from test_ptm_run import ADULT, TOTAL, baseline, init, project_with
 
@@ -354,19 +383,13 @@ def test_plain_seconds_are_the_slowest_unmeasured_copy(tmp_path, monkeypatch):
     init(project, contract)
     durations = {("T1", 1): 100.0, ("T1", 2): 20.0, ("T1", 3): 30.0,
                  ("T2", 1): 7.0, ("T2", 2): 50.0, ("T2", 3): 40.0}
-    local, real_once = threading.local(), ptm_baseline.run_once
+    real = ptm_copies.LocalBackend.run
 
-    def clock() -> float:  # a copy's start reads 0, its end the copy's duration
-        copy, local.copy = getattr(local, "copy", None), None
-        return durations.get(copy, 0.0)
+    def scripted(backend, source, items):
+        return [replace(result, duration_s=durations[test_id, int(copy)])
+                for result in real(backend, source, items) for test_id, copy in [result.id.split("#")]]
 
-    def run_once(run, test, *args, **kwargs):
-        outcome = real_once(run, test, *args, **kwargs)
-        local.copy = (test["id"], kwargs["copy"])
-        return outcome
-
-    monkeypatch.setattr(ptm_baseline, "time", SimpleNamespace(monotonic=clock))
-    monkeypatch.setattr(ptm_baseline, "run_once", run_once)
+    monkeypatch.setattr(ptm_copies.LocalBackend, "run", scripted)
     baseline(project)
     assert ptm_state(project)["plain_seconds"] == {"T1": 30.0, "T2": 50.0}
 

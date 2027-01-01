@@ -24,10 +24,10 @@ INVARIANTS: The suite runs every contract test. It starts beside the per-test ru
     measurement, taken after the per-test runs and the suite, never from the suite's coverage (schema
     D23); the stamp's code digest is the run's `code_sha256` only while the code still has it. State is
     saved only from the caller's thread.
-EXCLUDES: Running one test, its order, the suite command and how its limit is sized, timing (ptm_baseline.py); the green
+EXCLUDES: Running and judging a test's copies (ptm_copies.py), their order, the suite command and how its limit is sized, timing (ptm_baseline.py); the green
     record and the one rule by which held runs may be reused (ptm_evidence.py runs_reusable); phase
     changes (ptm_run.py, ptm_final.py); the refusal count (ptm_loop.py).
-DEPENDS_ON: ptm_baseline.py, ptm_evidence.py (run_digests, adoptable_green,
+DEPENDS_ON: ptm_baseline.py, ptm_copies.py (per_test_runs), ptm_evidence.py (run_digests, adoptable_green,
     runs_reusable, held_record), ptm_depmap.py (save_measured,
     affected_since_green), ptm_loop.py (fail); tf_evidence.py (log_run, write_json_atomic), tf_loop.py,
     tf_run.py (write_json), tf_tests_phase.py (available_memory).
@@ -56,7 +56,6 @@ from ptm_baseline import (
     dependency_key,
     dependency_map,
     failure_text,
-    per_test_runs,
     production_files,
     state_free,
     suite_cases,
@@ -65,6 +64,7 @@ from ptm_baseline import (
     worker_count,
     write_coverage_rc,
 )
+from ptm_copies import per_test_runs
 from ptm_depmap import affected_since_green, read_depmap, save_measured
 from ptm_evidence import adoptable_green, held_record, run_digests, runs_reusable
 from ptm_loop import fail

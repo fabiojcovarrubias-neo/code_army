@@ -39,8 +39,9 @@ INVARIANTS: A session counts as complete only when the same `advance` that launc
     group whose mirror cannot be built, or puts one of the session's test or target files beyond
     MAX_PATH while long paths are off, is an interrupted session of its own; its siblings go on.
 EXCLUDES: The commands, purges and the classification table (ptm_gremlins.py); refusals and caps
-    (ptm_loop.py); the state file (ptm_run.py); comparing kills with the contract (COMPARISON).
-DEPENDS_ON: ptm_baseline.py, ptm_concurrent.py, ptm_depmap.py, ptm_gremlins.py, ptm_loop.py;
+    (ptm_loop.py); the state file (ptm_run.py); comparing kills with the contract (COMPARISON); the
+    approved list a run may plant exactly (ptm_chosen.py, D26).
+DEPENDS_ON: ptm_baseline.py, ptm_chosen.py, ptm_concurrent.py, ptm_depmap.py, ptm_gremlins.py, ptm_loop.py;
     tf_evidence.py, tf_loop.py, tf_run.py of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2.4 "Sessions", "Resume", "Classification", "Other gates", §4 "Running
     mutants"; owner decisions C1, C2 and C4 of 2026-12-08 (audit 3); SPEC-parallel-by-default rev 2
@@ -60,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ptm_baseline import MAX_WORKERS, code_digest, suite_case_seconds, worker_count
+from ptm_chosen import place_chosen, planted_errors, session_targets
 from ptm_concurrent import (
     MAX_PATH,
     beyond_max_path,
@@ -91,7 +93,6 @@ from ptm_gremlins import (
     run_session,
     session_command,
     session_idle_limit,
-    targets_of,
 )
 from ptm_loop import count_refusal, fail, next_action
 from tf_evidence import log_run
@@ -254,7 +255,7 @@ def report_by_project_id(run: Run, key: str, report: dict) -> dict[str, dict]:
 def group_session(run: Run, group: Group, tests: list[dict]) -> tuple[int, dict]:
     """One full session of one group with the marker, purge and clear-cache rules: its number and
     report, an empty report when Gremlins skipped mutation. Used by `prove --full`."""
-    return launch_session(run, Launch(group, targets_of(tests), store_of(run, group.key), cache=True))
+    return launch_session(run, Launch(group, session_targets(run, tests), store_of(run, group.key), cache=True))
 
 
 def launch_session(run: Run, launch: Launch) -> tuple[int, dict]:
@@ -334,6 +335,7 @@ def _run_one(run: Run, launch: Launch, number: int, workers: int, clear: bool, l
     command = session_command(run.state["python"], root, launch.group, launch.targets, workers,
                               clear and launch.cache, launch.cache, mutant_limit=limits.mutant,
                               coverage_limit=limits.coverage)
+    place_chosen(run, root, launch.store)
     started = time.monotonic()
     session = run_session(command, root, launch.store, output=session_output(run, number), idle_limit=limits.idle,
                           test_order=run.state["test_order"])
@@ -407,9 +409,9 @@ def advance_mutation(run: Run) -> str:
         fail(run, "the production-code digest changed during MUTATION; gremlin ids are tied to the code (F16)")
     tests = run.tests()
     pending = [g for g in groups_of(tests) if g.key not in run.state["mutation"]["done"]]
-    if not pending:
+    if not pending or run.state.get("chosen") == []:  # an approved list that names no mutant
         return _finish(run, tests)
-    launches = [Launch(g, targets_of(tests), store_of(run, g.key), cache=True) for g in pending]
+    launches = [Launch(g, session_targets(run, tests), store_of(run, g.key), cache=True) for g in pending]
     results = launch_sessions(run, launches)
     skipped = next((number for number, report in results if report == {}), None)
     if skipped is not None:
@@ -445,6 +447,8 @@ def session_rows(run: Run, group: Group, number: int, report: dict, name: str,
                   f"their cache entries are deleted and `advance` reruns the session")
     if root != run.project:
         project_ids(run, root, classes.rows)
+    if errors := planted_errors(run, classes.rows, whole=keep is None):
+        fail(run, f"session {number} ({group.key}) did not plant exactly the approved mutants:\n" + "\n".join(errors))
     rows = [r for r in classes.rows if keep is None or keep(r)]
     stamp_test_digests(run, group, rows)
     write_json(run.folder / "gremlins" / f"classes-{name}.json", {"session": number, "rows": rows})

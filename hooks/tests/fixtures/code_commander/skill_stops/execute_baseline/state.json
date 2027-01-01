@@ -1,0 +1,31 @@
+{
+  "run_id": "r1",
+  "project": "C:/captures/bt_exec2/test_execute_baseline0/p",
+  "python": "C:\\project\\.venv\\Scripts\\python.exe",
+  "contract_source": "C:/captures/bt_exec2/test_execute_baseline0/p/.testing_forces/p1/test_contract.json",
+  "contract_sha256": "650a7c207494de28fd18c8040138fbc8fd7891bb4eba455aab46f7152731a615",
+  "improvement_scope": "risk",
+  "checkpoint_run": false,
+  "built_pieces": false,
+  "left_out": [],
+  "memory_per_worker": 209715200,
+  "testpaths": [
+    "tests"
+  ],
+  "phase": "BASELINE",
+  "item": null,
+  "round": 0,
+  "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+  "cache_cleared": false,
+  "session": 0,
+  "checkpoint": 0,
+  "green": {},
+  "deps": {},
+  "failures": {},
+  "fixes": {},
+  "builder_returns": {},
+  "checkpoint_order": {
+    "plugin": "randomly",
+    "seed": 1695185952
+  }
+}

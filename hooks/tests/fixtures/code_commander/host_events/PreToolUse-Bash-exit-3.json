@@ -1,0 +1,15 @@
+{
+ "permission_mode": "default",
+ "effort": {
+  "level": "medium"
+ },
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "PreToolUse",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "exit 3",
+  "description": "Run exit 3"
+ }
+}

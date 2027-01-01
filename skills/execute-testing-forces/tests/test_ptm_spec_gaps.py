@@ -39,11 +39,15 @@ def open_next(project: Path) -> str:
     return ptm_state(project)["item"]
 
 
-def stopped_on_gaps(tmp_path: Path, monkeypatch) -> tuple[Path, list[str], dict[str, str]]:
+def stopped_on_gaps(tmp_path: Path, monkeypatch, spec_addition: str = "") -> tuple[Path, list[str], dict[str, str]]:
     """A calc lean `all` run whose first and last items were triaged `unspecified` and the middle
-    one `equivalent`: the run is at WAITING_SPEC. Returns the project, the items and the output of
-    each item's triage."""
+    one `equivalent`: the run is at WAITING_SPEC. `spec_addition` is appended to the spec before
+    the first triage, so the stop records the spec with it. Returns the project, the items and the
+    output of each item's triage."""
     project = scoped_lean_project(tmp_path, monkeypatch, "all")
+    if spec_addition:
+        with (project / "spec.md").open("a", encoding="utf-8") as handle:
+            handle.write(spec_addition + "\n")
     items = ptm_state(project)["improvement_items"]
     assert len(items) == 3, items
     outs = {}
@@ -225,3 +229,145 @@ def test_scope_risk_and_a_pre_d19_state_still_close_unspecified(tmp_path, monkey
     assert not (run_folder(project) / "spec_gaps.json").exists()
     code, out = ptm_cli("resume")
     assert code == 1 and "DONE" in out and ptm_state(project)["phase"] == "DONE", out
+
+
+# ---------------------------------------------------------------- permitted_by_spec (D24, ruling R6)
+
+PERMIT_CLAUSE = "What is_adult returns for a negative age is not part of the interface."
+CHANGE = "is_adult answers differently for a negative age"
+
+
+def ruling_file(tmp_path: Path) -> Path:
+    path = tmp_path / "rulings" / "session_rulings.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("- **R6.** The human rules the negative-age mutant permitted by the spec.\n", encoding="utf-8")
+    return path
+
+
+def permitted(project: Path, approval: Path, **fields):
+    return triage(project, "permitted_by_spec", **{
+        "behaviour": GAPS[0][0], "reason": "the spec's clause leaves it free; the human's ruling R6 adjudicates it",
+        "change": CHANGE, "clause": PERMIT_CLAUSE, "approval": str(approval)} | fields)
+
+
+def test_a_permitted_by_spec_triage_names_its_change_clause_and_approval():
+    from ptm_formats import check_triage
+
+    doc = {"round": 1, "mutant": "g1", "verdict": "permitted_by_spec", "behaviour": "b", "reason": "r"}
+    fields = {e.split(":")[0] for e in check_triage(doc, "g1", 1)}
+    assert {"change", "clause", "approval"} <= fields, fields
+    assert check_triage(doc | {"change": "c", "clause": "k", "approval": "a"}, "g1", 1) == []
+    assert check_triage(dict(doc, verdict="equivalent"), "g1", 1) == []
+
+
+def test_an_adjudicated_resume_lets_permitted_by_spec_close_a_gap_reported_apart(tmp_path, monkeypatch):
+    project, items, _ = stopped_on_gaps(tmp_path, monkeypatch, PERMIT_CLAUSE)
+    g1, _, g3 = items
+    ruling = ruling_file(tmp_path)
+    before = state_bytes(project)
+    code, out = ptm_cli("resume", "--adjudication", str(ruling.with_name("missing.md")))
+    assert code == 1 and state_bytes(project) == before, out
+    code, out = ptm_cli("resume", "--adjudication", str(ruling))
+    assert code == 0, out
+    state = ptm_state(project)
+    assert state["phase"] == "IMPROVEMENT" and "spec_amendments" not in state
+    [record] = state["adjudications"]
+    assert record["items"] == [g1, g3]
+    assert record["spec_sha256"] == lf_sha256(project / "spec.md")
+    assert record["sha256"] == hashlib.sha256(ruling.read_bytes()).hexdigest()
+    assert Path(record["adjudication"]).samefile(ruling)
+    assert open_next(project) == g1
+    draft = tmp_path / "draft.json"
+    draft.write_text(json.dumps({"round": ptm_state(project)["round"], "mutant": g1, "verdict": "permitted_by_spec",
+                                 "behaviour": GAPS[0][0], "reason": "r", "change": CHANGE,
+                                 "clause": "Negative ages are refused.", "approval": str(ruling)}), encoding="utf-8")
+    code, out = ptm_cli("check", "triage", str(draft))  # the agents' own check sees the run-level rule too
+    assert code == 1 and "clause" in out, out
+    code, out = permitted(project, ruling, clause="Negative ages are refused.")  # not in the spec
+    assert code == 1 and ptm_state(project)["item"] == g1, out
+    original = ruling.read_bytes()
+    ruling.write_bytes(original + b"- g7 is permitted too.\n")  # the ruling edited after it was recorded
+    code, out = permitted(project, ruling)
+    assert code == 1 and ptm_state(project)["item"] == g1, out
+    ruling.write_bytes(original)
+    # the same file recorded again, edited, for g3 only: neither the record covering g1 (old digest)
+    # nor the one with the file's digest (not covering g1) approves g1; each refusal counts toward FAILURE_CAP
+    edited = original + b"- R8. g3 is permitted.\n"
+    ruling.write_bytes(edited)
+    edit_state(project, adjudications=[record, dict(record, sha256=hashlib.sha256(edited).hexdigest(), items=[g3])])
+    code, out = permitted(project, ruling)
+    assert code == 1 and ptm_state(project)["item"] == g1, out
+    ruling.write_bytes(original)
+    edit_state(project, adjudications=[record])
+    copy = ruling.with_name("copy.md")
+    copy.write_bytes(original)  # a file no adjudication recorded, even with the ruling's very bytes
+    code, out = permitted(project, copy)
+    assert code == 1 and ptm_state(project)["item"] == g1, out
+    code, out = permitted(project, ruling)
+    assert code == 0, out
+    assert ptm_state(project)["improvement"][g1]["verdict"] == "permitted_by_spec"
+    assert ptm_state(project)["item"] == g3
+    assert triage(project, "equivalent")[0] == 0
+    out = finish_run(project)
+    report = read_doc(project, "report.json")
+    row = mutant_rows(project)[g1]
+    assert report["closed_permitted_by_spec"] == [{
+        "item": g1, "mutant": {k: row[k] for k in ("id", "file", "line", "operator", "description")},
+        "behaviour": GAPS[0][0], "change": CHANGE, "clause": PERMIT_CLAUSE, "approval": str(ruling),
+        "reason": "the spec's clause leaves it free; the human's ruling R6 adjudicates it"}]
+    assert report["closed_unspecified"] == []
+    assert g1 in survived_ids(project, "mutants-final.json")  # Gremlins' own class is unchanged
+    counts = report["mutation"]
+    assert counts["permitted_by_spec"] == 1
+    assert counts["survived"] == len(survived_ids(project, "mutants-final.json")) - 1
+    assert counts["score"] == round(counts["killed"] / (counts["killed"] + counts["survived"] + 1), 4)
+    assert "Closed as permitted by the spec: 1" in out and "still counted survived" not in out, out
+    assert f"{counts['survived']} survived, 1 permitted by the spec," in out, out
+
+
+def test_permitted_by_spec_is_refused_without_an_adjudicated_resume(tmp_path, monkeypatch):
+    project, items, _ = stopped_on_gaps(tmp_path, monkeypatch, PERMIT_CLAUSE)
+    ruling = ruling_file(tmp_path)
+    amend_and_resume(project)  # a spec amendment only: no human adjudication is recorded
+    assert open_next(project) == items[0]
+    code, out = permitted(project, ruling)
+    assert code == 1 and ptm_state(project)["item"] == items[0], out
+    assert items[0] not in ptm_state(project)["improvement"] or \
+        ptm_state(project)["improvement"][items[0]].get("verdict") != "permitted_by_spec"
+    code, out = ptm_cli("resume", "--adjudication", str(ruling))
+    assert code == 1 and ptm_state(project)["phase"] == "IMPROVEMENT", out
+    edit_state(project, phase="WAITING_BUILDER")
+    (run_folder(project) / "defects.json").write_text(json.dumps({"defects": []}), encoding="utf-8")
+    before = state_bytes(project)
+    code, out = ptm_cli("resume", "--adjudication", str(ruling))
+    assert code == 1 and state_bytes(project) == before, out
+
+
+def test_an_amendment_that_drops_a_permitted_clause_reopens_that_closure(tmp_path, monkeypatch):
+    project, items, _ = stopped_on_gaps(tmp_path, monkeypatch, PERMIT_CLAUSE)
+    g1, _, g3 = items
+    ruling = ruling_file(tmp_path)
+    assert ptm_cli("resume", "--adjudication", str(ruling))[0] == 0
+    assert open_next(project) == g1
+    assert permitted(project, ruling)[0] == 0
+    assert triage(project, "unspecified", **gap_fields(2))[0] == 0
+    assert ptm_state(project)["phase"] == "WAITING_SPEC"
+    assert [g["item"] for g in read_doc(project, "spec_gaps.json")["gaps"]] == [g3]
+    spec = project / "spec.md"
+    with spec.open("a", encoding="utf-8") as handle:
+        handle.write("Totals are integers.\n")  # an amendment that keeps the permitted clause
+    assert ptm_cli("resume")[0] == 0
+    state = ptm_state(project)
+    assert state["improvement"][g1]["verdict"] == "permitted_by_spec"
+    assert state["spec_amendments"][-1]["items"] == [g3]
+    assert open_next(project) == g3
+    assert triage(project, "unspecified", **gap_fields(2))[0] == 0
+    assert ptm_state(project)["phase"] == "WAITING_SPEC"
+    spec.write_text("# Spec\nA negative age is refused with ValueError.\n", encoding="utf-8")  # the clause is gone
+    second = ruling.with_name("second.md")
+    second.write_text("- R9. g3 stays a gap.\n", encoding="utf-8")
+    code, out = ptm_cli("resume", "--adjudication", str(second))  # amended and adjudicated at once
+    assert code == 0 and g1 in out and g3 in out, out  # the resume names every item it reopened
+    state = ptm_state(project)
+    assert g1 not in state["improvement"] and set(state["spec_amendments"][-1]["items"]) == {g1, g3}
+    assert state["adjudications"][-1]["items"] == [g3]  # the ruling adjudicates the gap, not the reopened g1

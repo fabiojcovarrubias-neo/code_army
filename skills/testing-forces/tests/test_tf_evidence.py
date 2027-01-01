@@ -197,9 +197,9 @@ def test_a_red_check_that_could_not_finish_is_never_recorded(project, run_folder
     import tf_code_checks
 
     at_t1(project, run_folder)
-    sleeper = "import time\n\ndef test_total():\n    time.sleep(30)\n    assert cart.total([2, 3]) == 5\n"
+    sleeper = "import time\n\ndef test_total():\n    time.sleep(120)\n    assert cart.total([2, 3]) == 5\n"
     write_test(project, IMPORT + sleeper)
-    monkeypatch.setattr(tf_code_checks, "RED_TIMEOUT", 3)
+    monkeypatch.setattr(tf_code_checks, "RED_TIMEOUT", 20)
     for _ in range(2):
         code, out = run_cli("red-check", "T1")
         assert code == 1 and "did not finish" in out

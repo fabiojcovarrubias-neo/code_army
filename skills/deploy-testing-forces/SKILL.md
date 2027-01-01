@@ -46,6 +46,7 @@ are the human's steps, never yours. The human also ignores `.hypothesis/` in the
 | AUDIT | one `lt-auditor` (audit-tests), batched over every test | CLEAN, else a fix round; at most 10 write rounds |
 | DONE | `lt_run.py` | final gate and pin re-check pass; `test_contract.json` written |
 | AMEND | `lt-evaluator` (determine-resources), then `lt-auditor` (audit-resources) | CLEAN and the drift check passes: `forces.parallel` rebuilt; at most 10 rounds |
+| REPAIR | a fresh `lt-author` (repair-test or improve-test) inside master-coder-ICAA | `advance` accepts or refuses the one round; either way back to DONE |
 
 ## Run
 
@@ -69,10 +70,44 @@ are the human's steps, never yours. The human also ignores `.hypothesis/` in the
    `amend-parallel`, then the same `status`/`advance` loop until `status` says DONE. It records each
    seam's and test's `resources`, has them audited, and rebuilds only `forces.parallel` and
    `determined_by`; tests and red checks are untouched. If the amendment is blocked, report its
-   reason and stop: the contract is unchanged.
-5. **Blocked.** Report the reason `status` prints and the latest findings, and stop. Run
+   reason and stop, unless a standing rule covers it (next section): the contract is unchanged.
+5. **Repair one test.** On a DONE run, when a designed test fix or suite improvement arrives
+   (execute-testing-forces' `FIX-` or `IMPROVE-` phase, a pair's accepted fix, the Architect's
+   round-8 reply, or the fallback proof author's fix), run
+   `repair-test <id> --design <file> [--improve] [--fix-digest <sha256>]`, then one `status`
+   hand-out and one `advance`. Exit 0 means accepted; exit 1 means that round is refused, the
+   tests and contract unchanged: report it and stop, since the caller counts the rounds
+   (references/schema.md "Repair one test"). `capabilities` prints what the step offers.
+6. **Scoped run.** When Code Commander changes named entries of a DONE contract, start a new run
+   with `init <run-id> --spec <path> --scope <DONE run folder> --entries <ids>` and run the same
+   loop. It rewrites or adds only those entries and their tests, may add their stubs to existing
+   files, and at DONE writes the entries into the DONE run's `test_contract.json`; an untouched
+   test changed meanwhile BLOCKs it with the DONE contract unchanged (references/schema.md "Scoped
+   deploy run"). When a slice's run starts, `--entries` may hold `new`, alone or beside ids: the
+   write rounds then give the new tests their ids. For a split the Architect approved, add `--split <ruling.json>` with `--entries`
+   naming the one entry split ("A split").
+7. **Blocked.** Report the reason `status` prints and the latest findings, and stop, unless the
+   block is a cap that a standing rule covers (next section). Run
    `block "<reason>"` yourself only for a blocker the script cannot see, such as a spec that
    contradicts itself.
+
+## Standing rules at a cap
+
+A cap stops the run so that a person decides whether more rounds are worth it. The human may have
+decided that already, in the project instructions, a CLAUDE.md or this conversation. When `status`
+offers `standing-rule`, at BLOCKED or at DONE with a blocked amendment:
+
+1. Find their words that cover it. "Fix failures and keep going without asking me" covers a round
+   or refusal cap. No rule covers a merge, a secret, a permission prompt, a step that cannot be
+   undone, or what the spec should say. When you are not sure a rule covers it, report and stop.
+2. Do first what the rule prescribes for repeated failures, such as another way of finding the
+   cause: the same rounds again tend to end the same way.
+3. Run `standing-rule --rule "<their exact words>" --why "<why they cover this cap>"`. It records
+   the cap as reached, accepts nothing, and allows one more cap's worth. Then carry on as usual.
+4. In the final report, name every entry of `standing_rules` in `state.json`.
+
+Quote only words the human wrote, never another agent's or a tool's. Inside a Code Commander run the
+command is refused: there the cap pauses for the Architect (CODE_COMMANDER_CONTRACT_V3.2 §3.6.1).
 
 ## Red flags
 
@@ -83,6 +118,6 @@ are the human's steps, never yours. The human also ignores `.hypothesis/` in the
 | "I'll run pytest to see how it fails" | Read `evidence/red/T<k>.json`. Only `lt_run.py` runs tests. |
 | "I'll resume the last author for the fix round" | Every task goes to a fresh agent. |
 | "I'll edit state.json or test_contract.json to unblock" | Only `lt_run.py` writes them. |
-| "Round 10 still holds a finding; one more round" | The cap is the human's. Report and stop. |
+| "Round 10 still holds a finding; one more round" | The cap is the human's. Report and stop, unless their standing instructions cover it ("Standing rules at a cap"). |
 | "I'll install Hypothesis or add the pin" | The human installs and pins. Report `init`'s refusal. |
 | "Now I'll run the mutants" | Stop at DONE. Mutation testing is pass 2. |

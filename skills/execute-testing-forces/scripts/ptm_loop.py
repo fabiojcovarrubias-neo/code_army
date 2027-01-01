@@ -2,7 +2,7 @@
 
 INTENT: Hold once the rules every phase shares, so the order of work, the agent hand-overs and the
     caps never depend on the coordinator remembering them.
-OWNS: The caps (FAILURE_CAP, ROUND_CAP, CHECK_CAP, BUILDER_CAP); the table of agent steps (the
+OWNS: The caps (FAILURE_CAP, ROUND_CAP; no per-test cap, §3.6.3 item 3); the table of agent steps (the
     round folder, writer agent and task, auditor task of each); the five spawn lines; the round
     numbers of an item's step and its cap; refusing an attempt at the current item (FAILURE_CAP);
     validating an audit file against the round's work file; the next action printed by `status`
@@ -10,37 +10,41 @@ OWNS: The caps (FAILURE_CAP, ROUND_CAP, CHECK_CAP, BUILDER_CAP); the table of ag
     D20).
 INPUTS: A run (ptm_run.Run): its folder, state, phase, item, step and round.
 OUTPUTS: Next-action text; GateError on a refusal or a cap; state changes saved through the run.
-INVARIANTS: No item is refused more than FAILURE_CAP times; a cap reached blocks the run and
-    raises GateError. Round files are never reused: a step that starts again on an item numbers
+INVARIANTS: An item refused FAILURE_CAP times, or a round cap reached, blocks the run and raises
+    GateError; only a recorded standing rule (state `standing_rules`) lets it go on, for one more
+    cap. Round files are never reused: a step that starts again on an item numbers
     its rounds after the highest round file already in its folder, and its cap counts only the
-    rounds since that start (`round_base`). An audit counts only when it names the work file by
-    digest and has the current round.
+    rounds since that start (`round_base`) or since a standing rule continued it. An audit counts
+    only when it names the work file by digest and has the current round.
 EXCLUDES: The state file and its writer, phase order and advance (ptm_run.py, ptm_diagnosis.py);
     the green runs (ptm_baseline.py); pass 1's `fail`, `_next_round` and `next_action`, which name
     pass 1's own phases; the format checks (ptm_formats.py, tf_formats.py).
 DEPENDS_ON: ptm_cc_contract.py (cc_command); tf_formats.py (check_audit), tf_loop.py (GateError,
-    block, read_json, sha256_file) of the testing-forces skill.
+    block, blocked_text, read_json, rules_note, sha256_file) of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2 "Caps" and the phase table; §3 run folder; ruling 4 (no writer without
-    an auditor, one item audited before the next).
+    an auditor, one item audited before the next); CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 3 (no
+    per-test limit ends a test's 8-round cycle).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ptm_cc_contract import cc_command
 from tf_formats import check_audit
-from tf_loop import GateError, block, read_json, sha256_file
+from tf_loop import GateError, block, blocked_text, read_json, rules_note, sha256_file
 
 if TYPE_CHECKING:
     from ptm_run import Run
 
 FAILURE_CAP = 5  # refused attempts per item: an invalid file, a failed gate, an interrupted session
 ROUND_CAP = 5  # author/evaluator-auditor rounds per item
-CHECK_CAP = 3  # code-commander fix rounds per test
-BUILDER_CAP = 3  # builder returns for the same test
+# No per-test limit on builder returns or test-fix rounds: a test's rounds run in Code Commander's
+# 8-round cycles with no cap, and round 8 is the Architect's, never a block of this skill
+# (CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 3, §4.3). Both counts are still kept per test.
 DEFECTS = "defects.json"
 SPEC_GAPS = "spec_gaps.json"  # the open spec gaps a run under the scope `all` waits on (D20)
 AUDITOR = "ptm-auditor"
@@ -71,6 +75,11 @@ def start_rounds(run: Run, folder: Path) -> None:
     run.state["round"] = run.state["round_base"] = max(used, default=0) + 1
 
 
+def restart_rounds(run: Run) -> None:
+    """Count this step's rounds towards its cap from the next one; its round numbers go on."""
+    run.state["round_base"] = run.state["round"] + 1
+
+
 def rounds_used(run: Run) -> int:
     return run.state["round"] - run.state["round_base"] + 1
 
@@ -80,9 +89,15 @@ def work_files(run: Run) -> tuple[Path, Path]:
     return folder / f"r{round_no}.json", folder / f"r{round_no}.audit.json"
 
 
-def next_round(run: Run, cap: int, why: str) -> str:
+def next_round(run: Run, cap: int, why: str, on_cap: Callable[[str], None] | None = None) -> str:
+    """The item's next round of its step, or at `cap` rounds a block: `on_cap(reason)` when given (an
+    undecided verdict `resume` continues, ptm_continue.block_undecided), else a plain one."""
     if rounds_used(run) >= cap:
-        block(run, f"{run.state['item']} still has critical or major findings after {cap} rounds")
+        reason = f"{run.state['item']} still has critical or major findings after {cap} rounds"
+        if on_cap is None:
+            block(run, reason, "rounds")
+        else:
+            on_cap(reason)
         raise GateError(next_action(run))
     run.state["round"] += 1
     run.save()
@@ -94,12 +109,16 @@ def next_round(run: Run, cap: int, why: str) -> str:
 
 def count_refusal(run: Run, message: str) -> str:
     """Count one refused attempt at the current item (its id, else the phase); at FAILURE_CAP the
-    run blocks and GateError is raised. Returns the attempt note for a refusal message."""
+    run blocks and GateError is raised. Returns the attempt note for a refusal message. A gate run
+    on a BLOCKED run counts nothing, so it never replaces what stopped the run."""
+    if run.state["phase"] == "BLOCKED":
+        return "(the run is BLOCKED; this attempt is not counted)"
     failures = run.state.setdefault("failures", {})
     item = run.state.get("item") or run.state["phase"]
     failures[item] = failures.get(item, 0) + 1
     if failures[item] >= FAILURE_CAP:
-        block(run, f"{item} was refused {FAILURE_CAP} times; the last reason:\n{message}")
+        block(run, f"{item} was refused {FAILURE_CAP} times; the last reason:\n{message}",
+              "refusals")
         raise GateError(next_action(run))
     run.save()
     return f"(refused attempt {failures[item]} of {FAILURE_CAP} for {item})"
@@ -165,19 +184,23 @@ def _spec_gaps_text(run: Run) -> str:
               "assert behaviour the spec leaves free.",
               "Report every gap to the human and stop.",
               f"Once the human has amended the spec {doc['spec']}, run `resume`: it re-triages exactly "
-              "these items."]
+              "these items.",
+              "If instead the human has ruled in a file that the spec already leaves a gap's change free, "
+              "run `resume --adjudication <that file>`: the re-triage may then close it as "
+              "`permitted_by_spec`, quoting the spec clause and citing that file (D24)."]
     return "\n".join(lines)
 
 
 def next_action(run: Run) -> str:
     phase, step = run.state["phase"], run.state.get("step")
     if phase == "DONE":
-        return f"DONE. Report {(run.folder / 'report.json').as_posix()} to the human, then stop."
+        return (f"DONE. Report {(run.folder / 'report.json').as_posix()} to the human, then stop."
+                + rules_note(run.state))
     if phase == "FINAL":
         return ("Run `advance` in the background: the final checkpoint (rerun only when a test changed), "
                 "then every group's changed mutants in one session per group at once, then the report.")
     if phase == "BLOCKED":
-        return f"BLOCKED: {run.state.get('blocked')}. Report this to the human and stop."
+        return blocked_text(run.state)
     if phase == "WAITING_BUILDER":
         return (f"WAITING_BUILDER: the production code has defects, listed in "
                 f"{(run.folder / DEFECTS).as_posix()}. Report them to the human and stop. Once the "

@@ -196,6 +196,14 @@ check").
   item, the audit file, the findings) for the next writer, until the next item is accepted or
   the run leaves DESIGN for TESTS, which has no author-auditor writer to read them.
 
+## Caps in `state.json`
+
+- `capped`: at a block caused by a cap, the `cap` (`rounds` or `refusals`), `phase`, `item`, `round`
+  and `reason`. Only a block with `capped` may be continued by `standing-rule`.
+- `standing_rules`: every cap continued so: its `capped` entry with the `rule`, `why` and
+  `applied_at`. The cap stays recorded as reached; the findings that led to it stay open.
+- `cap_base`: the `phase`, `item` and `round` a continued item's rounds are counted from.
+
 ## The red check
 
 A test is red for the right reason when all of these hold:

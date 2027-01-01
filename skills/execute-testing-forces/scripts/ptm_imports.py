@@ -23,7 +23,7 @@ ASSUMES: Imports run on pytest's main thread; the code under test loads through 
 EXCLUDES: Switching to a test's node id at setup and teardown (ptm_contexts.py); reading the contexts and
     the test-time filter (ptm_baseline.lines_by_test).
 DEPENDS_ON: pytest, coverage and the standard library: it runs in the target project's interpreter.
-SOURCE_OF_TRUTH: schema D23 (copy 1's labels) and SESSION_RULINGS §7-§8.2 ("Code: test-time lines only").
+SOURCE_OF_TRUTH: schema D23 (copy 1's labels) and D12 (test-time lines only).
 """
 
 from __future__ import annotations

@@ -12,9 +12,9 @@ OUTPUTS: A list of error strings, each naming the field at fault; empty when the
 INVARIANTS: Every rule is covered and none exceeds its budget; every boundary is claimed by a row
     that lists its rule and a stub at its seam; a cut id is never reused; an audit is ISSUES
     exactly when a finding is critical, major or redundant.
-EXCLUDES: Reading run files, refusals and caps (lt_run.py); the source checks of boundaries and
-    Hypothesis settings (lt_source_checks.py); the stub and red checks (testing-forces); judging
-    content (the agents).
+EXCLUDES: Reading run files, refusals and caps (lt_run.py); the source checks of boundaries
+    (lt_boundaries.py) and Hypothesis settings (lt_source_checks.py); the stub and red checks
+    (testing-forces); judging content (the agents).
 DEPENDS_ON: testing-forces tf_formats.py (`_require`, `_strings`, `_stub_conflicts`,
     `_node_conflicts`, `PYTEST_FILE`, `MAX_TESTS_PER_FILE`, `SHA`) and tf_code_checks.py
     (`_parse_def`, `_signature_params`), imported, never copied.
@@ -281,6 +281,27 @@ def check_write(doc: dict, evaluation: dict, previous_audit: dict | None,
     elif doc["round"] > 1:
         errors += _response_errors(doc, rows, previous_audit)
     return errors
+
+
+def check_added_row(row: object, rows: list[dict], evaluation: dict, test_id: str) -> list[str]:
+    """One suite-improvement row added to the accepted `rows`: its shape, the id it was opened
+    for, rules of the evaluation (it adds no rule, contract §11.5), and the write round's node,
+    stub, seam and boundary checks over all rows. Budgets are not checked: an improvement adds a
+    test beyond them by design (contract §3.6.1)."""
+    if not isinstance(row, dict):
+        return ["tests[0]: must be an object"]
+    if errors := _row_errors(row, 0):
+        return errors
+    errors = [] if row["id"] == test_id else [f"tests[0].id: must be {test_id}, the id opened"]
+    rules = {r["id"]: r for r in evaluation["rules"]}
+    errors += [f"{row['id']}.rules: {rid!r} is not a rule of the evaluation" for rid in row["rules"]
+               if rid not in rules] or ([] if row["rules"] else [f"{row['id']}.rules: none given"])
+    if any(rules.get(rid, {}).get("risk") == "high" for rid in row["rules"]) \
+            and not row["anti_gaming"]:
+        errors.append(f"{row['id']}.anti_gaming: a row of a high-tier rule names a cheat")
+    every = rows + [row]
+    return errors + _file_errors(every) + _seam_stub_errors([row], evaluation) \
+        + _claim_errors(every, evaluation)
 
 
 def _row_errors(row: dict, i: int) -> list[str]:

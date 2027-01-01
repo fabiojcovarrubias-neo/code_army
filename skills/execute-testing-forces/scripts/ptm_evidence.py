@@ -1,8 +1,8 @@
 """The green-check record of an execute-testing-forces run: a gate's test runs, once per state.
 
 INTENT: Let the cheap gates (a FIX phase's green-check, an IMPROVE phase's improve-check) run their
-    test's repeats once per state of its files and the production code, so code-commander's focused
-    verification, its completion audit and `advance` all read one recorded result.
+    test's repeats once per state of its files and the production code, so the repair-one-test step's
+    caller, `advance` and any later check all read one recorded result.
 OWNS: The reuse rule of every pass-2 gate record (`reusable`, `why_run`); the green record
     `evidence/green/<T>.json` (digests, node, outcomes, errors, failure text, copy order, workers,
     whether free memory was measured, timing), its digests (`run_digests`: test file, contract entry, dependency key, the support
@@ -16,10 +16,10 @@ INVARIANTS: A record is reused only while every digest it names equals the diges
     (production code unchanged, no fewer assertions, green REPEATS times) are all part of it. A
     checkpoint adopts a record only when it passed, its run digests and copy order equal those now,
     the test has plain seconds and the run is not `--full`; each adoption is a run-log line.
-EXCLUDES: Running the test (ptm_baseline.py); counting assertions (ptm_diagnosis.py); which
+EXCLUDES: Running the test (ptm_copies.py); counting assertions (ptm_diagnosis.py); which
     assertion floor a gate uses and the targeted proof's record (ptm_improve.py); atomic writes,
     validity and the run log (tf_evidence.py).
-DEPENDS_ON: ptm_baseline.py (per_test_runs, artifact_lines, production_files), ptm_depmap.py
+DEPENDS_ON: ptm_copies.py (per_test_runs), ptm_baseline.py (artifact_lines, production_files), ptm_depmap.py
     (record_artifact_lines); tf_evidence.py, tf_loop.py, tf_tests_phase.py of the testing-forces skill.
 SOURCE_OF_TRUTH: SPEC-parallel-by-default rev 2, user stories 8, 9, 19-21 and "Code-commander's
     exit gate for test phases" (owner decision 1); ISSUES C4 (G-8), R3 (G-26); references/schema.md D23
@@ -41,10 +41,10 @@ from ptm_baseline import (
     copy_order,
     default_deps,
     dependency_key,
-    per_test_runs,
     production_files,
     worker_count,
 )
+from ptm_copies import per_test_runs
 from ptm_depmap import record_artifact_lines
 from tf_evidence import evidence_path, log_run, trim, valid_record, write_json_atomic
 from tf_loop import sha256_file

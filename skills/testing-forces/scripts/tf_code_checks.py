@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tf_run import Run
 
-RED_TIMEOUT = 300  # seconds for one test's pytest run
+RED_TIMEOUT = 900  # seconds for one test's pytest run, which is slow when many run at once
 
 # The last "path:line: ExceptionName" line of a --tb=long report names the raising frame.
 TB_FRAME = re.compile(r"^(?P<path>.+?):(?P<line>\d+): (?P<exc>[A-Za-z_][\w.]*)\s*$", re.MULTILINE)

@@ -3,25 +3,31 @@
 INTENT: Be the deterministic mechanism of the deploy-testing-forces skill, so the order of work, the
     hand-outs, ICAA-outcome routing, refusals, caps and the DONE contract never depend on the
     coordinator remembering them.
-OWNS: The CLI (the only entry point); the run folder, its paths (FILES, `amend/r<n>*.json` too),
-    `state.json` (only `Run` saves it); `test_contract.json` at DONE; `init` (health, pin, git
-    base); EVALUATE, WRITE, AUDIT, DONE, BLOCKED with rounds and attempts, and where AMEND's live
-    (`Run.counter`); EVAL_ROUNDS, AUTHOR_ROUNDS, REFUSALS; refusals; ICAA-outcome routing; cut
-    ids; the ledger (`evidence/ledger.jsonl`) and its measures.
+OWNS: The CLI (the only entry point) and its self-description (`capabilities`, CAPABILITIES);
+    the run folder's paths (FILES, `amend/r<n>*.json` and `repair/r<n>.json` too), `state.json`
+    (only `Run` saves it); `test_contract.json` at DONE, with the kept stubs (lt_kept.keep);
+    EVALUATE, WRITE, AUDIT, DONE, BLOCKED with rounds and attempts, and where AMEND's and
+    REPAIR's live (`Run.counter`); EVAL_ROUNDS, AUTHOR_ROUNDS, REFUSALS; refusals; ICAA-outcome
+    routing; cut ids; the ledger (`evidence/ledger.jsonl`) and its measures.
 INPUTS: The spec named at `init`; the agents' files in the run folder; the project, its git base
     and its pytest, run by the interpreter recorded at `init`.
 OUTPUTS: CLI text; exit 0 on success or a hand-over, 1 on a refusal, a block or a cap, 2 on misuse.
-INVARIANTS: Only `status` names an agent, once per (task, round, attempt); a tenth refusal in a
-    round, a round past its cap, evaluation defects, WRITER_COLLISION, a failed final gate or pin
-    BLOCK the run (in AMEND they end the amendment, lt_amend); the author's `gate` never writes
+INVARIANTS: Only `status` names an agent, once per (task, round, attempt); a refusal or round
+    cap, evaluation defects, WRITER_COLLISION, a failed final gate or pin BLOCK the run (only a
+    cap is ever continued, by a recorded standing rule; in AMEND they end the amendment,
+    lt_amend; in REPAIR they refuse the round, lt_repair); the author's `gate` never writes
     state.json; no contract exists before DONE; 30 minutes and 10 agents are measures only.
-EXCLUDES: Judging content (agents); file formats (lt_formats); source checks (lt_source_checks);
-    the gate and digest (lt_gate); the contract projection and pin check (lt_contract); AMEND's
-    command and transitions (lt_amend); writing tests or stubs; pass 2 and mutants.
-DEPENDS_ON: lt_amend, lt_formats, lt_gate, lt_contract (this folder); testing-forces tf_loop,
-    tf_evidence, tf_run (`_default_python`), imported from its sibling folder; git.
+EXCLUDES: Judging content (agents); file formats (lt_formats); source checks (lt_boundaries,
+    lt_source_checks); the gate and digest (lt_gate); the contract projection and pin check
+    (lt_contract); AMEND's command and transitions (lt_amend); `init` and its health check
+    (lt_init); repairing a test (lt_repair), the kept files (lt_kept), their rebuild (lt_rebuild);
+    a scoped run's checks and merge (lt_scope); a cap a standing rule continues (lt_continue);
+    writing tests or stubs; pass 2 and mutants.
+DEPENDS_ON: lt_amend, lt_continue, lt_formats, lt_gate, lt_contract, lt_init, lt_kept, lt_rebuild,
+    lt_repair, lt_scope (this folder); testing-forces tf_loop, tf_evidence, tf_standing_rule.
 SOURCE_OF_TRUTH: references/schema.md "States, caps and ledger", "ICAA outcome", "The gate",
-    "Parallel amendment"; SKILL.md "Run"; WP-amend spec_1 §3 (decisions D1-D4).
+    "Parallel amendment", "Repair one test", "Scoped deploy run"; SKILL.md "Run"; WP-amend spec_1
+    §3 (decisions D1-D4); Code Commander contract v3.2 §3.6.3 items 5 and 7, CC3-37 (the probe).
 """
 
 from __future__ import annotations
@@ -29,10 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
-import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -49,6 +52,10 @@ for _folder in (str(_SCRIPTS), str(PASS1_SCRIPTS)):
         sys.path.insert(0, _folder)
 
 import lt_amend  # noqa: E402
+import lt_kept  # noqa: E402
+import lt_repair  # noqa: E402
+import lt_scope  # noqa: E402
+from lt_continue import apply_standing_rule, elapsed, limit, note_cap  # noqa: E402
 from lt_contract import CONTRACT_FILE, build_contract, pin_errors  # noqa: E402
 from lt_formats import (  # noqa: E402
     VERIFIED,
@@ -58,23 +65,35 @@ from lt_formats import (  # noqa: E402
     check_write,
     holding,
 )
-from lt_gate import lean_baseline, run_gate, tests_digest, text_sha256  # noqa: E402
+from lt_gate import run_gate, tests_digest, text_sha256  # noqa: E402
+from lt_init import POINTER, ROOT, STATE, cmd_init  # noqa: E402
+from lt_rebuild import cmd_rebuild_kept  # noqa: E402
 from tf_evidence import evidence_path, write_json_atomic  # noqa: E402
-from tf_loop import GateError, read_json  # noqa: E402
-from tf_run import _default_python  # noqa: E402
+from tf_loop import GateError, blocked_text, read_json, rules_note  # noqa: E402
+from tf_standing_rule import COMMAND, add_parser  # noqa: E402
 
-ROOT, POINTER, STATE, LEDGER = ".lean_tests", "current", "state.json", "ledger.jsonl"
+LEDGER = "ledger.jsonl"
 EVAL_ROUNDS, AUTHOR_ROUNDS, REFUSALS = 10, 10, 10  # the only blocking caps (schema)
 TIME_TARGET_MIN, AGENT_TARGET = 30, 10  # acceptance measures, recorded and reported, never stops
-HEALTH_TIMEOUT = 180  # seconds for one interpreter probe
-RUN_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FILES = {"evaluation": "evaluation/r{n}.json", "evaluation-audit": "evaluation/r{n}.audit.json",
          "write": "write/r{n}.json", "audit": "audit/r{n}.audit.json",
-         "amendment": "amend/r{n}.json", "amendment-audit": "amend/r{n}.audit.json"}
+         "amendment": "amend/r{n}.json", "amendment-audit": "amend/r{n}.audit.json",
+         "repair": "repair/r{n}.json"}
 # One file by lt-evaluator, audited by lt-auditor: (file kind, task, audit task, LT_ITEM).
 AUDITED_WORK = {"EVALUATE": ("evaluation", "evaluate", "audit-evaluation", "evaluation"),
                 "AMEND": ("amendment", "determine-resources", "audit-resources", "parallel")}
-PROBE_TEST = "def test_probe():\n    assert True\n"
+COUNTERS = {"AMEND": "amendment", "REPAIR": "repair"}  # phases that keep their own round
+# What Code Commander's run-start probe reads (contract CC3-37); each command it names dispatches.
+CAPABILITIES = {
+    "schema": "deploy-testing-forces-capabilities/1", "kept_stubs": True, "repair_one_test": {
+        "command": "repair-test", "usage": "repair-test <id> --design <file> [--improve] "
+        "[--fix-digest <sha256 of the design file>]", "kinds": ["fix", "improve"],
+        "checks": ["kept_stub_red", "real_code_green", "no_weaker"], "contract_entry_write": True,
+        "counts_rounds": False}, "scoped_deploy": {"command": "init", "new_entries": "new",
+        "options": ["--scope", "--entries"], "stubs_in_existing_files": True,
+        "split": "--split <ruling.json>: an approved split of the one entry --entries names",
+        "usage": "init <run_id> --spec <spec> --scope <DONE run folder> --entries <T<k>,...>",
+        "writes": "the named entries of the DONE run's test_contract.json and their tests"}}
 
 
 class Run:
@@ -90,8 +109,9 @@ class Run:
         write_json_atomic(self.folder / STATE, self.state)
 
     def counter(self) -> dict:
-        """Where the round and attempt live: AMEND keeps its own, so the test loop's never move."""
-        return self.state["amendment"] if self.state["phase"] == "AMEND" else self.state
+        """Where the round and attempt live: AMEND and REPAIR keep their own, so the test loop's
+        never move."""
+        return self.state.get(COUNTERS.get(self.state["phase"], ""), self.state)
 
     def file(self, kind: str, round_no: int | None = None) -> Path:
         return self.folder / FILES[kind].format(n=round_no or self.counter()["round"])
@@ -108,9 +128,9 @@ class Run:
                 path.replace(path.with_name(path.name.replace(".json", f".refused-{attempt}.json")))
         count["last_refusal"] = {"phase": self.state["phase"], "round": count["round"],
                                  "attempt": attempt, "errors": errors}
-        if attempt >= REFUSALS:
-            self.block(f"{REFUSALS} refused attempts in round {count['round']}:\n"
-                       + "\n".join(errors))
+        if attempt >= limit(self, "refusals", REFUSALS):
+            self.block(f"{attempt} refused attempts in round {count['round']}:\n"
+                       + "\n".join(errors), "refusals")
         count["attempt"] = attempt + 1
         self.save()
         raise GateError("Refused:\n" + "\n".join(errors) + "\nNext: run status for a fresh agent.")
@@ -134,10 +154,14 @@ class Run:
             self.refuse([work, audit], errors)
         return doc
 
-    def block(self, reason: str) -> NoReturn:
-        """BLOCK the run; in AMEND only the amendment ends blocked (lt_amend); always raises."""
+    def block(self, reason: str, cap: str | None = None) -> NoReturn:
+        """BLOCK the run, by `cap` if one did it; in AMEND only the amendment ends blocked
+        (lt_amend), in REPAIR only the round, refused (lt_repair); always raises."""
         if self.state["phase"] == "AMEND":
-            lt_amend.block_amendment(self, reason)
+            lt_amend.block_amendment(self, reason, cap)
+        if self.state["phase"] == "REPAIR":
+            lt_repair.refuse_repair(self, [reason])
+        note_cap(self, self.state, cap, reason)
         self.state.update(phase="BLOCKED", blocked=reason)
         self.state.setdefault("ended", time.time())  # a run that already ended keeps its clock
         self.save()
@@ -166,6 +190,8 @@ def find_run(run_arg: str | None) -> Run:
 def hand_out(run: Run) -> tuple[str, str, Path] | None:
     """The agent the run waits for (agent, task, its out file), or None when advance is next."""
     phase, round_no = run.state["phase"], run.state["round"]
+    if phase == "REPAIR":
+        return lt_repair.hand_out(run)
     if phase in AUDITED_WORK:
         kind, task, audit_task, _ = AUDITED_WORK[phase]
         if not run.file(kind).exists():
@@ -185,15 +211,23 @@ def status(run: Run) -> str:
     if s["phase"] == "DONE":
         return f"{head}\nDONE: {(run.folder / CONTRACT_FILE).as_posix()}{lt_amend.done_note(run)}"
     if s["phase"] == "BLOCKED":
-        return f"{head}\nBLOCKED: {s['blocked']}"
+        return f"{head}\n{blocked_text(s)}"
     handed = hand_out(run)
     if handed is None:
         return f"{head}\nNext: run advance."
     agent, task, out = handed
     _ledger_once(run, agent, task)
     return (f"{head}\nStart a fresh {agent} agent with exactly these lines:\nLT_TASK: {task}\n"
-            f"LT_ITEM: {AUDITED_WORK[s['phase']][3] if s['phase'] in AUDITED_WORK else 'tests'}\n"
+            f"LT_ITEM: {_item(run)}\n"
             f"LT_ROUND: {round_no}\nLT_RUN: {run.folder.as_posix()}\nLT_OUT: {out.as_posix()}")
+
+
+def _item(run: Run) -> str:
+    if run.state["phase"] == "REPAIR":
+        return lt_repair.item(run)
+    if run.state["phase"] in AUDITED_WORK:
+        return AUDITED_WORK[run.state["phase"]][3]
+    return lt_scope.item(run) if "scope" in run.state else "tests"
 
 
 def ledger_entries(run: Run) -> list[dict]:
@@ -214,19 +248,14 @@ def _ledger_once(run: Run, agent: str, task: str) -> None:
     """One line per (task, round, attempt): a repeated status reprints, never recounts."""
     key = {"task": task, "round": run.counter()["round"], "attempt": run.counter()["attempt"]}
     if not any({k: e.get(k) for k in key} == key for e in ledger_entries(run)):
-        _append_ledger(run, dict(key, agent=agent, minutes=elapsed(run)))
-
-
-def elapsed(run: Run) -> float:
-    """Minutes from init to DONE or BLOCKED, or to now while the run is live."""
-    return round((run.state.get("ended", time.time()) - run.state["started"]) / 60, 1)
+        _append_ledger(run, dict(key, agent=agent, minutes=elapsed(run.state)))
 
 
 def measures(run: Run) -> str:
     entries = ledger_entries(run)
     agents = sum(1 for e in entries if "task" in e) + sum(e.get("icaa_audits", 0) for e in entries)
-    return (f"Measures: {elapsed(run)} of {TIME_TARGET_MIN} min, {agents} of {AGENT_TARGET} agents "
-            "(recorded, never a stop).")
+    return (f"Measures: {elapsed(run.state)} of {TIME_TARGET_MIN} min, {agents} of {AGENT_TARGET} "
+            "agents (recorded, never a stop).")
 
 
 # ---------------------------------------------------------------- advance
@@ -237,7 +266,7 @@ def advance(run: Run) -> str:
     if phase in ("DONE", "BLOCKED"):
         raise GateError(f"the run is {phase}")
     steps = {"EVALUATE": advance_evaluation, "WRITE": advance_write, "AUDIT": advance_audit,
-             "AMEND": lt_amend.advance_amendment}
+             "AMEND": lt_amend.advance_amendment, "REPAIR": lt_repair.advance_repair}
     return steps[phase](run)
 
 
@@ -272,8 +301,8 @@ def advance_evaluation(run: Run) -> str:
 
 def _next_evaluation_round(run: Run) -> str:
     """A holding audit: the next evaluation round, or BLOCKED at EVAL_ROUNDS."""
-    if run.state["round"] >= EVAL_ROUNDS:
-        run.block(f"the evaluation still has holding findings after {EVAL_ROUNDS} rounds")
+    if (round_no := run.state["round"]) >= limit(run, "rounds", EVAL_ROUNDS):
+        run.block(f"the evaluation still has holding findings after {round_no} rounds", "rounds")
     run.enter("EVALUATE", run.state["round"] + 1)
     return "The evaluation audit holds findings; a new evaluation round. Next: run status."
 
@@ -282,8 +311,17 @@ def write_errors(run: Run, doc: dict) -> list[str]:
     """§6.1 against the accepted evaluation, the previous audit and the cut ids."""
     previous = run.file("audit", run.state["round"] - 1)
     previous_audit = read_json(previous) if run.state["round"] > 1 and previous.is_file() else None
-    return check_write(doc, run.evaluation(), previous_audit, frozenset(run.state.get("cut", []))) \
-        + _round_errors(run, doc)
+    cut = frozenset(run.state.get("cut", []))
+    if "scope" in run.state:
+        return lt_scope.write_errors(run, doc, previous_audit, cut) + _round_errors(run, doc)
+    return check_write(doc, run.evaluation(), previous_audit, cut) + _round_errors(run, doc)
+
+
+def gate(run: Run, rows: list[dict], label: str) -> dict:
+    """The gate of a round: a scoped run's red checks run at the stubs as they are or as kept."""
+    if "scope" in run.state:
+        return lt_scope.gate(run, rows, label)
+    return run_gate(run.project, run.folder, run.state, run.evaluation(), rows, label, run.full)
 
 
 def advance_write(run: Run) -> str:
@@ -298,14 +336,14 @@ def advance_write(run: Run) -> str:
     _route_icaa(run, work, doc)
     if errors := write_errors(run, doc):
         run.refuse([work], errors)
-    result = run_gate(run.project, run.folder, run.state, run.evaluation(), doc["tests"],
-                      f"gate-r{run.state['round']}", run.full)
+    result = gate(run, doc["tests"], f"gate-r{run.state['round']}")
     if result["errors"]:
         run.refuse([work], result["errors"])
     if run.state["round"] > 1:
         before = {t["id"] for t in read_json(run.file("write", run.state["round"] - 1))["tests"]}
         now = {t["id"] for t in doc["tests"]}
         run.state["cut"] = sorted(set(run.state.get("cut", [])) | before - now)
+    lt_scope.follow_round(run, doc["tests"])
     run.enter("AUDIT", run.state["round"], run.state["attempt"])
     return f"Round {run.state['round']} passed the gate. Next: run status."
 
@@ -345,81 +383,31 @@ def advance_audit(run: Run) -> str:
     if errors:
         run.refuse([audit], errors)
     if holding(doc):
-        if run.state["round"] >= AUTHOR_ROUNDS:
-            run.block(f"the tests still have holding findings after {AUTHOR_ROUNDS} rounds")
+        if (round_no := run.state["round"]) >= limit(run, "rounds", AUTHOR_ROUNDS):
+            run.block(f"the tests still have holding findings after {round_no} rounds", "rounds")
         run.enter("WRITE", run.state["round"] + 1)
         return "The audit holds findings; a fix round. Next: run status."
     return finish(run, rows)
 
 
 def finish(run: Run, rows: list[dict]) -> str:
-    final = run_gate(run.project, run.folder, run.state, run.evaluation(), rows, "final-gate",
-                     run.full)
+    final = gate(run, rows, "final-gate")
     if final["errors"]:
         run.block("the final gate fails:\n" + "\n".join(final["errors"]))
     if errors := pin_errors(run.project, run.state["hypothesis_version"]):
         run.block("the pin re-check fails: " + "\n".join(errors))
-    write_json_atomic(run.folder / CONTRACT_FILE, build_contract(run.state, run.evaluation(), rows))
+    contract, merged = build_contract(run.state, run.evaluation(), rows), ""
+    if "scope" in run.state:  # blocks, writing nothing, if anything outside the scope moved
+        merged = f"\nMerged into {lt_scope.merge(run, rows, contract)}"
+        parent = Path(run.state["scope"]["parent"])  # the DONE run is the active run again
+        (parent.parent / POINTER).write_text(parent.name, encoding="utf-8")
+    else:
+        write_json_atomic(run.folder / CONTRACT_FILE, contract)
+        lt_kept.keep(run.folder, run.project, rows)  # the stubs outlive the code (§3.6.3)
     run.state["ended"] = time.time()
     run.enter("DONE", run.state["round"])
-    return f"DONE: {(run.folder / CONTRACT_FILE).as_posix()}\n{measures(run)}"
-
-
-# ---------------------------------------------------------------- init and its health check
-
-
-def cmd_init(args: argparse.Namespace) -> str:
-    if not RUN_ID.fullmatch(args.run_id):
-        raise GateError("the run id must be lowercase letters, digits and hyphens")
-    project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
-    spec, folder = Path(args.spec).resolve(), project / ROOT / args.run_id
-    if not spec.is_file():
-        raise GateError(f"spec {spec} does not exist")
-    if folder.exists():
-        raise GateError(f"run folder {folder} already exists")
-    python = args.python or _default_python(project)
-    version = health_check(python)
-    base = _probe(["git", "rev-parse", "--verify", "HEAD"], project,
-                  "the project is not a git work tree with a commit; the run needs a base commit"
-                  ).stdout.strip()
-    if errors := pin_errors(project, version):
-        raise GateError("\n".join(errors))
-    folder.mkdir(parents=True)
-    rel_spec = spec.relative_to(project) if spec.is_relative_to(project) else spec
-    write_json_atomic(folder / STATE, {
-        "run_id": args.run_id, "project": project.as_posix(), "spec": rel_spec.as_posix(),
-        "spec_sha256": text_sha256(spec), "python": python, "hypothesis_version": version,
-        "base_commit": base, "started": time.time(), "phase": "EVALUATE", "round": 1, "attempt": 1,
-        "cut": []})
-    (project / ROOT / POINTER).write_text(args.run_id, encoding="utf-8")
-    return f"Run {args.run_id} started in {folder.as_posix()}. Next: run status."
-
-
-def health_check(python: str) -> str:
-    """pytest runs, a one-test project collects with every autoloaded plugin, Hypothesis imports;
-    returns its version. Refuses quoting the failing output."""
-    _probe([python, "-m", "pytest", "--version"], None, "pytest does not run")
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "test_probe.py").write_text(PROBE_TEST, encoding="utf-8")
-        _probe([python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
-               Path(tmp), "pytest cannot collect a one-test project (a plugin fails)")
-    code = "import hypothesis; print(hypothesis.__version__)"
-    version = _probe([python, "-c", code], None, "hypothesis does not import").stdout.strip()
-    if "unavailable" in (lean := lean_baseline(python)):  # what every gate's guard needs
-        raise GateError(f"the lean baseline cannot be computed:\n{lean['unavailable'][-2000:]}")
-    return version
-
-
-def _probe(command: list[str], cwd: Path | None, why: str) -> subprocess.CompletedProcess:
-    try:
-        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
-                              timeout=HEALTH_TIMEOUT, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GateError(f"{why}: {' '.join(command)}: {exc}") from exc
-    if done.returncode != 0:
-        raise GateError(f"{why}: {' '.join(command)} exited {done.returncode}:\n"
-                        f"{(done.stdout + done.stderr)[-2000:]}")
-    return done
+    return (f"DONE: {(run.folder / CONTRACT_FILE).as_posix()}{merged}\n{measures(run)}"
+            + rules_note(run.state))
 
 
 # ---------------------------------------------------------------- commands
@@ -449,8 +437,7 @@ def cmd_gate(run: Run) -> str:
     doc = read_json(run.file("write"))
     if errors := write_errors(run, doc):
         raise GateError("\n".join(errors))
-    result = run_gate(run.project, run.folder, run.state, run.evaluation(), doc["tests"],
-                      f"gate-r{run.state['round']}", run.full)
+    result = gate(run, doc["tests"], f"gate-r{run.state['round']}")
     if result["errors"]:
         raise GateError("\n".join(result["errors"]))
     return f"The gate passes: every test fails at its stub (ran {result['selected']})."
@@ -465,8 +452,17 @@ def main(argv: list[str] | None = None) -> int:
     init.add_argument("run_id")
     init.add_argument("--spec", required=True)
     init.add_argument("--python", help="interpreter that runs the project's pytest")
-    for name in ("status", "advance", "digest", "gate", "amend-parallel"):
+    init.add_argument("--scope", help="a DONE run folder: a scoped run over --entries of it")
+    init.add_argument("--entries", help="comma-separated entry ids to rewrite or add, or `new`")
+    init.add_argument("--split", help="the Architect's approved split of the one --entries id")
+    for name in "status advance digest gate amend-parallel capabilities rebuild-kept".split():
         sub.add_parser(name)
+    repair = sub.add_parser("repair-test")
+    repair.add_argument("test_id")
+    repair.add_argument("--design", required=True, help="the fix or improvement design")
+    repair.add_argument("--improve", action="store_true", help="a new suite-improvement test")
+    repair.add_argument("--fix-digest", help="sha256 the design file must have")
+    add_parser(sub)
     check = sub.add_parser("check")
     check.add_argument("kind", choices=("evaluation", "write", "audit", "amendment"))
     check.add_argument("path")
@@ -483,14 +479,19 @@ def main(argv: list[str] | None = None) -> int:
 def _dispatch(args: argparse.Namespace) -> str:
     if args.command == "init":
         return cmd_init(args)
+    if args.command == "capabilities":
+        return json.dumps(CAPABILITIES, indent=1)
     run = find_run(args.run)
     run.full = args.full
+    lt_scope.refuse_merged(run, args.command)
     commands = {"status": status, "advance": advance, "digest": digest, "gate": cmd_gate,
-                "amend-parallel": lt_amend.cmd_amend_parallel}
+                "amend-parallel": lt_amend.cmd_amend_parallel, "rebuild-kept": cmd_rebuild_kept,
+                COMMAND: lambda run: apply_standing_rule(run, args),
+                "check": lambda run: cmd_check(run, args.kind, args.path),
+                "repair-test": lambda run: lt_repair.cmd_repair_test(
+                    run, args.test_id, args.design, args.improve, args.fix_digest)}
     if args.command in commands:
         return commands[args.command](run)
-    if args.command == "check":
-        return cmd_check(run, args.kind, args.path)
     run.block(args.reason)
     return ""
 

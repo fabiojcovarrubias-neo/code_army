@@ -273,3 +273,12 @@ def test_a_project_in_a_subfolder_of_its_repository_sees_its_changed_files(tmp_p
     write_files(project, {"src/billing/__init__.py": "from hypothesis import settings\n"})
     errors = settings_errors(project, split_write()["tests"], base)
     assert any(e.startswith("src/billing/__init__.py:") for e in errors), errors
+
+
+def test_a_committed_row_test_file_is_graded(project):
+    """A row's own test file is loaded by pytest, changed since the base or not."""
+    commit_all(project)
+    write_files(project, {PROPS: "import hypothesis\n" + (project / PROPS).read_text("utf-8")})
+    commit_all(project)
+    errors = errors_of(project)
+    assert any(e.startswith(f"{PROPS}:1: import hypothesis") for e in errors), errors

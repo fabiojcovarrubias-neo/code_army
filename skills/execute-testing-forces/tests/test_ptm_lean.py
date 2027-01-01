@@ -8,12 +8,15 @@ only its evaluation and rows are written here, as the lean evaluator and author 
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
+import ptm_baseline
 import pytest
 from conftest import make_project, ptm_cli
-from ptm_compare import improvement_items, out_of_scope_survivors
+from ptm_compare import claimed_spans, improvement_items, out_of_scope_survivors
 from ptm_concurrent import sync_mirror
 from ptm_final import tests_without_kills as killless  # a `tests` name pytest would collect
 from ptm_gremlins import merge_groups
@@ -80,16 +83,6 @@ def test_p7_a_lean_contract_must_pin_hypothesis_in_test_deps(deps):
     assert any("test_deps" in e for e in contract_errors(contract))
 
 
-def test_p3_a_lean_run_improves_only_survivors_a_high_risk_test_covers(tmp_path):
-    run = lean_run(tmp_path, lean_contract(), added=[dict(row("A1", "R3"), forces={})])
-    mutants = [mutant("g1", ["T1"]), mutant("g2", ["T3"]), mutant("g3", ["T2", "T3"]),
-               mutant("g4", []), mutant("g5", None), mutant("g6", ["A1"]),
-               mutant("g7", ["T3", "T1"]), mutant("g8", ["T1"], ["T1"], cls="killed")]
-    items = improvement_items(run, mutants, NO_COMPARISON)
-    assert sorted(items) == ["g1", "g4", "g5", "g6", "g7"]
-    assert out_of_scope_survivors(run, mutants) == ["g2", "g3"]
-
-
 def test_p3_a_testing_forces_run_still_improves_every_survivor(tmp_path):
     contract = dict(lean_contract(), schema="testing-forces/1")
     run = lean_run(tmp_path, contract)
@@ -147,26 +140,6 @@ def test_p7_init_refuses_a_lean_contract_whose_dependency_is_not_installed(tmp_p
     assert not (project / ".proving_tests" / "r1").exists()
 
 
-def test_p3_a_null_or_unknown_risk_counts_as_high(tmp_path):
-    rows = [dict(row("A1", "R3"), forces={}, risk=None), dict(row("A2", "R3"), forces={}, risk="High")]  # noqa: E501
-    run = lean_run(tmp_path, lean_contract(), added=rows)
-    mutants = [mutant("g1", ["A1", "T3"]), mutant("g2", ["A2"]), mutant("g3", ["T9"])]
-    assert sorted(improvement_items(run, mutants, NO_COMPARISON)) == ["g1", "g2", "g3"]
-
-
-def test_p3_coverage_partly_unknown_after_the_group_merge_stays_in_scope(tmp_path):
-    """Built through pass 2's own merge: one in-process cell covered by a low test, one
-    out-of-process cell whose coverage is unknown (a high-risk test may run there)."""
-    run = lean_run(tmp_path, lean_contract())
-    cell = {"id": "g1", "file": "src/billing/split.py", "line": 3, "operator": "o",
-            "description": "d", "class": "survived", "killed_by": [], "infra_in": [],
-            "tests_sha": None}
-    merged = merge_groups({"safe": [dict(cell, covering=["T3"])],
-                           "unsafe": [dict(cell, covering=None)]})
-    assert improvement_items(run, merged, NO_COMPARISON) == ["g1"]
-    assert out_of_scope_survivors(run, merged) == []
-
-
 # ---------------------------------------------------------------- the improvement scope (D19)
 
 
@@ -186,12 +159,6 @@ def test_scope_all_improves_every_survivor_whatever_its_risk(tmp_path):
     assert out_of_scope_survivors(run, mutants) == []
 
 
-def test_scope_risk_set_explicitly_keeps_the_risk_scope(tmp_path):
-    run, mutants = p3_run(tmp_path, "risk")
-    assert sorted(improvement_items(run, mutants, NO_COMPARISON)) == ["g1", "g4", "g5", "g6", "g7"]
-    assert out_of_scope_survivors(run, mutants) == ["g2", "g3"]
-
-
 @pytest.mark.parametrize("scope", [None, "", "ALL", "everything"])
 def test_an_unknown_scope_in_state_refuses_never_falls_back(tmp_path, scope):
     run, mutants = p3_run(tmp_path, scope)
@@ -209,15 +176,17 @@ CALC_TESTS = {
 }
 
 
-def calc_lean_contract() -> dict:
-    """The weak-adult calc project's lean contract: T1 (test_adult) low risk, T2 (test_total) medium."""
+def calc_lean_contract(adult_risk: str = "low") -> dict:
+    """The weak-adult calc project's lean contract: T1 (test_adult) at `adult_risk`, T2 (test_total)
+    medium."""
     import hypothesis
 
     stubs = {"adult": {"path": "src/calc/core.py", "symbol": "is_adult", "signature": "def is_adult(age)"},
              "total": {"path": "src/calc/core.py", "symbol": "total", "signature": "def total(a, b)"}}
     seams = [{"name": f"calc.core.{s['symbol']}", **s, "resources": []} for s in stubs.values()]
     rules = [{"id": rule, "statement": f"rule {rule}", "source": "spec.md", "risk": risk,
-              "risk_reason": "why", "budget": 1} for rule, risk in (("R1", "low"), ("R2", "medium"))]
+              "risk_reason": "why", "budget": 1}
+             for rule, risk in (("R1", adult_risk), ("R2", "medium"))]
     rows = [{"id": test_id, "rules": [rule], "kind": "table", "seam": f"calc.core.{stub['symbol']}",
              "given": "g", "when": "w", "then": "t", "anti_gaming": "a", "boundaries": [],
              "test_file": f"tests/test_{name}.py", "test_name": f"test_{name}", "stubs": [stub],
@@ -230,17 +199,18 @@ def calc_lean_contract() -> dict:
     return build_contract(state, evaluation_doc, rows)
 
 
-def scoped_lean_project(tmp_path: Path, monkeypatch, scope: str) -> Path:
-    """A lean run of the calc project initialised with `--improvement-scope <scope>`, advanced to
-    IMPROVEMENT through the run's own commands."""
+def scoped_lean_project(tmp_path: Path, monkeypatch, scope: str, core: str = CALC,
+                        contract: dict | None = None) -> Path:
+    """A lean run of the calc project (`core` as src/calc/core.py) initialised with
+    `--improvement-scope <scope>`, advanced to IMPROVEMENT through the run's own commands."""
     from conftest import ptm_state
 
-    project = make_project(tmp_path / "p", {"src/calc/__init__.py": "", "src/calc/core.py": CALC,
+    project = make_project(tmp_path / "p", {"src/calc/__init__.py": "", "src/calc/core.py": core,
                                            "spec.md": "# Spec\n", **CALC_TESTS})
-    write_json(project / "test_contract.json", calc_lean_contract())
+    write_json(project / "test_contract.json", contract or calc_lean_contract())
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
     code, out = ptm_cli("init", "r1", "--contract", str(project / "test_contract.json"),
-                        "--python", sys.executable, "--improvement-scope", scope)
+                        "--python", sys.executable, "--improvement-scope", scope, "--mutants", "all")
     assert code == 0, out
     while ptm_state(project)["phase"] in ("BASELINE", "MUTATION", "COMPARISON"):
         code, out = ptm_cli("advance")
@@ -318,3 +288,204 @@ def test_a_lean_run_under_scope_all_improves_and_reports_every_survivor(tmp_path
     assert set(survived_ids(project, "mutants-final.json")) <= set(closed)
     assert set(closed.values()) == {"equivalent"} and report["closed_unspecified"] == []
     assert "Improvement scope: all" in out and "Closed as unspecified: 0" in out
+
+
+# ---------------------------------------------------------------- measured covering (D18)
+
+# The seams are is_adult and total. Each line's place under D18's rule (T1 test_adult high risk,
+# T2 test_total medium; neither test calls anything but its own seam):
+MEASURED_CORE = (
+    "def is_adult(age):\n"                       # 1
+    "    if age < 0:\n"                          # 2  reached by T1 (high): an item
+    "        return age - 1\n"                   # 3  unreached, inside a seam: an item
+    "    return floor_of(age) >= 18\n"           # 4  reached by T1 (high): an item
+    "\n\n"
+    "def adult_after(age, years):\n"             # 7
+    "    if is_adult(age):\n"                    # 8  unreached, a direct caller of a seam: an item
+    "        return years - 1\n"                 # 9
+    "    return years + 1\n"                     # 10
+    "\n\n"
+    "def in_two_years(age):\n"                   # 13
+    "    return adult_after(age, 2) * 3\n"       # 14 unreached, calls a seam's caller: an item
+    "\n\n"
+    "def total(a, b):\n"                         # 17
+    "    return floor_of(a) + b if a >= 0 else 0\n"  # 18 reached by T2 (medium) only: out of scope
+    "\n\n"
+    "def doubled(x):\n"                          # 21
+    "    return x * 2\n"                         # 22 unreached, outside every claimed function: out
+    "\n\n"
+    "def floor_of(x):\n"                         # 25
+    "    return x if x > -100 else 0\n"          # 26 reached by T1 (high) and T2 (medium): an item
+)
+ITEM_LINES = {2, 3, 4, 8, 9, 10, 14, 26}
+OUT_LINES = {18, 22}
+
+
+@pytest.fixture(scope="module")
+def measured_run(tmp_path_factory):
+    """One lean run of MEASURED_CORE under `--improvement-scope risk`, built through the run's own
+    commands to IMPROVEMENT (real per-test measurement, D23, and real Gremlins sessions); a test
+    that edits its files or contract restores them byte for byte."""
+    with pytest.MonkeyPatch.context() as patch:
+        cpus = os.cpu_count() or 1
+        patch.setattr(ptm_baseline, "cpu_reading", lambda: (cpus, float(cpus)))
+        project = scoped_lean_project(tmp_path_factory.mktemp("measured"), patch, "risk",
+                                      core=MEASURED_CORE, contract=calc_lean_contract("high"))
+        yield project
+
+
+def survivors_on(project: Path, lines: set[int]) -> set[str]:
+    rows = read_doc(project, "mutants.json")["mutants"]
+    return {m["id"] for m in rows if m["class"] == "survived" and m["line"] in lines}
+
+
+def measured_mutants(project: Path) -> tuple[Run, list[dict]]:
+    return Run(project / ".proving_tests" / "r1"), read_doc(project, "mutants.json")["mutants"]
+
+
+def test_d18_survivors_are_scoped_by_the_lines_each_test_was_measured_to_reach(measured_run):
+    """Gremlins lists every test as covering an unreached line (its all-tests fallback), so T1
+    (high) seems to cover lines 3, 9, 10, 14 and 22; the measured lines decide instead."""
+    from conftest import ptm_state
+
+    assert all(survivors_on(measured_run, {line}) for line in (3, 4, 9, 14, 18, 22, 26)), "no survivor"
+    items = ptm_state(measured_run)["improvement_items"]
+    assert set(items) == survivors_on(measured_run, ITEM_LINES)
+    run, mutants = measured_mutants(measured_run)
+    assert out_of_scope_survivors(run, mutants) == sorted(survivors_on(measured_run, OUT_LINES))
+
+
+def test_d18_a_stale_measurement_makes_every_survivor_an_item(measured_run):
+    """T2's test edited after its measurement: its lines are unknown, so no survivor can leave."""
+    test_file = measured_run / "tests" / "test_total.py"
+    original = test_file.read_bytes()
+    try:
+        test_file.write_bytes(original + b"# edited after its measurement\n")
+        run, mutants = measured_mutants(measured_run)
+        assert out_of_scope_survivors(run, mutants) == []
+        items = improvement_items(run, mutants, NO_COMPARISON)
+        assert set(items) == survivors_on(measured_run, ITEM_LINES | OUT_LINES)
+    finally:
+        test_file.write_bytes(original)
+
+
+def test_d18_risk_is_read_from_the_contract_copy_every_time(measured_run):
+    """A contract copy that now records other risks (as a re-read contract would) decides at once:
+    T1 medium lets its reached lines leave, never the unreached lines its seam claims; line 26
+    leaves only once both tests reaching it are below high; T2 with a null, misspelt or missing
+    risk (as pass 2's own added tests have) counts as high."""
+    run, mutants = measured_mutants(measured_run)
+    original = (run.folder / "contract.json").read_bytes()
+    try:
+        assert out_of_scope_survivors(run, mutants) == sorted(survivors_on(measured_run, OUT_LINES))
+        cases = (("medium", OUT_LINES | {2, 4, 26}), (None, {2, 4, 22}), ("High", {2, 4, 22}),
+                 (NO_RISK, {2, 4, 22}))
+        for t2_risk, out_lines in cases:
+            set_risks(run, {"T1": "medium", "T2": t2_risk})
+            expected = sorted(survivors_on(measured_run, out_lines))
+            assert out_of_scope_survivors(run, mutants) == expected, t2_risk
+    finally:
+        (run.folder / "contract.json").write_bytes(original)
+
+
+def set_risks(run: Run, risks: dict[str, str | None]) -> None:
+    """The run's contract copy rewritten with these test risks, as a re-read contract stores them."""
+    contract = run.contract
+    for test in contract["tests"]:
+        test["risk"] = risks[test["id"]]
+        if test["risk"] is NO_RISK:
+            del test["risk"]
+    run.save_contract(contract)
+
+
+NO_RISK = object()  # set_risks: the test entry carries no `risk` key at all
+
+
+def test_d18_an_out_of_process_cell_of_unknown_coverage_keeps_an_unreached_survivor(measured_run):
+    """Pass 2's own group merge of line 22's survivor with an out-of-process cell whose coverage is
+    unknown (a test may run that line in a subprocess): it stays an item."""
+    run, mutants = measured_mutants(measured_run)
+    target = min(survivors_on(measured_run, {22}))
+    cell = next(m for m in mutants if m["id"] == target)
+    merged = merge_groups({"safe": [cell], "unsafe": [dict(cell, covering=None)]})
+    assert out_of_scope_survivors(run, merged) == []
+    assert improvement_items(run, merged, NO_COMPARISON) == [target]
+
+
+def test_d18_scope_all_reads_no_measurement_and_keeps_every_survivor(measured_run):
+    run, mutants = measured_mutants(measured_run)
+    run.state["improvement_scope"] = "all"  # in memory only: the run folder keeps `risk`
+    assert out_of_scope_survivors(run, mutants) == []
+    items = improvement_items(run, mutants, NO_COMPARISON)
+    assert set(items) == survivors_on(measured_run, ITEM_LINES | OUT_LINES)
+
+
+def test_d18_a_test_the_last_checkpoint_combined_no_lines_of_keeps_every_survivor(measured_run):
+    """T2's artifact is still current, but the coverage.json of the last checkpoint holds none of
+    its lines (as for a test measured after that checkpoint): its reached lines are null, so every
+    survivor's coverage is unknown."""
+    from conftest import edit_state
+    from ptm_depmap import artifact_context
+    from tf_loop import sha256_file
+
+    run, mutants = measured_mutants(measured_run)
+    report, state = run.folder / "coverage.json", run.folder / "state.json"
+    saved_report, saved_state = report.read_bytes(), state.read_bytes()
+    try:
+        context = artifact_context(run.test("T2"))
+        doc = json.loads(saved_report)
+        for entry in doc["files"].values():
+            entry["contexts"] = {line: [n for n in names if n.split("|", 1)[0] != context]
+                                 for line, names in entry.get("contexts", {}).items()}
+        doc[ptm_baseline.MEASURED_KEY] = [c for c in doc[ptm_baseline.MEASURED_KEY] if c != context]
+        report.write_text(json.dumps(doc), encoding="utf-8")
+        edit_state(measured_run, coverage=dict(run.state["coverage"], sha256=sha256_file(report)))
+        run, mutants = measured_mutants(measured_run)
+        assert ptm_baseline.reached_lines(run, run.state["code_sha256"])["T2"] is None
+        assert out_of_scope_survivors(run, mutants) == []
+    finally:
+        report.write_bytes(saved_report)
+        state.write_bytes(saved_state)
+
+
+SPLITTER = (
+    "class Splitter:\n"                          # 1  a class seam
+    "    def split(self, total):\n"              # 2
+    "        return total // 2\n"                # 3
+    "\n\n"
+    "def settle(splitter, total):\n"             # 6  calls a method of the claimed class
+    "    return splitter.split(total) + 1\n"     # 7
+    "\n\n"
+    "def settle_twice(splitter):\n"              # 10 calls a claimed caller
+    "    return settle(splitter, 2) * 2\n"       # 11
+    "\n\n"
+    "def make():\n"                              # 14 calls the class itself
+    "    return Splitter()\n"                    # 15
+    "\n\n"
+    "def unrelated(x):\n"                        # 18 claims nothing
+    "    return x - 1\n"                         # 19
+    "\n\n"
+    "def build_all(n):\n"                        # 22 passes a claimed function on, uncalled
+    "    return [f() for f in [make] * n]\n"     # 23
+    "\n\n"
+    "def via_alias():\n"                         # 26 calls a claimed function under an alias
+    "    from billing.split import settle as pay\n"
+    "    return pay(None, 1)\n"                  # 28
+)
+
+
+def test_d18_a_class_seam_claims_the_callers_of_its_methods_through_attribute_calls(tmp_path):
+    """Built by deploy-testing-forces' own build_contract: the seam is a class, so a function that
+    calls one of its methods on an instance (an attribute call), a function that calls that one,
+    a function that calls the class, one that passes a claimed function on and one that calls it
+    under an import alias are claimed; a function that references none of them is not."""
+    stub = {"path": "src/billing/split.py", "symbol": "Splitter", "signature": "class Splitter"}
+    seam = {"name": "billing.split.Splitter", **stub, "resources": []}
+    doc = dict(evaluation(), seams=[seam])
+    test_row = dict(row("T1", "R1"), seam=seam["name"], stubs=[stub])
+    state = {"run_id": "r1", "spec": "spec.md", "spec_sha256": "0" * 64,
+             "hypothesis_version": "6.148.7"}
+    run = lean_run(tmp_path, build_contract(state, doc, [test_row]))
+    make_project(tmp_path, {"src/billing/split.py": SPLITTER})
+    assert claimed_spans(run) == {"src/billing/split.py": [(1, 3), (6, 7), (10, 11), (14, 15), (22, 23),
+                                                      (26, 28)]}

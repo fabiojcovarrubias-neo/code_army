@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 
@@ -86,6 +87,16 @@ def test_init_records_the_base_the_interpreter_and_hypothesis(project, monkeypat
     assert state["phase"] == "EVALUATE" and state["round"] == 1 and state["attempt"] == 1
     assert state["base_commit"] == git(project, "rev-parse", "HEAD")
     assert state["hypothesis_version"] == HYPOTHESIS_VERSION and state["python"] == sys.executable
+
+
+def test_init_resolves_a_relative_interpreter_against_the_working_directory(project, monkeypatch):
+    """2026-12-16: a relative `--python` is resolved where it was typed and recorded absolute."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    monkeypatch.chdir(project)
+    relative = os.path.relpath(sys.executable, project).replace("\\", "/")
+    code, out = lt_cli("init", "r1", "--spec", str(project / "spec.md"), "--python", relative)
+    assert code == 0, out
+    assert state_of(run_folder_of(project))["python"] == os.path.abspath(sys.executable)
 
 
 def test_init_refuses_a_project_without_the_pin(tmp_path, monkeypatch):

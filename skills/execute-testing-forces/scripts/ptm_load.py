@@ -15,8 +15,8 @@ EXCLUDES: What the load sizes (ptm_baseline.py batch_count); the per-test pool a
     which never read the load (coordinator ruling, WP-batch decision 2).
 DEPENDS_ON: the standard library only (ctypes on Windows).
 SOURCE_OF_TRUTH: WP-batch spec_1 §3.1 (`cpu_reading`, `busy_cpus`); the module boundary: coordinator ruling,
-    WP-batch round 2 (reading the load is a concept of its own); the human's "take into account the CPU size
-    and usage".
+    WP-batch round 2 (reading the load is a concept of its own); the human's ruling that batches
+    are sized from the CPU count and its use.
 """
 
 from __future__ import annotations

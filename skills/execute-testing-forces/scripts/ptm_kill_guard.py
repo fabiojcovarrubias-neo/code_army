@@ -16,8 +16,10 @@ INVARIANTS: Outside a gremlin subprocess the plugin changes nothing but the hear
     and only while `PTM_KILL_LOG` is set. A setup- or teardown-only failure makes the subprocess
     exit 3, which Gremlins records as `error`, never `zapped`.
 EXCLUDES: Classifying a mutant from its log, validating a log against the current files, and
-    choosing the store (ptm_gremlins.py); any write outside the gremlin subprocess but the heartbeat.
-DEPENDS_ON: pytest and the standard library only: it runs in the target project's interpreter.
+    choosing the store (ptm_gremlins.py); any write outside the gremlin subprocess but the heartbeat;
+    which mutants are approved (ptm_chosen.py).
+DEPENDS_ON: pytest, the standard library and, with a CHOSEN file, pytest-gremlins' own generation (INIT
+    requires exactly 1.15.1) only: it runs in the target project's interpreter.
 SOURCE_OF_TRUTH: design §2.4 "Kill-log store" with owner decision C1 (one store per group, the
     selected node ids recorded); §5.1 facts 1, 2 and 4; ISSUES 2026-12-14 R2 (WP-mut spec_1 M3.2).
 """
@@ -27,9 +29,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from functools import partial
 from pathlib import Path
 
 ALL_FAILURES_OUTSIDE_CALL = 3  # any exit but 0, 1 and 71 is `error` to Gremlins (§5.1 fact 3)
+CHOSEN = ".chosen"  # in the store: the ids of the only mutants this run plants (ptm_chosen.py)
 HEARTBEAT = ".heartbeat"  # in the store: its mtime is the session's latest sign of progress
 
 _selected: list[str] = []
@@ -59,6 +63,22 @@ def pytest_sessionstart(session) -> None:
 def pytest_configure(config) -> None:
     if _active():
         config.option.maxfail = 0  # overrides the subprocess's -x: the full kill matrix (§5.1 fact 4)
+    elif os.environ.get("PTM_KILL_LOG"):
+        _plant_only_chosen(Path(os.environ["PTM_KILL_LOG"], CHOSEN))
+
+
+def _plant_only_chosen(chosen: Path) -> None:
+    """Gremlins numbers every mutation of a file as always; only the chosen ones are then planted."""
+    if chosen.is_file():
+        from pytest_gremlins import plugin
+
+        plugin._generate_gremlins = partial(
+            _generate_chosen, plugin._generate_gremlins, set(json.loads(chosen.read_text(encoding="utf-8"))))
+
+
+def _generate_chosen(generate, chosen: set[str], gremlin_session, source_files, rootdir) -> None:
+    generate(gremlin_session, source_files, rootdir)
+    gremlin_session.gremlins = [g for g in gremlin_session.gremlins if g.gremlin_id in chosen]
 
 
 def _project_path(path: Path, root: Path) -> str:
