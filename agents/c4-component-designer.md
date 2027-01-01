@@ -46,6 +46,11 @@ Read `integration/<container>.r<round>.json`, write
 `decisions/integration/<container>.r<round>.json` with a disposition for every finding, and
 apply the accepted changes to your container's components. If a fix needs a container or
 interface change, or a change to another container's components, mark it PARTIAL or REJECTED
-with `"escalate": "architect"` and say in `change` exactly what should change.
+with `"escalate": "architect"` and say in `change` exactly what should change. Resolve a
+finding that a brief id your container serves is carried by none of its components in this
+order: (a) a component already delivers it: add the id to its `serves`; (b) the container
+should deliver it but the behaviour is missing: add or extend a component, naming any component
+you add in `change`; (c) the fix needs a new interface or another container, or the id is not
+your container's job: escalate to the architect. Never REJECTED without escalation.
 
 Finish only when your task's files are complete; a hook checks them when you stop.

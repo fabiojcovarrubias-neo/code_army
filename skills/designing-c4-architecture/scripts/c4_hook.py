@@ -272,7 +272,9 @@ def output_gaps(run: Path, task: str, target: str, rnd: int) -> list[str]:
         "integrate-global": run / "integration" / f"global.r{rnd}.json",
     }.get(task)
     if review is not None:
-        m.check_review(review, errors)
+        findings = m.check_review(review, errors)
+        if task == "integrate-container":
+            errors += unreported_gaps(run, target, findings)
         return errors
     if task in ("design-containers", "rework-containers"):
         return m.gate(run, "CONTAINERS")
@@ -305,6 +307,25 @@ def output_gaps(run: Path, task: str, target: str, rnd: int) -> list[str]:
         model_errors,
     )
     return model_errors
+
+
+def unreported_gaps(run: Path, cid: str, findings: list[dict]) -> list[str]:
+    """Uncarried ids of container `cid` its integration review does not report as major or worse.
+
+    Model errors are ignored here; the phase gate reports them (c4_brief_coverage_spec (iii))."""
+    _, model = m.check_model(run, "components")
+    reported = [
+        ref
+        for f in findings
+        if f.get("severity") in ("critical", "major") and isinstance(f.get("refs"), list)
+        for ref in f["refs"]
+    ]
+    return [
+        f"container {cid}: serves {ident} but no component of it carries it; report it as a "
+        f"major finding with {ident} in refs"
+        for owner, ident in m.uncarried(model)
+        if owner == cid and ident not in reported
+    ]
 
 
 def _strings(node):

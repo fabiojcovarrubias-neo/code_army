@@ -48,7 +48,15 @@ voids the approval. Only intake requires `kind`, so briefs written before it sti
 Interface `kind`: `sync-api`, `async-event`, `data-store`, `file`, `ui`, `other`. Every
 interaction between elements goes through an interface: the provider offers it, the
 consumers use it. A person using a UI is a consumer of a `ui` interface. Every brief id is
-served by some container or has a coverage exception with a reason.
+served by some container or has a coverage exception with a reason. Each id a container
+serves must be carried, on its own `serves`, by at least one component of that container by
+the end of CONTAINER_INTEGRATION, and still at the end of GLOBAL_INTEGRATION; those two gates
+enforce it, `validate` does not. A coverage exception never excuses an id still on a
+container's `serves`. Routes: the designer adds the id to a component that delivers it, adds or
+extends a component, or escalates; the architect carries it on a component of the container
+once its integration review has closed, moves it to a container whose components carry it,
+removes it (with a coverage exception where no container serves it any longer), or adds the
+interface a fix needs.
 
 ## model/components/<container>/<component>.json — c4-component-designer
 

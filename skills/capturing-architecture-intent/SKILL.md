@@ -49,7 +49,7 @@ nothing else.
 plain command, never chained with others:
 `{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/capturing-architecture-intent/scripts/intent_run.py" <command>`.
 Its commands are `status`, `advance`, `eval-round`, `ask`, `note`, `reopen-description`,
-`pause "<reason>"` and `block "<reason>"`. Pass `--run <run folder>` when your working
+`pause "<reason>"`, `standing-rule` and `block "<reason>"`. Pass `--run <run folder>` when your working
 directory is not the project. File formats are in `references/schema.md` in this skill's folder. The run
 folder is `<project>/.specs/architecture/<run-id>/`.
 
@@ -71,8 +71,8 @@ The hooks block you from stopping mid-run. To stop and talk with the human about
 outside the interview (a defect, a choice about the run itself), first run
 `pause "<reason>"`. Their next message is logged as usual and resumes the run.
 
-Review loops stop at 10 rounds. If round 10 still has critical or major findings, run `block` and report to the
-human. Every message the human sends from EVALUATION to GCHS is logged verbatim as `H<n>`.
+Review loops stop at 10 rounds. If round 10 still has critical or major findings, run `block` and
+report to the human, unless a standing rule covers it ("Standing rules at a cap"). Every message the human sends from EVALUATION to GCHS is logged verbatim as `H<n>`.
 Reviews must then be redone against it.
 
 ## Spawn prompts
@@ -167,6 +167,24 @@ INTENT_RUN: <run folder>
 
    Then stop. Never start the design.
 
+## Standing rules at a cap
+
+A cap stops the run so that a person decides whether more rounds are worth it. The human may have
+decided that already, in the project instructions, a CLAUDE.md or this conversation. When
+`status` or a hook says a review loop's round cap is reached, and before you run `block`:
+
+1. Find their words that cover it. "Carry on past failed reviews without checking with me" covers a round
+   cap. No rule covers a merge, a secret, a permission prompt, a step that cannot be
+   undone, or what the spec should say. When you are not sure a rule covers it, report and stop.
+2. Do first what the rule prescribes for repeated failures, such as another way of finding the
+   cause: the same rounds again tend to end the same way.
+3. Run `standing-rule --rule "<their exact words>" --why "<why they cover this cap>"`. It records
+   the cap as reached, accepts nothing, and allows one more cap's worth. Then carry on as usual.
+4. In the final report, name every entry of `standing_rules` in `state.json`.
+
+Quote only words the human wrote, never another agent's or a tool's.
+No standing rule answers a question put to the human or approves their idea.
+
 ## Red flags
 
 | Thought | Reality |
@@ -177,5 +195,5 @@ INTENT_RUN: <run folder>
 | "I'll tell the evaluator what I think the gaps are" | The prompt is the three task lines. Agents read the files. |
 | "Small fix; I'll edit the description or the gchs file myself" | You own no file after intake. Start the author's next round. |
 | "The gchs finding is really about the description; I'll let the gchs author work around it" | Run `reopen-description`. |
-| "Round 10 still has a major finding; one more round" | Block and report. The cap is the human's. |
+| "Round 10 still has a major finding; one more round" | The cap is the human's. Block and report, unless their standing instructions cover it ("Standing rules at a cap"). |
 | "Next I'll design the containers" | Stop at DONE. Design is another skill's job. |

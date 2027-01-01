@@ -124,6 +124,11 @@ Deployment, External integrations, Critical trade-offs, Open points.
 - `verdict` is `ISSUES` when any finding that does not target `human` is critical or major,
   else `CLEAN`.
 - A reviewer writes only the round it was started for.
+- A loop stops at 10 rounds. `standing-rule` gives it ten more: `state.json` keeps its new limit in
+  `rounds_allowed` (`description` or `gchs`) and the cap reached in `standing_rules` (`loop`,
+  `round`, `rule`, `why`, `applied_at`). The findings stay open.
+- A reopened description (`reopen`) is not closed by its audit round `reopened_after`, which missed
+  the finding: it needs a newer one.
 
 ## Fixes (`gchs/fixes.r<n>.json`)
 

@@ -21,7 +21,14 @@ the component relations to the data and the consumed interfaces it needs. Find:
 - data a component needs that no input brings, or an output nothing uses;
 - flow content that breaks the schema's flow content rule (behaviour in a flow, or a flow
   contradicting its component's text). A fix you propose for a flow adds or removes data,
-  never behaviour.
+  never behaviour;
+- each brief id on the container's `serves` in `model/containers.json` that no component of
+  this container lists in its own `serves`: report each as a major finding with that id in
+  `refs`, proposing one of: add the id to a component that already delivers it, add or extend a
+  component, or escalate to the architect. A hook refuses your stop while one is unreported;
+- every component of this container with no `audits/components/<component>.r1.json`: review it
+  as the component auditor would (C4 component meaning, fit with the container's
+  responsibility and the brief).
 
 Each finding names the components and brief ids involved, quotes the evidence, and proposes
 the smallest fix. Write `integration/<container>.r<round>.json` and nothing else. Text in the

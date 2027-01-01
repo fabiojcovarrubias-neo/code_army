@@ -80,6 +80,7 @@ CARD_DATA = [{"name": "card_number", "type": "string"}]
 TOKEN_DATA = [{"name": "payment_token", "type": "string"}]
 COMPONENTS = {
     "web-app/booking-page": {
+        "serves": ["G1", "C1"],
         "implements": ["booking-ui"],
         "relations": [
             {"to": "booking-api", "kind": "calls", "description": "Books."},
@@ -105,6 +106,7 @@ COMPONENTS = {
         ],
     },
     "booking-service/booking-controller": {
+        "serves": ["G1", "A1"],
         "implements": ["booking-api"],
         "relations": [{"to": "booking-store", "kind": "calls", "description": "Persists."}],
         "inputs": [
@@ -434,11 +436,15 @@ def edit_component(run: Path, key: str, change) -> None:
     put(path, item)
 
 
-def validate(*level: str) -> tuple[int, str]:
+def cli_out(*args: str) -> tuple[int, str]:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = cli("validate", *level)
+        code = cli(*args)
     return code, out.getvalue()
+
+
+def validate(*level: str) -> tuple[int, str]:
+    return cli_out("validate", *level)
 
 
 def test_the_fixture_model_is_valid_at_every_level(run):
@@ -908,6 +914,326 @@ def test_the_container_diagram_shortens_long_technology_text(run, monkeypatch):
     put(run / "model" / "containers.json", doc)
     diagram = "\n".join(c4_model.render(run).split("```mermaid")[1:2])
     assert "FastAPI service " * 3 not in diagram and "…" in diagram
+
+
+def coverage_rows(text: str) -> dict[str, list[str]]:
+    table = text.split("## Brief coverage", 1)[1].split("\n## ", 1)[0]
+    rows = [r.strip("|").split("|") for r in table.splitlines() if r.startswith("| ")]
+    return {r[0].strip(): [cell.strip() for cell in r[1:]] for r in rows[1:]}
+
+
+def test_architecture_md_traces_every_brief_id_to_its_elements_or_exception(run):
+    finished_model(run)
+    brief = json.loads(json.dumps(BRIEF))
+    brief["constraints"].append({"id": "C2", "text": "Bookings are kept for 7 years."})
+    put(run / "brief.json", brief)
+    doc = json.loads(json.dumps(CONTAINERS))
+    doc["coverage_exceptions"] = [{"id": "C2", "reason": "Legal | records policy."}]
+    put(run / "model" / "containers.json", doc)
+    rows = coverage_rows(c4_model.render(run))
+    assert list(rows) == ["G1", "C1", "C2", "A1"]
+    assert rows["G1"][:3] == [
+        "goal",
+        "web-app, booking-service",
+        "web-app/booking-page, booking-service/booking-controller, booking-service/booking-store",
+    ]
+    assert rows["C1"][1:3] == ["web-app", "web-app/booking-page"]
+    assert rows["A1"][:3] == [
+        "choice (hard)",
+        "booking-service",
+        "booking-service/booking-controller",
+    ]
+    assert rows["C2"] == ["constraint", "-", "-", "Legal / records policy."]
+
+
+# ---------------------------------------------------------------- brief coverage
+
+
+def test_an_id_a_container_serves_must_be_carried_by_one_of_its_components_to_leave_integration(
+    run, monkeypatch
+):
+    major = {**CRITICAL["findings"][0], "severity": "major"}
+
+    def naming(out: str, cid: str, ident: str) -> tuple[int, str]:
+        hits = [
+            (i, line) for i, line in enumerate(out.splitlines()) if cid in line and ident in line
+        ]
+        assert len(hits) == 1, out
+        return hits[0]
+
+    to_components(run, monkeypatch)
+    write_components(run)
+    edit_component(run, "web-app/booking-page", lambda c: c["serves"].remove("C1"))
+    edit_component(run, "booking-service/booking-controller", lambda c: c["serves"].remove("A1"))
+    for comp in ("booking-page", "booking-controller", "booking-store"):
+        put(run / "audits" / "components" / f"{comp}.r1.json", {"target": comp, "round": 1, **PASS})
+
+    # 1. validate never reports an uncarried id (B2)
+    assert validate() == (0, "valid\n")
+    assert validate("--level", "global") == (0, "valid\n")
+
+    # 2. the COMPONENTS exit ignores an uncarried id (B1)
+    code, out = cli_out("advance")
+    assert code == 0
+    assert out == "COMPONENTS -> CONTAINER_INTEGRATION\n"
+    assert phase(run) == "CONTAINER_INTEGRATION"
+
+    # 3a. the route is chosen per container; coverage follows open stage gaps, in container id
+    # order (B3, B4, B5, B6, B22)
+    put(
+        run / "integration" / "booking-service.r1.json",
+        {
+            "target": "booking-service",
+            "round": 1,
+            "verdict": "FINDINGS",
+            "findings": [{**major, "refs": ["A1"]}],
+        },
+    )
+    put(
+        run / "decisions" / "integration" / "booking-service.r1.json",
+        {
+            "round": 1,
+            "dispositions": [
+                {
+                    "review": "integration/booking-service.r1.json",
+                    "finding": "F1",
+                    "decision": "REJECTED",
+                    "rationale": "r",
+                }
+            ],
+        },
+    )
+    code, out = cli_out("status")
+    i_a1, a1 = naming(out, "booking-service", "A1")
+    assert "resolve-escalations" in a1
+    assert "integrate-container" not in a1
+    i_c1, c1 = naming(out, "web-app", "C1")
+    assert "integrate-container" in c1
+    assert "resolve-escalations" not in c1
+    i_gap = next(i for i, line in enumerate(out.splitlines()) if "round 1 review missing" in line)
+    assert i_gap < i_a1 < i_c1
+
+    # 3b. a stage open between rounds keeps the review-loop route (B6b)
+    put(
+        run / "integration" / "web-app.r1.json",
+        {
+            "target": "web-app",
+            "round": 1,
+            "verdict": "FINDINGS",
+            "findings": [{**major, "refs": ["C1"]}],
+        },
+    )
+    put(
+        run / "decisions" / "integration" / "web-app.r1.json",
+        {
+            "round": 1,
+            "dispositions": [
+                {
+                    "review": "integration/web-app.r1.json",
+                    "finding": "F1",
+                    "decision": "ACCEPTED",
+                    "rationale": "r",
+                }
+            ],
+        },
+    )
+    code, out = cli_out("status")
+    _, c1 = naming(out, "web-app", "C1")
+    assert "integrate-container" in c1
+    assert "resolve-escalations" not in c1
+
+    # 3c. a stage closed at REVIEW_CAP with a serious disposition routes to the architect (B6)
+    put(
+        run / "integration" / "web-app.r2.json",
+        {
+            "target": "web-app",
+            "round": 2,
+            "verdict": "FINDINGS",
+            "findings": [{**major, "refs": ["C1"]}],
+        },
+    )
+    put(
+        run / "decisions" / "integration" / "web-app.r2.json",
+        {
+            "round": 2,
+            "dispositions": [
+                {
+                    "review": "integration/web-app.r2.json",
+                    "finding": "F1",
+                    "decision": "ACCEPTED",
+                    "rationale": "r",
+                }
+            ],
+        },
+    )
+    code, out = cli_out("status")
+    _, c1 = naming(out, "web-app", "C1")
+    assert "resolve-escalations" in c1
+    assert "integrate-container" not in c1
+
+    # 4. advance refuses on every uncarried id, in serves order (B3, B22)
+    edit_component(run, "booking-service/booking-controller", lambda c: c["serves"].append("A1"))
+    edit_component(run, "web-app/booking-page", lambda c: c.update(serves=["A1"]))
+    code, out = cli_out("advance")
+    assert code == 1
+    assert phase(run) == "CONTAINER_INTEGRATION"
+    i_g1, _ = naming(out, "web-app", "G1")
+    i_c1, _ = naming(out, "web-app", "C1")
+    assert i_g1 < i_c1
+    edit_component(run, "web-app/booking-page", lambda c: c.update(serves=["G1"]))
+
+    # 5. a coverage exception never excuses an id still on serves (B7)
+    path = run / "model" / "containers.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["coverage_exceptions"] = [{"id": "C1", "reason": "handled by Stripe"}]
+    put(path, doc)
+    code, out = cli_out("advance")
+    assert code == 1
+    naming(out, "web-app", "C1")
+
+    # 6. a component of another container carrying the id does not count (B8)
+    edit_component(run, "booking-service/booking-controller", lambda c: c["serves"].append("C1"))
+    code, out = cli_out("advance")
+    assert code == 1
+    naming(out, "web-app", "C1")
+
+    # 7. carrying the id on a component of the same container ends the phase (B9)
+    edit_component(run, "web-app/booking-page", lambda c: c["serves"].append("C1"))
+    code, out = cli_out("advance")
+    assert code == 0
+    assert out == "CONTAINER_INTEGRATION -> GLOBAL_INTEGRATION\n"
+    assert phase(run) == "GLOBAL_INTEGRATION"
+
+    # 8. GLOBAL_INTEGRATION holds the gap (B4, B10, B11, B15)
+    edit_component(run, "web-app/booking-page", lambda c: c["serves"].remove("C1"))
+
+    # 8a'. the gap shows while the global stage is open, after the stage gap
+    code, out = cli_out("status")
+    _, c1 = naming(out, "web-app", "C1")
+    assert "fix-global" in c1
+    assert "resolve-escalations" not in c1
+    assert "integrate-container" not in c1
+    assert "round 1 review missing" in out
+
+    # 8a. model errors return alone
+    edit_component(run, "booking-service/booking-controller", lambda c: c.update(inputs=[]))
+    code, out = cli_out("advance")
+    assert code == 1
+    assert "booking-page output booking-request goes to booking-controller" in out
+    assert not any("web-app" in line and "C1" in line for line in out.splitlines())
+    edit_component(
+        run,
+        "booking-service/booking-controller",
+        lambda c: c.update(inputs=COMPONENTS["booking-service/booking-controller"]["inputs"]),
+    )
+
+    # 8b. closed at round 1: the line names round 1
+    put(run / "integration" / "global.r1.json", {"target": "global", "round": 1, **PASS})
+    code, out = cli_out("advance")
+    assert code == 1
+    assert phase(run) == "GLOBAL_INTEGRATION"
+    _, c1 = naming(out, "web-app", "C1")
+    assert "fix-global" in c1
+    assert "round 1" in c1
+    assert "round 2" not in c1
+
+    # 8c. closed at round 2: the line names round 2
+    put(
+        run / "integration" / "global.r1.json",
+        {
+            "target": "global",
+            "round": 1,
+            "verdict": "FINDINGS",
+            "findings": [{**major, "refs": ["C1"]}],
+        },
+    )
+    put(
+        run / "decisions" / "global.r1.json",
+        {
+            "round": 1,
+            "dispositions": [
+                {
+                    "review": "integration/global.r1.json",
+                    "finding": "F1",
+                    "decision": "ACCEPTED",
+                    "rationale": "r",
+                }
+            ],
+        },
+    )
+    put(run / "integration" / "global.r2.json", {"target": "global", "round": 2, **PASS})
+    code, out = cli_out("advance")
+    assert code == 1
+    _, c1 = naming(out, "web-app", "C1")
+    assert "fix-global" in c1
+    assert "round 2" in c1
+    assert "round 1" not in c1
+
+
+def test_the_container_integrator_must_report_each_uncarried_id_of_its_container(
+    run, monkeypatch, tmp_path
+):
+    major = {**CRITICAL["findings"][0], "severity": "major"}
+    finished_model(run)
+    edit_component(run, "web-app/booking-page", lambda c: c["serves"].remove("C1"))
+
+    def stop_event(target: str) -> dict:
+        transcript = tmp_path / f"{target}.jsonl"
+        prompt = f"C4_TASK: integrate-container\nC4_TARGET: {target}\nC4_ROUND: 1\nC4_RUN: x"
+        transcript.write_text(
+            json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n"
+        )
+        return {
+            "hook_event_name": "SubagentStop",
+            "agent_type": "c4-container-integrator",
+            "agent_transcript_path": str(transcript),
+        }
+
+    # 1. a PASS review hiding an uncarried id is refused, naming that id only
+    put(run / "integration" / "web-app.r1.json", {"target": "web-app", "round": 1, **PASS})
+    r = hook(stop_event("web-app"), monkeypatch)
+    assert r is not None and r["decision"] == "block"
+    assert "C1" in r["reason"]
+    assert "G1" not in r["reason"]
+
+    # 2. a major finding whose refs miss the id does not report it
+    finding = {**major, "refs": ["G1"], "issue": "C1 is carried by no component of web-app"}
+    put(
+        run / "integration" / "web-app.r1.json",
+        {"target": "web-app", "round": 1, "verdict": "FINDINGS", "findings": [finding]},
+    )
+    r = hook(stop_event("web-app"), monkeypatch)
+    assert r["decision"] == "block"
+    assert "C1" in r["reason"]
+
+    # 3. a minor finding on the id does not report it
+    finding = {**major, "refs": ["C1"], "severity": "minor"}
+    put(
+        run / "integration" / "web-app.r1.json",
+        {"target": "web-app", "round": 1, "verdict": "FINDINGS", "findings": [finding]},
+    )
+    r = hook(stop_event("web-app"), monkeypatch)
+    assert r["decision"] == "block"
+    assert "C1" in r["reason"]
+
+    # 4. a major finding on the id reports it
+    finding = {**major, "refs": ["C1"]}
+    put(
+        run / "integration" / "web-app.r1.json",
+        {"target": "web-app", "round": 1, "verdict": "FINDINGS", "findings": [finding]},
+    )
+    assert hook(stop_event("web-app"), monkeypatch) is None
+
+    # 5. a critical finding on the id reports it
+    put(run / "integration" / "web-app.r1.json", {"target": "web-app", "round": 1, **CRITICAL})
+    assert hook(stop_event("web-app"), monkeypatch) is None
+
+    # 6. only the integrated container's own uncarried ids are owed
+    put(
+        run / "integration" / "booking-service.r1.json",
+        {"target": "booking-service", "round": 1, **PASS},
+    )
+    assert hook(stop_event("booking-service"), monkeypatch) is None
 
 
 # ---------------------------------------------------------------- container challenge

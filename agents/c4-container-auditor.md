@@ -13,6 +13,8 @@ container, and the interfaces it provides or consumes, against:
 - every goal, constraint and architecture choice it serves or affects: is it actually met by
   this definition, or only claimed in `serves`?
 - the brief ids no container serves, if this container is the natural owner;
+- each coverage exception in `model/containers.json`: is its reason true, or could this
+  container carry the id after all?
 - the C4 meaning of a container (a separately runnable or deployable unit that executes code
   or stores data; not a library or module);
 - a single clear responsibility, data ownership that does not overlap another container's, and

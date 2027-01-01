@@ -21,6 +21,10 @@ that implements it, and check:
   breaks);
 - no hidden coupling: shared data stores used as a back channel, or a component depending on
   another container's internals;
+- each coverage exception in `model/containers.json`, including any added after the container
+  review: is its reason true, or does some container or component carry the id after all?
+- every component with no `audits/components/<component>.r1.json`: review it against its
+  container's responsibility and the brief, as the component auditor would;
 - the data crossing containers matches: each component output to another container names the
   receiving component (not an interface), and that component lists the input of the same name
   from the sender with the same data fields, and the reverse. Run

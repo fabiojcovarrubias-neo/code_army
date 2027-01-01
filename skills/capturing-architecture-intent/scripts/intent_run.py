@@ -6,7 +6,7 @@ INTENT: Give the capturing-architecture-intent skill one deterministic authority
 OWNS: The run-file layout, the JSON schemas of the evaluation, review and fixes files, the
     required sections of the general description, the rendering of architecture_design_gchs.md
     from the goal model, the answer log `user_architecture_design_responses.md` and the lookup
-    log `lookups.md`, the spawn record, the review-round cap, the phase gates, and `state.json`
+    log `lookups.md`, the spawn record, the phase gates, and `state.json`
     (only this module writes it; the hook calls into it).
 INPUTS: The run folder `<project>/.specs/architecture/<run-id>/` named by
     `<project>/.specs/architecture/.intent_current`; `CLAUDE_PROJECT_DIR` (else the working
@@ -16,7 +16,7 @@ OUTPUTS: CLI subcommands (see `main`); exit 0 on success, 1 when a check or gate
 INVARIANTS: A phase advances only when its gate holds on the files as they are now. The answer
     log is append-only and holds the human's words verbatim. A review closes a file only for the
     digest and the answer count it names, and only for a round that was spawned. No review loop
-    runs past ROUND_CAP rounds; the description's rounds count across GCHS reopenings.
+    runs past its round limit (intent_rounds.py); the description's rounds count across reopenings.
 EXCLUDES: Judging the quality of an evaluation, description or goal model (the subagents do
     that); deciding when the human has spoken (the hook records the human's own prompt); any
     network or LLM call.
@@ -36,6 +36,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script folder
+import intent_rounds as loops  # noqa: E402
+from intent_rounds import review_path  # noqa: E402
+
 ROOT = ".specs/architecture"
 POINTER = ".intent_current"
 PHASES = ("INTAKE", "EVALUATION", "GRILLING", "DESCRIPTION", "GCHS", "CONFIRMATION", "DONE")
@@ -43,7 +47,6 @@ STOPPABLE = frozenset({"INTAKE", "DONE", "BLOCKED"})
 LOGGED_PHASES = frozenset({"EVALUATION", "GRILLING", "DESCRIPTION", "GCHS", "CONFIRMATION"})
 QUESTION_PHASES = frozenset({"GRILLING", "CONFIRMATION"})  # phases where questions are asked
 CONFIRM_CAP = 3  # times the GCHS open questions go back to the human
-ROUND_CAP = 10  # author-auditor and evaluator-auditor rounds
 DEFAULT_EVERY = 3  # human messages between re-evaluations
 IDEA = "idea.md"
 RESPONSES = "user_architecture_design_responses.md"
@@ -75,9 +78,8 @@ TASK_NAMES = {
     "evaluate-gchs": "gchs-evaluator",
     "audit-gchs": "gchs-auditor",
 }
-COORDINATOR_COMMANDS = frozenset(
-    {"init", "advance", "block", "eval-round", "ask", "note", "reopen-description", "pause"}
-)
+COORDINATOR_COMMANDS = frozenset({"init", "advance", "block", "eval-round", "ask", "note",
+                                  "reopen-description", "pause", "standing-rule"})
 DESCRIPTION_SECTIONS = (
     "System purpose",
     "Goals",
@@ -364,22 +366,9 @@ def add_lookup(run: Path, about: str, text: str) -> tuple[bool, str]:
 # ---------------------------------------------------------------- reviews
 
 
-def review_path(run: Path, name: str, rnd: int) -> Path:
-    if name == "description":
-        return run / "audits" / f"description.r{rnd}.json"
-    return run / "reviews" / f"{name}.r{rnd}.json"
-
-
 def last_round(run: Path, name: str) -> int:
     """The latest round of `name` with a file, among the rounds that were spawned."""
-    folder = review_path(run, name, 1).parent
-    cap = spawned_round(run, name)
-    rounds = [
-        int(m.group(1))
-        for p in folder.glob(f"{name}.r*.json")
-        if (m := re.fullmatch(re.escape(name) + r"\.r(\d+)\.json", p.name))
-    ]
-    return max((r for r in rounds if r <= cap), default=0)
+    return loops.latest_file(run, name, spawned_round(run, name))
 
 
 def check_review(path: Path, rnd: int, gchs: bool) -> tuple[list[str], dict]:
@@ -454,12 +443,22 @@ def closure_gaps(run: Path, names: tuple[str, ...], current: str, what: str) -> 
                           "answers; review again")
         elif doc["verdict"] != "CLEAN":
             errors.append(f"{what}: {name} round {rnd} has critical or major findings")
-    if errors and rnd >= ROUND_CAP:
-        errors.append(
-            f"{what}: the round cap of {ROUND_CAP} is reached; record a blocker with "
-            '`intent_run.py block "<reason>"` and report to the human'
-        )
-    return errors
+    return loops.with_limit(state(run), what, rnd, errors)
+
+
+def apply_standing_rule(run: Path, rule: str, why: str) -> tuple[bool, str]:
+    """Let the current loop, at its cap with findings open, go on; its findings stay open."""
+    data, loop = state(run), state(run)["phase"].lower()
+    names, target = {"description": (("description",), DESCRIPTION),
+                     "gchs": (GCHS_REVIEWERS, GCHS_MD)}.get(loop, ((), ""))
+    rnd = min((last_round(run, n) for n in names), default=0)
+    if data.get("paused") or rnd < loops.round_limit(data, loop) or not closure_gaps(
+            run, names, digest(run / target), loop):
+        return False, "the run is not at its cap with findings open; any other stop is the human's"
+    refusal = loops.continue_loop(data, loop, rnd, rule, why)
+    if not refusal:
+        write_state(run, data)
+    return not refusal, refusal or f"{loop}: cap recorded as reached; its findings stay open"
 
 
 def serious_findings(run: Path, rnd: int) -> list[tuple[str, dict]]:
@@ -703,7 +702,8 @@ def archive_gchs(run: Path, data: dict) -> int:
     spawned = data.get("spawned", {})
     for name in ("gchs-author", *GCHS_REVIEWERS):
         spawned.pop(name, None)
-    data.update(phase="DESCRIPTION", cycles=cycle, reopen=f"superseded/cycle{cycle}/reviews")
+    loops.reopen(data, f"superseded/cycle{cycle}/reviews", last_round(run, "description"))
+    data.update(phase="DESCRIPTION", cycles=cycle)
     return cycle
 
 
@@ -759,8 +759,9 @@ def spawn_gaps(run: Path, task: str, rnd: int) -> list[str]:
         if record["round"] != rnd:
             return [f"the open evaluation round is {record['round']}"]
         return []
-    if rnd > ROUND_CAP:
-        return [f"round {rnd} exceeds the cap of {ROUND_CAP}; record a blocker"]
+    loop = "gchs" if task.endswith("gchs") else "description"
+    if over := loops.at_limit(data, loop, rnd - 1):
+        return over
     if task in ("write-description", "audit-description"):
         last = last_round(run, "description")
         if rnd != last + 1:
@@ -768,7 +769,7 @@ def spawn_gaps(run: Path, task: str, rnd: int) -> list[str]:
         current = digest(run / DESCRIPTION)
         closed = last and not closure_gaps(run, ("description",), current, "description")
         if task == "write-description":
-            if closed and not data.get("reopen"):
+            if closed:
                 return ["the description is already closed; run `intent_run.py advance`"]
             return []
         errors = check_description(run, data)
@@ -799,10 +800,7 @@ def spawn_gaps(run: Path, task: str, rnd: int) -> list[str]:
         if rnd == 1 and carried_gaps(run):
             return ["the gchs author must first account for earlier cycles' findings in "
                     f"{GCHS_DIR}/carried.json"]
-        errors = gchs_gaps(run)
-        if errors:
-            return errors
-        return []
+        return gchs_gaps(run)
     return [f"unknown task {task}"]
 
 
@@ -1047,6 +1045,7 @@ def run_command(run: Path, args: argparse.Namespace) -> int:
         "pause": lambda: pause(run, args.reason),
         "note": lambda: add_lookup(run, args.about, args.fact),
         "reopen-description": lambda: reopen_description(run),
+        "standing-rule": lambda: apply_standing_rule(run, args.rule, args.why),
     }
     if args.cmd in actions:
         ok, message = actions[args.cmd]()
@@ -1109,6 +1108,7 @@ def parser() -> argparse.ArgumentParser:
     note.add_argument("--about", required=True, help="open uncertainty ids, comma-separated")
     note.add_argument("fact", help="the fact and where it comes from")
     sub.add_parser("reopen-description")
+    loops.add_parser(sub)
     sub.add_parser("validate")
     sub.add_parser("digest").add_argument("target", choices=("description", "gchs"))
     sub.add_parser("prepare-gchs")
