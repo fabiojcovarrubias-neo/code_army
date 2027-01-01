@@ -5,7 +5,8 @@ INTENT: Be the single command every code_army hook entry in `settings.json` (and
     `python -I <claude dir>/code_army/hooks/global_hooks.py <hook>`.
 OWNS: The module each hook name runs; putting this folder's `tools` package first on the import
     path; the decision to stand down when a user-level install meets a project that wires its own
-    code_army install of the same hook, so no gate fires (and writes ledger rows) twice.
+    install of the same hook, a code_army one or one of the older kind (OLDER_COPIES),
+    so no gate fires (and writes ledger rows) twice.
 INPUTS: argv[1] = `master-coder`, `plan-gate` or `code-commander` (then its handler flag, if any:
     hook_entry), or a module name in COMMANDS and its arguments; the hook event on stdin (read by the module);
     CLAUDE_PROJECT_DIR (else the working directory).
@@ -38,6 +39,11 @@ COMMANDS = ("tools.code_commander.completion_audit", "tools.code_commander.slici
 # hook_entry owns both; repeated here because it may be the module that cannot load.
 FAILS_OPEN_FLAG, BLOCKING_EXIT = "--fails-open", 2
 DISPATCHER_MARK = "code_army/hooks/global_hooks.py"
+# The older kind of project install, by hook: what its settings command names, and the project file
+# that command runs. Without the file it gates nothing, so this install keeps gating.
+OLDER_COPIES = {"master-coder": (".claude/hooks/master-coder.sh", ".claude/hooks/master-coder.sh"),
+                CODE_COMMANDER: (".claude/hooks/code-commander.sh", ".claude/hooks/code-commander.sh"),
+                PLAN_GATE: ("-m tools.code_commander.plan_gate", "tools/code_commander/plan_gate.py")}
 PROJECT_SETTINGS = ("settings.json", "settings.local.json")
 
 
@@ -65,10 +71,15 @@ def wired_commands(settings_file: Path) -> list[str]:
 
 
 def project_wires_own_copy(project: Path, name: str) -> bool:
-    """Return whether the project's settings run its own code_army dispatcher for this hook."""
+    """Return whether the project's settings run its own copy of this hook, of either kind."""
+    older_mark, older_file = OLDER_COPIES[name]
+    has_older_file = (project / older_file).is_file()
     for settings_name in PROJECT_SETTINGS:
-        for command in wired_commands(project / ".claude" / settings_name):
-            if DISPATCHER_MARK in command.replace("\\", "/") and name in command.split():
+        for wired in wired_commands(project / ".claude" / settings_name):
+            command = wired.replace("\\", "/")
+            if DISPATCHER_MARK in command and name in command.split():
+                return True
+            if has_older_file and older_mark in command:
                 return True
     return False
 

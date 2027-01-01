@@ -119,6 +119,7 @@ last three at its end, and no line that ignores `.lean_tests/` whole:
    .coverage.*
    .hypothesis/
    .gremlins_cache/
+   coverage/gremlins/
    .proving_tests/
    .code_commander/
    graphify-out/
@@ -264,11 +265,12 @@ compatibility error (§3.6.2).
    - **Repository.** `git rev-parse --is-inside-work-tree` must succeed in the project folder:
      evidence is keyed to a git tree (§11.3). Otherwise stop: "Code Commander needs the project
      to be a git repository (`git init`)."
-   - **Run folder ignored.** If `git check-ignore -q .code_commander/current` fails, append the
+   - **Run folder ignored.** If `git check-ignore -q .code_commander/probe` fails, append the
      line `.code_commander/` to the file `git rev-parse --git-path info/exclude` names (a local
      ignore rule, never committed) and tell the user you did. An un-ignored run folder changes
      the state key on every hook event, so `COMPLETE` could never be accepted. Do the same for
-     `.proving_tests/`, `.gremlins_cache/`, `.hypothesis/` and `graphify-out/`, which a run also writes.
+     `.proving_tests/`, `.gremlins_cache/`, `coverage/gremlins/`, `.hypothesis/` and
+     `graphify-out/`, which a run also writes.
    - **Parts.** The skills `master-coder-ICAA`, `deploy-testing-forces`, `execute-testing-forces`,
      `testing-forces`, `create-verification` and `maintain-verification`, and the agents
      `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor`,

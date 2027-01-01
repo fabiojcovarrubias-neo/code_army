@@ -105,7 +105,11 @@ python install.py --write-settings   # install into ~/.claude and wire the hooks
   commit the installed files for a team, add `--python python3` so no machine path is recorded.
 - Without `--write-settings`, the installer prints the `settings.json` hooks block for you to add by
   hand. With it, the block is merged into the target `settings.json` after a timestamped backup;
-  earlier code_army entries are replaced and everything else is kept.
+  earlier code_army entries are replaced, and so are older entries of the same hooks that run
+  `~/.claude/lib`. Everything else is kept.
+- A user-level install stands down, hook by hook, in a project whose settings run their own copy: a
+  code_army project install, or its own `.claude/hooks/code-commander.sh`, `.claude/hooks/master-coder.sh` or
+  `tools/code_commander/plan_gate.py`.
 - `--with-master-coder-gate` also wires the optional master-coder gate (see Hooks).
 - `--python PATH` sets the interpreter the hooks and the testing-forces scripts run with (default:
   the one running `install.py`). The installer warns when it is older than Python 3.12, which those
@@ -196,6 +200,7 @@ tests and caches) is installed.
   .coverage.*
   .hypothesis/
   .gremlins_cache/
+  coverage/gremlins/
   .proving_tests/
   .code_commander/
   graphify-out/
