@@ -1,0 +1,16 @@
+{
+ "permission_mode": "auto",
+ "agent_type": "cc-slice-auditor",
+ "effort": {
+  "level": "medium"
+ },
+ "model": "claude-opus-5-6",
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "SubagentStop",
+ "stop_hook_active": false,
+ "last_assistant_message": "RUN: r1 | 0123456789abcdef\nVERDICT: REJECTED\nDEFECT: S1 | R1 | scope | The plan only says S1 builds R1 and never states what is in or out of scope.",
+ "background_tasks": [],
+ "session_crons": []
+}

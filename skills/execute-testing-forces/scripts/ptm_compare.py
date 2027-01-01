@@ -10,10 +10,14 @@ OWNS: A kill's candidates (the kill's operator, on a line of the stub symbol's A
     match (owner decision C3: whole tokens, the "from" token before the "to" token); the script's
     bindings; the format and gate of a pair's bindings file; the result per (test, kill index);
     the `no_kill_reason` contradictions; `comparison.json`; the IMPROVEMENT items and their order;
-    on a lean-tests/1 contract, the risk scope of survivors (`out_of_scope_survivors`); the reader
-    of the run's improvement scope (`improvement_scope`, `SCOPES`).
+    on a lean-tests/1 contract, the risk scope of survivors (`out_of_scope_survivors`), with each
+    survivor's measured covering tests (`measured_covering`) and the functions the spec claims
+    (`claimed_spans`); the reader of the run's improvement scope (`improvement_scope`, `SCOPES`).
 INPUTS: A run (ptm_run.Run) in phase COMPARISON; `mutants.json`; each test's reached lines from
-    its current isolated measurement, None without one (ptm_baseline.reached_lines, schema D23); the production files; the bindings and audit files.
+    its current isolated measurement, None without one (ptm_baseline.reached_lines, schema D23), and
+    whether that measurement is still current (ptm_depmap.current_artifact); each test's risk, read
+    from the run's contract copy whenever the scope is decided; the production files; the bindings
+    and audit files.
 OUTPUTS: `comparison.json`; state `comparison` and `improvement_items`; next-action text;
     GateError on a refusal or a cap.
 INVARIANTS: The script binds alone only when exactly one candidate's description matches; every
@@ -21,23 +25,28 @@ INVARIANTS: The script binds alone only when exactly one candidate's description
     is a candidate only on a statement the test's own execution reached, read from coverage
     stamped with the code MUTATION ran on; without that proof COMPARISON refuses, never narrows
     or widens the candidates silently. A test with no measurement (None) takes every gremlin with
-    the kill's operator, and the pair binds (the human's "Widen candidates", schema D23). A result is MET only when every bound gremlin names
+    the kill's operator, and the pair binds (schema D23). A result is MET only when every bound gremlin names
     this test in `killed_by`; a bound gremlin that is timeout, invalid or pardoned makes it
     INCONCLUSIVE, never met. A MISSED kill is an IMPROVEMENT item even if another test kills it.
-    A survivor leaves a lean run's scope only when every covering test is known to be below high
-    risk and its coverage is fully known: the scope fails closed. Under the improvement scope
-    `all` no survivor leaves the scope. A missing scope key reads as `risk` (a run folder made
+    A survivor's covering tests are those whose isolated measurement reached its statement, never
+    Gremlins' selection (D18). A survivor leaves a lean run's scope only when its coverage is fully
+    known and either every covering test is known to be below high risk or no test reaches it and
+    it lies outside every claimed function; one run test without a current measurement, or a
+    `covering_note`, keeps it an item: the scope fails closed. Under the improvement scope `all`
+    no survivor leaves the scope. A missing scope key reads as `risk` (a run folder made
     before D19); a present value outside SCOPES refuses, never defaults.
 EXCLUDES: Classifying mutants (ptm_gremlins.py, ptm_mutation.py); rounds, caps and audits
     (ptm_loop.py); the IMPROVEMENT phase itself.
-DEPENDS_ON: ptm_baseline.py (code_digest, reached_lines), ptm_gremlins.py (id_order), ptm_loop.py; tf_code_checks.py (_find_symbol),
+DEPENDS_ON: ptm_baseline.py (code_digest, reached_lines), ptm_depmap.py (current_artifact),
+    ptm_gremlins.py (id_order), ptm_loop.py; tf_code_checks.py (_find_symbol),
     tf_formats.py (_require), tf_loop.py, tf_run.py of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2.5, §2.6 "Items", §3 `bindings`, `comparison.json`; owner decision C3
     of 2026-12-08 (audit 3); references/schema.md D5 (a pardoned bound gremlin is INCONCLUSIVE)
     and D11 (candidates on reached lines and the one-match rule: requester decision of
     2026-12-08 after live run split-bill-1, whose builder split the stub into helpers, so 121 of
-    132 kills the right test made were reported NOT_GENERATED); D18 (lean-tests/1 risk scope);
-    D19 (the improvement scope chosen at INIT).
+    132 kills the right test made were reported NOT_GENERATED); D18 (lean-tests/1 risk scope,
+    its measured covering and claimed functions: the Architect's acceptance of recommendation r2
+    for run cctf-a-05-ptm, with audit 2's m2); D19 (the improvement scope chosen at INIT).
 """
 
 from __future__ import annotations
@@ -49,6 +58,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ptm_baseline import code_digest, reached_lines
+from ptm_chosen import chosen_items
+from ptm_depmap import current_artifact
 from ptm_gremlins import id_order
 from ptm_loop import (
     ROUND_CAP,
@@ -101,9 +112,7 @@ def _tree(project: Path, path: str) -> ast.Module:
 
 
 def _span(project: Path, path: str, symbol: str) -> tuple[int, int]:
-    node = _find_symbol(_tree(project, path), symbol)
-    if node is None:
-        raise GateError(f"{path} no longer defines {symbol}")
+    node = _claimed_node(_tree(project, path), path, symbol)
     return node.lineno, node.end_lineno
 
 
@@ -144,10 +153,10 @@ def kill_candidates(run: Run, mutants: list[dict], code_sha256: str) -> dict[str
     symbol's span or on a statement this test's own execution reached, in table order. Code the
     test never ran cannot be its kill (live run split-bill-1: helpers outside the stub's span). A test
     with no measurement (None) may have run any line: every gremlin with the kill's operator, and the
-    binding is the pair's (the human's "Widen candidates", schema D23)."""
+    binding is the pair's (schema D23)."""
     reached = reached_gremlins(run, mutants, code_sha256)
     found = {}
-    for test in run.contract["tests"]:
+    for test in run.contract_tests():
         ran = reached.get(test["id"])
         for index, kill in enumerate(test.get("expected_kills", [])):
             path = next(s["path"] for s in test["stubs"] if s["symbol"] == kill["symbol"])
@@ -163,7 +172,7 @@ def script_bindings(run: Run, mutants: list[dict], candidates: dict[str, list[st
     The script binds alone only the one candidate whose description matches the stated mutation."""
     by_id = {m["id"]: m for m in mutants}
     bound, pending = {}, []
-    for test in run.contract["tests"]:
+    for test in run.contract_tests():
         for index, kill in enumerate(test.get("expected_kills", [])):
             key = f"{test['id']}#{index}"
             matching = [g for g in candidates[key] if description_matches(by_id[g]["description"], kill["mutation"])]
@@ -229,7 +238,9 @@ def bindings_errors(run: Run, doc: dict) -> list[str]:
 def advance_comparison(run: Run) -> str:
     mutants = mutants_of_this_code(run)
     if "comparison" not in run.state:
-        candidates = kill_candidates(run, mutants, code_digest(run))
+        # With an approved list (D26) no stated kill is looked for, only whether each listed mutant is caught.
+        candidates = (kill_candidates(run, mutants, code_digest(run)) if run.state.get("chosen") is None else
+                      {f"{t['id']}#{i}": [] for t in run.contract_tests() for i in range(len(t.get("expected_kills", [])))})
         bound, pending = script_bindings(run, mutants, candidates)
         run.state["comparison"] = {"bound": bound, "pending": pending, "candidates": candidates}
         if pending:
@@ -294,13 +305,13 @@ def result_of(test_id: str, binding: dict, by_id: dict[str, dict]) -> str:
 def compare(run: Run, mutants: list[dict]) -> dict:
     by_id = {m["id"]: m for m in mutants}
     results = []
-    for test in run.contract["tests"]:
+    for test in run.contract_tests():
         for index in range(len(test.get("expected_kills", []))):
             binding = run.state["comparison"]["bound"][f"{test['id']}#{index}"]
             results.append({"test": test["id"], "index": index, "gremlins": binding["gremlins"],
                             "bound_by": binding["bound_by"], "result": result_of(test["id"], binding, by_id)})
     contradicted = [{"test": t["id"], "killed": [m["id"] for m in mutants if t["id"] in m["killed_by"]]}
-                    for t in run.contract["tests"] if t.get("no_kill_reason")]
+                    for t in run.contract_tests() if t.get("no_kill_reason")]
     return {"results": results, "no_kill_reason_contradicted": [c for c in contradicted if c["killed"]]}
 
 
@@ -322,16 +333,16 @@ def improvement_scope(run: Run) -> str:
 
 def improvement_items(run: Run, mutants: list[dict], comparison: dict) -> list[str]:
     """Suite survivors in scope, then MISSED kills; within each, mutants a FORCES `watch` test
-    covers first. On a lean contract under the scope `risk` a survivor is in scope only when
-    high-risk coverage reaches it (D18, P3); the others go to report.json `out_of_scope_survivors`.
-    Under the scope `all` every survivor is an item (D19)."""
+    covers first. On a lean contract under the scope `risk` the survivors out_of_scope_survivors
+    names go to report.json `out_of_scope_survivors` instead (D18, P3). Under the scope `all`
+    every survivor is an item (D19)."""
     watched = {t["id"] for t in run.tests()
                if t.get("forces", {}).get("improvement", {}).get("improvement") == "watch"}
     by_id = {m["id"]: m for m in mutants}
     order = partial(_order, by_id, watched)
-    low = _not_high_tests(run)
-    survivors = sorted((m["id"] for m in mutants if m["class"] == "survived"
-                        and _in_scope(m, low)), key=order)
+    leaving = set(out_of_scope_survivors(run, mutants))
+    survivors = sorted((m["id"] for m in mutants
+                        if m["class"] == "survived" and m["id"] not in leaving), key=order)
     missed = {(g, r["test"]) for r in comparison["results"] if r["result"] == "MISSED"
               for g in r["gremlins"] if r["test"] not in by_id[g]["killed_by"]}
     return survivors + [f"{g}@{t}" for g, t in sorted(missed, key=partial(_missed_order, order))]
@@ -346,33 +357,135 @@ def _missed_order(order: partial, item: tuple[str, str]) -> tuple:
     return order(item[0]) + (id_order(item[1]),)
 
 
+def _risk_scoped(run: Run) -> bool:
+    """Whether a survivor may leave the improvement queue: only on a lean contract under the scope
+    `risk` (D18, D19). A present scope outside SCOPES refuses first, on any contract."""
+    return improvement_scope(run) == "risk" and run.contract.get("schema") == LEAN_SCHEMA
+
+
 def _not_high_tests(run: Run) -> set[str]:
-    """On a lean contract, the tests whose recorded risk is known to be below high; any other value
-    (none, null, a misspelt tier, pass 2's own added tests) counts as high. Empty for any other
-    contract, and under the improvement scope `all` (D19): everything is in scope."""
-    if improvement_scope(run) == "all" or run.contract.get("schema") != LEAN_SCHEMA:
-        return set()
+    """The tests whose risk, read now from the run's contract copy and never kept from an earlier
+    read (a re-read contract may store new risks), is known to be below high; any other value
+    (none, null, a misspelt tier, pass 2's own added tests) counts as high."""
     return {t["id"] for t in run.tests() if t.get("risk") in BELOW_HIGH}
 
 
-def _in_scope(mutant: dict, not_high: set[str]) -> bool:
-    """Empty or unknown coverage (also a group whose coverage is unknown, as the group merge notes
-    it), or one covering test not known to be below high: fails closed."""
-    covering = mutant.get("covering")
-    return not covering or "covering_note" in mutant or any(t not in not_high for t in covering)
+def measured_covering(run: Run, mutants: list[dict]) -> dict[str, set[str]] | None:
+    """Per mutant id, the run tests whose own isolated measurement reached its statement (D23),
+    never Gremlins' selection, which lists every test for a line no test runs. None when any run
+    test has no current measurement (null lines, or an artifact a file edit made stale): then
+    every mutant's covering is unknown, since that test may run any line (D18)."""
+    if any(current_artifact(run.folder, run.project, t) is None for t in run.tests()):
+        return None
+    reached = reached_gremlins(run, mutants, run.state["code_sha256"])
+    if any(ids is None for ids in reached.values()):
+        return None
+    return {m["id"]: {t for t, ids in reached.items() if m["id"] in ids} for m in mutants}
+
+
+FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def claimed_spans(run: Run) -> dict[str, list[tuple[int, int]]]:
+    """Per stubbed file, the line spans (decorators included) of the functions the component's spec
+    claims (D18): each seam and stub symbol of the contract, and every function of a stubbed file
+    that references one of them (calls it or passes it on, by its bare name or a `from` import
+    alias), directly or through another such function (audit 2 m2: a wrapper gate reaching a seam
+    through a gate is claimed too); a claimed class's methods count as claimed names. A same-named
+    function claims more, never less. Spans are sorted per file."""
+    symbols = {(s["path"], s["symbol"]) for s in run.contract.get("seams", [])} | {
+        (s["path"], s["symbol"]) for t in run.all_tests() for s in t.get("stubs", [])}
+    trees = {path: _tree(run.project, path) for path in sorted({path for path, _ in symbols})}
+    claimed = {(path, _claimed_node(trees[path], path, symbol)) for path, symbol in symbols}
+    functions = [(path, node) for path, tree in trees.items() for node in ast.walk(tree)
+                 if isinstance(node, FUNCTION_NODES)]
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for path, node in _with_callers(claimed, functions, _import_aliases(trees.values())):
+        first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+        spans.setdefault(path, []).append((first, node.end_lineno))
+    return {path: sorted(found) for path, found in spans.items()}
+
+
+def _claimed_node(tree: ast.Module, path: str, symbol: str) -> ast.AST:
+    node = _find_symbol(tree, symbol)
+    if node is None:
+        raise GateError(f"{path} no longer defines {symbol}")
+    return node
+
+
+def _with_callers(claimed: set[tuple[str, ast.AST]], functions: list[tuple[str, ast.AST]],
+                  aliases: dict[str, set[str]]) -> set:
+    """`claimed` and every function that references a claimed one by name or import alias (calls
+    it or passes it on), to a fixed point."""
+    names = {name for _, node in claimed for name in _claimed_names(node)}
+    while callers := {f for f in functions
+                      if f not in claimed and _references_any(f[1], _aliased(names, aliases))}:
+        claimed = claimed | callers
+        names |= {node.name for _, node in callers}
+    return claimed
+
+
+def _import_aliases(trees) -> dict[str, set[str]]:
+    """Imported name -> the names `from ... import <name> as <alias>` binds it to, in these files."""
+    aliases: dict[str, set[str]] = {}
+    for alias in (a for tree in trees for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                  for a in n.names if a.asname):
+        aliases.setdefault(alias.name, set()).add(alias.asname)
+    return aliases
+
+
+def _aliased(names: set[str], aliases: dict[str, set[str]]) -> set[str]:
+    return names.union(*(aliases.get(name, set()) for name in names))
+
+
+def _claimed_names(node: ast.AST) -> set[str]:
+    """A claimed function's name; a claimed class's own and its methods' (a caller may call a
+    method on an instance it was given)."""
+    members = node.body if isinstance(node, ast.ClassDef) else []
+    return {node.name} | {m.name for m in members if isinstance(m, FUNCTION_NODES)}
+
+
+def _references_any(function: ast.AST, names: set[str]) -> bool:
+    """A name or attribute the function reads is one of `names`: a call, or a function passed on."""
+    return any(_read_name(n) in names for n in ast.walk(function))
+
+
+def _read_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        return node.id
+    return node.attr if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) else None
+
+
+def _leaves_queue(mutant: dict, covering: set[str], not_high: set[str],
+                  claimed: dict[str, list[tuple[int, int]]]) -> bool:
+    """A reached survivor leaves when every test measured to reach it is below high; an unreached
+    one only when it lies outside every claimed function (D18)."""
+    if covering:
+        return covering <= not_high
+    return not any(start <= mutant["line"] <= end for start, end in claimed.get(mutant["file"], []))
 
 
 def out_of_scope_survivors(run: Run, mutants: list[dict]) -> list[str]:
-    """The survivors a lean contract's improvement leaves alone under the scope `risk`: only
-    lower-risk tests cover them. Empty under the scope `all`."""
-    low = _not_high_tests(run)
-    return sorted(m["id"] for m in mutants if m["class"] == "survived" and not _in_scope(m, low))
+    """The survivors a lean contract's improvement leaves alone under the scope `risk` (D18).
+    Fails closed: none when a run test's measurement is unknown, and never a survivor whose
+    coverage the group merge left partly unknown (`covering_note`). Empty under the scope `all`
+    and on any other contract, which read no measurement."""
+    if not _risk_scoped(run):
+        return []
+    survivors = [m for m in mutants if m["class"] == "survived" and "covering_note" not in m]
+    covering = measured_covering(run, survivors) if survivors else None
+    if covering is None:
+        return []
+    not_high, claimed = _not_high_tests(run), claimed_spans(run)
+    return sorted(m["id"] for m in survivors
+                  if _leaves_queue(m, covering[m["id"]], not_high, claimed))
 
 
 def _finish(run: Run, mutants: list[dict]) -> str:
     comparison = compare(run, mutants)
     write_json(run.folder / "comparison.json", comparison)
-    run.state["improvement_items"] = improvement_items(run, mutants, comparison)
+    run.state["improvement_items"] = (improvement_items(run, mutants, comparison) if run.state.get("chosen") is None
+                                      else chosen_items(run, mutants))
     run.state.update(phase="IMPROVEMENT", item=None, step=None, round=0)
     run.save()
     counts = {r: sum(1 for x in comparison["results"] if x["result"] == r)

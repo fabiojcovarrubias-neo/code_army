@@ -19,7 +19,7 @@ INVARIANTS: A snapshot is stored before the map names its digest; an entry whose
     affected. An artifact is current only while its record exists and every file it names has the
     recorded digest; a record is removed before its artifact is replaced.
 EXCLUDES: The rule itself (ptm_affected.py); running tests and the coverage behind the lines
-    (ptm_baseline.py); when selection is disabled (`--full`, the callers).
+    (ptm_copies.py); when selection is disabled (`--full`, the callers).
 DEPENDS_ON: ptm_affected.py; tf_evidence.py, tf_loop.py of the testing-forces skill.
 SOURCE_OF_TRUTH: SPEC-parallel-by-default rev 2, "Dependency map" and "Affected-set rule"; user
     stories 13, 26-28; references/schema.md D23 (the artifacts).
@@ -73,8 +73,15 @@ def _artifact_record(folder: Path, test: dict) -> Path:
     return folder / MEASURE / "per-test" / f"{artifact_key(test)}.json"
 
 
-def publish_artifact(folder: Path, project: Path, test: dict, staged: Path, files: list[str]) -> None:
-    """A validated measurement moved into place, with the digests now of `files` (the test file, its
+def file_digests(project: Path, files: list[str]) -> dict[str, str | None]:
+    """Each file's digest now, None for one that is absent."""
+    return {rel: _sha(project / rel) for rel in sorted(files)}
+
+
+def publish_artifact(folder: Path, project: Path, test: dict, staged: Path, files: list[str],
+                     digests: dict[str, str | None] | None = None) -> None:
+    """A validated measurement moved into place, with the `digests` of `files` it was taken on, those of
+    now when not given (the test file, its
     conftests, its support modules, its recorded dependency files, the production files): what it is
     evidence of. Its old record goes
     first, so an interrupted publication leaves no record and the artifact counts as absent."""
@@ -82,7 +89,7 @@ def publish_artifact(folder: Path, project: Path, test: dict, staged: Path, file
     _artifact_record(folder, test).unlink(missing_ok=True)
     os.replace(staged, artifact_path(folder, test))
     write_json_atomic(_artifact_record(folder, test), {"node": f"{test['test_file']}::{test['test_name']}",
-                                                      "files": {rel: _sha(project / rel) for rel in sorted(files)},
+                                                      "files": digests or file_digests(project, files),
                                                       "lines": None})
 
 

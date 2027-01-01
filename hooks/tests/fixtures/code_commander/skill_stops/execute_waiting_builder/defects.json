@@ -1,0 +1,11 @@
+{
+  "defects": [
+    {
+      "test": "T1",
+      "spec_source": "an adult is 18 or older",
+      "observed": "line 6 asserts is_adult(3) is True",
+      "expected": "an adult is 18 or older",
+      "diagnosis": "diagnosis/T1/r1.json"
+    }
+  ]
+}

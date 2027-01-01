@@ -20,6 +20,8 @@ import pytest
 HOOKS = Path(__file__).resolve().parents[1]
 REPO = HOOKS.parent
 FIXTURES = HOOKS / "tests" / "fixtures"
+CODE_COMMANDER_HOOKS = ("code-commander", "code-commander --fails-open", "code-commander --fails-closed",
+                        "plan-gate")
 CONTRACT = Path("skills") / "code-commander" / "references" / "CODE_COMMANDER_CONTRACT_V3.2.md"
 
 
@@ -110,12 +112,12 @@ def test_project_install_names_its_hooks_through_the_project_dir(project: Path) 
     assert "settings.local.json hooks block:" in result.stdout
     block_text = result.stdout.split("hooks block:", 1)[1].split("\n\n")[0]
     commands = block_commands(printed_block(result.stdout))
-    expected = (f'"{Path(sys.executable).absolute().as_posix()}" -I '
-                f'"$CLAUDE_PROJECT_DIR/.claude/code_army/hooks/global_hooks.py" code-commander')
-    assert commands and set(commands) == {expected}
+    launcher = (f'"{Path(sys.executable).absolute().as_posix()}" -I '
+                f'"$CLAUDE_PROJECT_DIR/.claude/code_army/hooks/global_hooks.py"')
+    assert set(commands) == {f"{launcher} {name}" for name in CODE_COMMANDER_HOOKS}
     assert project.resolve().as_posix() not in block_text
     if (REPO / "agents" / "cc-completion-auditor.md").exists():
-        assert frontmatter_command(project / ".claude") == expected
+        assert frontmatter_command(project / ".claude") == f"{launcher} code-commander"
 
 
 def test_user_install_names_absolute_paths_and_this_interpreter(tmp_path: Path) -> None:
@@ -160,7 +162,8 @@ def test_master_coder_gate_is_wired_only_on_request(project: Path) -> None:
     result = install("--project", str(project), "--with-master-coder-gate")
     assert result.returncode == 0
     block = result.stdout.split("hooks block:\n", 1)[1]
-    assert block.count("master-coder\"") == 3 and block.count("code-commander\"") == 5
+    assert block.count("global_hooks.py\\\" master-coder") == 3
+    assert block.count("global_hooks.py\\\" code-commander") == 8 and block.count("plan-gate") == 2
 
 
 def test_dry_run_writes_nothing(project: Path) -> None:
@@ -200,7 +203,8 @@ def test_write_settings_merges_backs_up_and_replaces_its_own_entries(project: Pa
     assert merged["model"] == "x"
     assert merged["hooks"]["Stop"][0] == {"hooks": [own]}
     text = json.dumps(merged)
-    assert text.count("code-commander") == 5 and "master-coder" not in text
+    assert text.count("code-commander") == 8 and text.count("plan-gate") == 2
+    assert "master-coder" not in text
     backups = sorted(settings.parent.glob("settings.local.json.code_army-backup-*"))
     assert backups and json.loads(backups[0].read_text(encoding="utf-8"))["model"] == "x"
 

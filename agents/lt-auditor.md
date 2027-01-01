@@ -41,7 +41,11 @@ boundary (schema); where it does not decide, the meeting belongs in `open_questi
 
 ## Task `audit-tests`
 
-Audit every row of `write/r<LT_ROUND>.json` and the files it names, in one batch:
+Audit every row of `write/r<LT_ROUND>.json` and the files it names, in one batch. In a scoped run
+(`LT_ITEM` `scoped T<a>,...`, `state.json` `scope`; schema "Scoped deploy run") those rows are
+the scoped entries: judge them, and read the DONE run's other kept rows (`<scope.parent>/kept/
+rows.json`, an exception to the `.lean_tests/` rule) only to judge coverage of the rules; the
+other tests are unchanged by rule and not yours to grade.
 - For every rule, of every tier, deliberately try to write a plausible implementation that passes
   all of its tests and is wrong: a constant; a lookup of the example rows; a special case on test
   inputs; a plausible wrong algorithm; the right values in the wrong type or shape (floats, a

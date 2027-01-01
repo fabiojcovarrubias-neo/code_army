@@ -64,14 +64,25 @@ HOOKS_KEY = "{{CODE_ARMY_HOOKS}}"
 CLAUDE_KEY = "{{CLAUDE_DIR}}"
 SESSION_MATCHER = "startup|resume|clear|compact"
 FILE_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"
-# (event, matcher, hook name, timeout seconds); None means the entry has no matcher.
+# Each PreToolUse call has one Code Commander handler, so these two matchers must not overlap
+# (hooks/tools/code_commander/hook_entry.py).
+OPEN_TOOLS = "Skill|SubagentHandback"
+CLOSED_TOOLS = f"^(?!(?:{OPEN_TOOLS})$)"
+# (event, matcher, hook name and its flag, timeout seconds); None means the entry has no matcher.
 CODE_COMMANDER_ENTRIES = (
     ("SessionStart", SESSION_MATCHER, "code-commander", 60),
-    ("PreToolUse", "*", "code-commander", 60),
-    ("PostToolUse", "Agent", "code-commander", 60),
+    ("PreToolUse", OPEN_TOOLS, "code-commander --fails-open", 60),
+    ("PreToolUse", CLOSED_TOOLS, "code-commander --fails-closed", 60),
+    ("PreToolUse", "SubagentHandback", "plan-gate", 60),
+    ("PostToolUse", "Agent|Bash|Write", "code-commander", 60),
+    ("PostToolUseFailure", "Bash", "code-commander", 60),
     ("UserPromptSubmit", None, "code-commander", 60),
+    ("SubagentStop", None, "code-commander", 60),
+    ("SubagentStop", "cc-slice-auditor", "plan-gate", 60),
     ("Stop", None, "code-commander", 60),
 )
+# The entries whose failure to run must block the event instead of letting it through.
+BLOCKING_HOOKS = frozenset({"code-commander", "code-commander --fails-closed"})
 MASTER_CODER_ENTRIES = (
     ("SessionStart", SESSION_MATCHER, "master-coder", 30),
     ("PreToolUse", FILE_TOOLS, "master-coder", 30),
@@ -196,8 +207,8 @@ def hooks_block(values: dict[str, str], with_master_coder: bool) -> dict:
     block: dict[str, list] = {}
     for event, matcher, name, timeout in entries:
         group: dict = {"matcher": matcher} if matcher else {}
-        group["hooks"] = [{"type": "command", "command": hook_command(values, name),
-                           "timeout": timeout}]
+        hook = {"type": "command", "command": hook_command(values, name), "timeout": timeout}
+        group["hooks"] = [{**hook, "onFailure": "block"} if name in BLOCKING_HOOKS else hook]
         block.setdefault(event, []).append(group)
     return block
 

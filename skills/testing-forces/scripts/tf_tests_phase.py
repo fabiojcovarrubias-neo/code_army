@@ -31,7 +31,7 @@ EXCLUDES: The stub and red checks themselves (tf_code_checks.py), each its own p
     `advance`'s red check of the current test stays one run.
 DEPENDS_ON: tf_loop.py, tf_cc_contract.py, tf_code_checks.py, tf_evidence.py, tf_formats.py.
 SOURCE_OF_TRUTH: ISSUES C5 (worker sizing, the user's ruling of 2026-12-14; unmeasurable memory: the
-    coordinator's ruling on WP-base review_1 m1); the skill's SKILL.md TESTS row and "Run" step 3; references/schema.md
+    design decision); the skill's SKILL.md TESTS row and "Run" step 3; references/schema.md
     "The red check" and the `PARALLEL` row of "Forces"; SPEC-parallel-by-default rev 2, "Pass 1
     TESTS changes" (owner decision 1: code-commander's gate reads the valid record).
 """
@@ -68,6 +68,7 @@ from tf_loop import (
     fail,
     next_action,
     read_json,
+    rounds_used,
     sha256_file,
     validate_work,
     writer_lines,
@@ -348,8 +349,8 @@ def run_red_checks(tests: list[dict], check: Callable[[str], list[str]], workers
 
 
 def _fix_round(run: Run, item: str, findings: list[dict]) -> str:
-    if run.state["round"] >= CHECK_CAP:
-        block(run, f"{item} still does not match its contract after {CHECK_CAP} rounds")
+    if rounds_used(run) >= CHECK_CAP:
+        block(run, f"{item} still does not match its contract after {CHECK_CAP} rounds", "rounds")
         raise GateError(next_action(run))
     run.state.setdefault("fixes", {})[item] = [
         {"severity": f["severity"], "issue": f["issue"], "evidence": f["evidence"]} for f in findings]

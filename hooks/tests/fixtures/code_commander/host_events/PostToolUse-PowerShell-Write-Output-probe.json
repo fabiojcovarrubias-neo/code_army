@@ -1,0 +1,22 @@
+{
+ "permission_mode": "default",
+ "effort": {
+  "level": "medium"
+ },
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "PostToolUse",
+ "tool_name": "PowerShell",
+ "tool_input": {
+  "command": "Write-Output probe",
+  "description": "Write probe text"
+ },
+ "tool_response": {
+  "stdout": "probe",
+  "stderr": "",
+  "interrupted": false,
+  "isImage": false
+ },
+ "duration_ms": 661
+}

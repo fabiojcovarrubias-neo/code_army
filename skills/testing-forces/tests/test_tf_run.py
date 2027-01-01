@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -781,6 +782,29 @@ def test_init_refuses_an_interpreter_that_does_not_exist(project):
                         "--python", str(project / "no-such-python.exe"))
     assert code == 1 and "has no pytest" in out
     assert not (project / ".testing_forces" / "cart").exists()
+
+
+def test_init_resolves_a_relative_interpreter_against_the_working_directory(project, monkeypatch):
+    """2026-12-16: a relative `--python` was refused as unable to import pytest. It is resolved
+    where it was typed and recorded absolute; later commands run in other folders."""
+    monkeypatch.chdir(project)
+    relative = os.path.relpath(sys.executable, project).replace("\\", "/")
+    code, out = run_cli("init", "cart", "--spec", str(project / "spec.md"), "--python", relative)
+    assert code == 0, out
+    assert state(project / ".testing_forces" / "cart")["python"] == os.path.abspath(sys.executable)
+
+
+def test_an_absolute_or_bare_interpreter_is_recorded_as_given(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert tf_run.interpreter_path(sys.executable) == sys.executable
+    assert tf_run.interpreter_path("python") == "python"  # left to the PATH lookup
+    assert tf_run.interpreter_path("bin/python") == os.path.abspath(tmp_path / "bin" / "python")
+
+
+def test_init_names_an_interpreter_that_does_not_exist(project):
+    code, out = run_cli("init", "cart", "--spec", str(project / "spec.md"),
+                        "--python", str(project / "no-such-python.exe"))
+    assert code == 1 and "not found" in out, out
 
 
 def test_init_refuses_a_real_interpreter_that_cannot_import_pytest(project, monkeypatch):

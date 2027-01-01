@@ -1,0 +1,165 @@
+{
+  "directed": false,
+  "multigraph": false,
+  "graph": {},
+  "hyperedges": [],
+  "built_at_commit": "0000000000000000000000000000000000000000",
+  "nodes": [
+    {
+      "label": "_price_snapshot()",
+      "file_type": "code",
+      "source_file": "shop/pricing.py",
+      "source_location": "L3758",
+      "_callable": true,
+      "_origin": "ast",
+      "id": "shop_pricing_price_snapshot",
+      "community": 2668,
+      "community_name": "Any",
+      "norm_label": "_price_snapshot()"
+    },
+    {
+      "label": "_item_discount()",
+      "file_type": "code",
+      "source_file": "shop/pricing.py",
+      "source_location": "L2567",
+      "_callable": true,
+      "_origin": "ast",
+      "id": "shop_pricing_item_discount",
+      "community": 2668,
+      "community_name": "Any",
+      "norm_label": "_item_discount()"
+    },
+    {
+      "label": "_order_total()",
+      "file_type": "code",
+      "source_file": "shop/pricing.py",
+      "source_location": "L3787",
+      "_callable": true,
+      "_origin": "ast",
+      "id": "shop_pricing_order_total",
+      "community": 2668,
+      "community_name": "Any",
+      "norm_label": "_order_total()"
+    },
+    {
+      "label": "checkout.py",
+      "file_type": "code",
+      "source_file": "shop/cart/checkout.py",
+      "source_location": "L1",
+      "_origin": "ast",
+      "id": "shop_cart_checkout",
+      "community": 114,
+      "community_name": "close_cart",
+      "norm_label": "checkout.py"
+    },
+    {
+      "label": "cart_lines.py",
+      "file_type": "code",
+      "source_file": "shop/cart/cart_lines.py",
+      "source_location": "L1",
+      "_origin": "ast",
+      "id": "shop_cart_cart_lines",
+      "community": 15,
+      "community_name": "CartRuntime",
+      "norm_label": "cart_lines.py"
+    },
+    {
+      "label": "spec:cart-lines-py",
+      "file_type": "concept",
+      "summary": "Traceability clause spec:cart-lines-py",
+      "source_file": "tools/traceability/intent_edges.json",
+      "source_location": null,
+      "_origin": "traceability",
+      "norm_label": "spec:cart-lines-py",
+      "community": 768,
+      "community_name": "Named Modules {#named-modules}",
+      "id": "clause_spec_cart_lines_py"
+    },
+    {
+      "label": "spec:checkout-py",
+      "file_type": "concept",
+      "summary": "Traceability clause spec:checkout-py",
+      "source_file": "tools/traceability/intent_edges.json",
+      "source_location": null,
+      "_origin": "traceability",
+      "norm_label": "spec:checkout-py",
+      "community": 768,
+      "community_name": "Named Modules {#named-modules}",
+      "id": "clause_spec_checkout_py"
+    },
+    {
+      "label": "INTENT BLOCK INTENT: Check one order against the price rules of\u2026",
+      "file_type": "rationale",
+      "source_file": "tests/support/price_rules.py",
+      "source_location": "L1",
+      "_origin": "ast",
+      "id": "tests_support_price_rules_rationale_1",
+      "community": 0,
+      "community_name": "price_rules.py",
+      "norm_label": "intent block intent: check one order against the price rules of..."
+    },
+    {
+      "label": "\ud83d\udd34 Critical \u2014 Discount applied twice \u2014 already applied in step 3",
+      "file_type": "document",
+      "source_file": "docs/pricing_review.md",
+      "source_location": "L83",
+      "_origin": "ast",
+      "id": "docs_pricing_review_critical_discount_applied_twice_already_applied_in_step_3",
+      "community": 339,
+      "community_name": "Step-by-Step Analysis",
+      "norm_label": "\ud83d\udd34 critical \u2014 discount applied twice \u2014 already applied in step 3"
+    }
+  ],
+  "links": [
+    {
+      "relationship": "cites",
+      "relation": "cites",
+      "label": "spec:cart-lines-py",
+      "class": "EXTRACTED",
+      "confidence_score": 1.0,
+      "confidence": "EXTRACTED",
+      "source_file": "tools/traceability/intent_edges.json",
+      "_origin": "traceability",
+      "source_location": null,
+      "source": "shop_cart_cart_lines",
+      "target": "clause_spec_cart_lines_py"
+    },
+    {
+      "relationship": "cites",
+      "relation": "cites",
+      "label": "spec:checkout-py",
+      "class": "EXTRACTED",
+      "confidence_score": 1.0,
+      "confidence": "EXTRACTED",
+      "source_file": "tools/traceability/intent_edges.json",
+      "_origin": "traceability",
+      "source_location": null,
+      "source": "shop_cart_checkout",
+      "target": "clause_spec_checkout_py"
+    },
+    {
+      "relation": "calls",
+      "context": "call",
+      "confidence": "EXTRACTED",
+      "source_file": "shop/pricing.py",
+      "source_location": "L3763",
+      "weight": 1.0,
+      "_origin": "ast",
+      "source": "shop_pricing_price_snapshot",
+      "target": "shop_pricing_item_discount",
+      "confidence_score": 1.0
+    },
+    {
+      "relation": "calls",
+      "context": "call",
+      "confidence": "EXTRACTED",
+      "source_file": "shop/pricing.py",
+      "source_location": "L3764",
+      "weight": 1.0,
+      "_origin": "ast",
+      "source": "shop_pricing_price_snapshot",
+      "target": "shop_pricing_order_total",
+      "confidence_score": 1.0
+    }
+  ]
+}

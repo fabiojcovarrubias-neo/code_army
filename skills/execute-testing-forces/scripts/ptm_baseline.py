@@ -4,11 +4,11 @@ INTENT: Decide from real pytest runs, never from an agent's word, whether each c
     production code, and record per test which files its green result depends on.
 OWNS: How one test is run, repeated, timed, ordered, keyed and measured under coverage: the production-code
     digest and its source roots; the project's test roots; the worker count W (CPU, jobs, memory; no fixed
-    ceiling); which tests are state-free; the repeat copies, the per-test runs through pass 1's scheduler and
-    each test's slowest copy (state `plain_seconds`); every pytest command's pinned order (state
+    ceiling); which tests are state-free; the repeat copies (their runs: ptm_copies.py); INIT's one
+    run; every pytest command's pinned order (state
     `checkpoint_order`); the suite's cases, case seconds and how its limit is sized (reading state
-    `suite_limit_hit`; SuiteTimeout carries the limit passed); one run's junit outcome; the measured copy (copy 1
-    under coverage with the test's own context, validated before ptm_depmap.py publishes it); the suite under
+    `suite_limit_hit`; SuiteTimeout carries the limit passed); one run's junit outcome; the measured copy's command
+    and validation (copy 1 under coverage with the test's own context); the suite under
     coverage for timing only: its batch plan (the only consumer of the CPU load, which ptm_load.py reads; batch
     count N from parallel-safe tests, idle CPUs and free memory), its concurrent batches in measure/suite/<k> and
     the merged junit report; the combine of the current per-test artifacts into coverage.json; dependency maps
@@ -42,20 +42,20 @@ ASSUMES: The test roots are what pytest itself resolved at INIT (state `testpath
     through the project interpreter's `coverage json --show-contexts`, except that check_measurement reads
     a measured copy's contexts straight from coverage 7.x's SQLite data file (table `context`, labels
     `static|dynamic`), read-only.
-EXCLUDES: Which tests a checkpoint runs or reuses, when its suite runs, its record, green keys and INCREMENTAL
+EXCLUDES: The per-test runs, judging and publishing them (ptm_copies.py);
+    which tests a checkpoint runs or reuses, when its suite runs, its record, green keys and INCREMENTAL
     selection (ptm_checkpoint.py); phases and caps (ptm_run.py, ptm_loop.py); diagnosis (DIAGNOSIS agents);
     mutants and MUTATION's order (ptm_gremlins.py, ptm_mutation.py); the project's pytest-timeout, which ptm
     reports and never changes.
-DEPENDS_ON: tf_tests_phase.py (run_red_checks, available_memory, size_workers, support_files), tf_code_checks.py
-    (run_pytest_node, pytest_node_command, RED_TIMEOUT), ptm_depmap.py (artifact_context, current_artifact,
-    publish_artifact, staging_path), tf_formats.py, tf_loop.py; ptm_contexts.py, ptm_imports.py, ptm_gremlins.py (base_node, group_key,
+DEPENDS_ON: tf_tests_phase.py (available_memory, size_workers), tf_code_checks.py
+    (run_pytest_node, pytest_node_command, RED_TIMEOUT), ptm_depmap.py (artifact_context, current_artifact), tf_formats.py, tf_loop.py; ptm_contexts.py, ptm_imports.py, ptm_gremlins.py (base_node, group_key,
     _parallel_determined, randomly_loaded, OrderProbeFailure, RANDOMLY_SEED, TIMEOUT_FACTOR), ptm_load.py (cpu_reading,
     LOAD_UNMEASURED), ptm_loop.py (fail).
 SOURCE_OF_TRUTH: design §2 "Production-code digest", §2.2, §2.8, §4 "Worker count" and "Running tests";
     references/schema.md D11 (reached lines, requester decision of 2026-12-08 after live run split-bill-1),
     D23 (per-test isolated attribution, the human's approval of 2026-12-15);
     ISSUES C1 (WP-mut M1), C3 (G-10), C5, R3 (G-26), R5 (G-9); WP-batch spec_1 §2 (the suite in batches,
-    the human's "never in sequence" and "take into account the CPU size and usage").
+    never in sequence, and sized from the CPU count and its use).
 """
 
 from __future__ import annotations
@@ -68,13 +68,15 @@ import re
 import sqlite3
 import subprocess
 import tempfile
-import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ptm_child_coverage import measured_rc
+from ptm_chosen import code_paths, listed_files
+from ptm_depmap import CONTEXT_PREFIX, artifact_context, current_artifact
 from ptm_gremlins import (
     RANDOMLY_SEED,
     TIMEOUT_FACTOR,
@@ -84,13 +86,12 @@ from ptm_gremlins import (
     group_key,
     randomly_loaded,
 )
-from ptm_depmap import CONTEXT_PREFIX, artifact_context, current_artifact, publish_artifact, staging_path
 from ptm_load import LOAD_UNMEASURED, cpu_reading
 from ptm_loop import fail
 from tf_code_checks import RED_TIMEOUT, pytest_node_command, run_pytest_node
 from tf_formats import PYTEST_FILE
 from tf_loop import sha256_file
-from tf_tests_phase import available_memory, run_red_checks, size_workers, support_files
+from tf_tests_phase import available_memory, size_workers
 
 if TYPE_CHECKING:
     from ptm_run import Run
@@ -182,8 +183,8 @@ def digest_of(project: Path, files: list[Path]) -> str:
 
 def production_files(run: Run) -> list[Path]:
     """The run's production code: every file the code digest covers."""
-    stubs = {s["path"] for t in run.tests() for s in t.get("stubs", [])}
-    return code_files(run.project, stubs, run.state["testpaths"])
+    files = code_files(run.project, code_paths(run), run.state["testpaths"])
+    return sorted(listed_files(run).union(files))  # a listed file (D26) counts even where code_files leaves it out
 
 
 def code_digest(run: Run) -> str:
@@ -254,39 +255,22 @@ def node_outcome(test: dict, cases: dict[str, str]) -> str:
     return next((o for o in ("error", "failed", "skipped") if o in mine), "passed")
 
 
-def run_once(run: Run, test: dict, extra: tuple[str, ...] = (), env: dict | None = None,
-             failures: dict[str, str] | None = None, copy: int = 0, measure: Path | None = None) -> str:
-    """One run of one test in copy `copy`'s order, in `env` (plain_env when None) never carrying
-    PTM_SUITE_NODES, under coverage into the data file `measure` when given (measured_command, plugin_env);
-    when it is not green, its failure text goes into `failures` (by test id), so an agent
-    diagnosing it reads the recorded text instead of running it. EnvironmentFailure when it could not run,
-    and when a measured copy that passed left no valid data of its own context (SESSION_RULINGS §7-§8.4: a
-    copy with a junit outcome other than passed is the test's verdict)."""
+def run_once(run: Run, test: dict, extra: tuple[str, ...], env: dict[str, str]) -> str:
+    """INIT's one run of one test, in the base order and in `env`, never carrying PTM_SUITE_NODES: its
+    outcome. EnvironmentFailure when it could not run."""
     node = f"{test['test_file']}::{test['test_name']}"
+    child = {k: v for k, v in env.items() if k != SUITE_NODES}
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.xml"
-        options = ("--rootdir", str(run.project), *extra, *order_args(run, copy))
+        options = ("--rootdir", str(run.project), *extra, *order_args(run, 0))
         try:
-            if measure is None:
-                child = plain_env() if env is None else {k: v for k, v in env.items() if k != SUITE_NODES}
-                done = run_pytest_node(run.state["python"], run.project, node, report, RED_TIMEOUT, options, child)
-            else:
-                measure.parent.mkdir(parents=True, exist_ok=True)
-                measure.unlink(missing_ok=True)
-                done = subprocess.run(measured_command(run, test, measure, report, options), cwd=run.project,
-                                      capture_output=True, text=True, timeout=RED_TIMEOUT, stdin=subprocess.DEVNULL,
-                                      env=plugin_env())
+            done = run_pytest_node(run.state["python"], run.project, node, report, RED_TIMEOUT, options, child)
         except subprocess.TimeoutExpired as exc:
             raise EnvironmentFailure(f"{test['id']}: pytest did not finish within {RED_TIMEOUT}s") from exc
         if not report.is_file():
             raise EnvironmentFailure(f"{test['id']}: pytest wrote no report (exit {done.returncode}): "
                                      f"{done.stdout[-600:]}{done.stderr[-600:]}")
-        outcome = node_outcome(test, outcome_of(report))
-        if measure is not None and outcome == "passed":  # a copy that did not pass is its verdict (SESSION_RULINGS §7)
-            check_measurement(test, measure)
-        if failures is not None and outcome != "passed":
-            failures.setdefault(test["id"], failure_text(report) or done.stdout[-OUTPUT_TAIL:])
-        return outcome
+        return node_outcome(test, outcome_of(report))
 
 
 def failure_text(report: Path, test: dict | None = None) -> str:
@@ -302,11 +286,11 @@ def failure_text(report: Path, test: dict | None = None) -> str:
 def measured_command(run: Run, test: dict, data: Path, report: Path, options: tuple[str, ...]) -> list[str]:
     """The measured copy's command: testing-forces' own per-test pytest command (pytest_node_command,
     unchanged) under `coverage run` with the run's rc file, the test's static context and its own data
-    file, with this skill's context plugins (BUILD_SPEC_4 M2)."""
+    file (its rc also measures the test's subprocesses, §3.6.3 item 8), with this skill's context plugins."""
     node = f"{test['test_file']}::{test['test_name']}"
     pytest_part = pytest_node_command(run.state["python"], node, report,
                                       ("-p", "ptm_contexts", "-p", "ptm_imports", *options))[1:]
-    return [run.state["python"], "-m", "coverage", "run", f"--rcfile={run.folder / 'coverage.rc'}",
+    return [run.state["python"], "-m", "coverage", "run", f"--rcfile={measured_rc(run, run.folder / 'coverage.rc')}",
             f"--context={artifact_context(test)}", f"--data-file={data}", *pytest_part]
 
 
@@ -382,57 +366,6 @@ def worker_count(jobs: int, memory_per_worker: int) -> int:
     return size_workers(jobs, memory_per_worker, available_memory())
 
 
-def per_test_runs(run: Run, tests: list[dict], failures: dict[str, str] | None = None,
-                  workers: int | None = None) -> dict[str, list[str]]:
-    """Every test REPEATS times, each in its own process, copy n in its own pinned order, all copies in
-    one scheduler call on `workers` (sized here when None); copy MEASURED_COPY runs under coverage into
-    the test's staging file (schema D23); the first failure text of each non-green test goes into
-    `failures`; each test's slowest unmeasured copy, contended as a mutant's run is (the W-worker pool),
-    goes into state `plain_seconds`. Raises PerTestFailure when a copy could not execute or measure."""
-    by_id = {t["id"]: t for t in tests}
-    copies = repeat_copies(tests)
-    outcomes: dict[str, str] = {}
-    seconds: dict[str, float] = {}
-    checkpoint_order(run)  # probed here, in the run's thread, before the pool reads it
-    write_coverage_rc(run)
-    production = [f.relative_to(run.project).as_posix() for f in production_files(run)]
-
-    def check(copy_id: str) -> list[str]:
-        test_id, copy = copy_id.split("#")
-        test = by_id[test_id]
-        measure = staging_path(run.folder, test) if int(copy) == MEASURED_COPY else None
-        started = time.monotonic()  # the whole pytest process, start-up included: the safe direction
-        try:
-            outcomes[copy_id] = run_once(run, test, failures=failures, copy=int(copy), measure=measure)
-        except EnvironmentFailure as exc:
-            return [str(exc)]
-        if measure is None:  # coverage slows the measured copy: never a plain run's time
-            seconds[copy_id] = time.monotonic() - started
-        elif outcomes[copy_id] != "passed":  # a red test has no measurement: its lines stay unknown
-            measure.unlink(missing_ok=True)
-        else:  # validated: published at once, so a kept or adopted run carries its measurement; current
-            # only while the test file, its conftests, its support modules, its recorded dependency files
-            # and the code are as measured
-            publish_artifact(run.folder, run.project, test, measure, [
-                test["test_file"], *_conftests(run.project, test["test_file"]),
-                *support_files(run.project, test["test_file"]), *run.state.get("deps", {}).get(test["id"], []),
-                *production])
-        return []
-
-    errors = run_red_checks(copies, check, workers or worker_count(len(copies), run.state["memory_per_worker"]))
-    # Saved before any error is raised: a gate may measure a test no checkpoint ran (M1.1).
-    plain = [n for n in range(1, REPEATS + 1) if n != MEASURED_COPY]
-    timed = {t["id"]: [seconds.get(f"{t['id']}#{n}") for n in plain] for t in tests}
-    if slowest := {test_id: round(max(times), 3) for test_id, times in timed.items() if None not in times}:
-        run.state.setdefault("plain_seconds", {}).update(slowest)
-        run.save()
-    finished = {t["id"]: [outcomes[f"{t['id']}#{n}"] for n in range(1, REPEATS + 1)] for t in tests
-                if all(f"{t['id']}#{n}" in outcomes for n in range(1, REPEATS + 1))}
-    if errors:
-        raise PerTestFailure("\n".join(errors), finished)
-    return finished
-
-
 # ---------------------------------------------------------------- suite checkpoint and dependencies
 
 
@@ -440,8 +373,7 @@ def write_coverage_rc(run: Run) -> Path:
     """The run's coverage.rc (source roots and test roots), written only when its text differs: a run's
     text is fixed, so once the checkpoint's own thread wrote it, a concurrent caller never rewrites a file
     a running coverage process reads."""
-    stubs = {s["path"] for t in run.tests() for s in t.get("stubs", [])}
-    roots = [r if r.is_dir() else r.parent for r in source_roots(run.project, stubs)]
+    roots = [r if r.is_dir() else r.parent for r in source_roots(run.project, code_paths(run))]
     roots += [run.project / p for p in run.state["testpaths"]]
     rc, text = run.folder / "coverage.rc", "[run]\nsource =\n" + "".join(f"    {r.as_posix()}\n" for r in roots)
     if not rc.is_file() or rc.read_text(encoding="utf-8") != text:

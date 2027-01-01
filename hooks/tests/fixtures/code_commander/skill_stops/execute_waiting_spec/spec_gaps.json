@@ -1,0 +1,32 @@
+{
+  "spec": "spec.md",
+  "spec_sha256": "603c828a03383f98b82bf9c6787deeb5c40c02871a1b8d6ba14b0d538020a02b",
+  "gaps": [
+    {
+      "item": "core_1a17_g001",
+      "mutant": {
+        "id": "core_1a17_g001",
+        "file": "src/calc/core.py",
+        "line": 2,
+        "operator": "comparison",
+        "description": ">= to >"
+      },
+      "behaviour": "what is_adult returns for a negative age",
+      "reason": "spec.md states no rule for negative ages",
+      "triage": "triage/core_1a17_g001/r1.json"
+    },
+    {
+      "item": "core_1a17_g004",
+      "mutant": {
+        "id": "core_1a17_g004",
+        "file": "src/calc/core.py",
+        "line": 2,
+        "operator": "boundary",
+        "description": "boundary shift +/-1"
+      },
+      "behaviour": "whether total accepts floats",
+      "reason": "spec.md names only integer totals",
+      "triage": "triage/core_1a17_g004/r1.json"
+    }
+  ]
+}

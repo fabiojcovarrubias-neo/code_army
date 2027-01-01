@@ -30,6 +30,17 @@ import ptm_baseline  # noqa: E402  (the scripts folder is on sys.path above)
 REAL_BATCH_COUNT = ptm_baseline.batch_count
 
 
+SERIAL_MARKER = "serial_timing"
+
+
+def pytest_configure(config):
+    """Register the serial lane (SKILL.md "Testing this skill"): a test whose oracle is real
+    wall-clock time against a fixed budget, so concurrent batches exclude it and it runs alone
+    after them."""
+    config.addinivalue_line(
+        "markers", f"{SERIAL_MARKER}: real wall-clock budget; run alone, never beside a batch")
+
+
 @pytest.fixture(autouse=True)
 def one_suite_batch(monkeypatch):
     """The CPU reading pinned saturated, never sampled, so every suite's batch count comes from the real,
@@ -235,3 +246,21 @@ def session_processes(monkeypatch) -> list[tuple[list[str], dict]]:
 
     monkeypatch.setattr(ptm_gremlins.subprocess, "Popen", recorder)
     return started
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "code.py").write_text("X = 1\n")
+    for args in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    return root
+
+
+@pytest.fixture
+def evidence(tmp_path: Path) -> Path:
+    folder = tmp_path / "evidence"
+    folder.mkdir()
+    return folder

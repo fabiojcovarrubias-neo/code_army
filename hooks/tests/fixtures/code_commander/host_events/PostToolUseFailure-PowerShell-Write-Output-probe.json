@@ -1,0 +1,18 @@
+{
+ "permission_mode": "default",
+ "effort": {
+  "level": "medium"
+ },
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "PostToolUseFailure",
+ "tool_name": "PowerShell",
+ "tool_input": {
+  "command": "Write-Output probe; exit 4",
+  "description": "Write probe then exit 4"
+ },
+ "error": "Exit code 4\nprobe",
+ "is_interrupt": false,
+ "duration_ms": 1105
+}

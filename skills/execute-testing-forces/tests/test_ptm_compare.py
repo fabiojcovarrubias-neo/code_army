@@ -245,7 +245,7 @@ def test_comparison_refuses_a_coverage_report_changed_after_its_checkpoint(tmp_p
 
 
 def test_a_test_with_no_measurement_takes_every_gremlin_with_the_kills_operator(tmp_path, monkeypatch):
-    """Slice 3a (the human's "Widen candidates", 2026-12-15): T2's test changed and was made green by
+    """Slice 3a (ruled 2026-12-15): T2's test changed and was made green by
     record_green without a run, so the next checkpoint holds no measurement of it (lines None). COMPARISON
     gives each of its kills every gremlin with the kill's operator, in table order, and binds none of them
     not_generated."""

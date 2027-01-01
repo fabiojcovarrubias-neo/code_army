@@ -1,30 +1,29 @@
-"""The source checks of a deploy-testing-forces gate: boundary binding and the Hypothesis
-allow-list.
+"""The Hypothesis allow-list of a deploy-testing-forces gate.
 
-INTENT: Decide from the test sources, never from the author's JSON labels, that every stated
-    boundary is run as one call with its values together, and refuse early the known ways a file
-    pytest can load changes Hypothesis settings or reaches the profile guard. The static list
-    cannot be complete; dynamic reach is the runtime guard's (guard/lt_profile_guard.py).
-OWNS: Finding a seam's calls in a test function and binding a boundary jointly through one call's
-    literal arguments, one parametrize row (stacked decorators as a product) or one @example; the
-    presence fallback; the settings scope (what pytest can load, and every `.py` file changed since
-    the base commit); the allow-list of Hypothesis imports and names; the root conftest's exact
-    profile pair; one-value strategies; the refusal of code naming the guard or its environment
-    and of a module shadowing it.
-INPUTS: The project folder, the write round's rows, the accepted evaluation, the base commit.
-OUTPUTS: Boundary bindings (`BD<k>` -> test and `joint` or `presence`) and error strings; the
-    allow-list's error strings, each naming the file and line.
-INVARIANTS: A boundary is bound only when one call supplies all its values (types kept, so True is
-    not 1), else by presence of every literal when the call cannot be resolved; a file in scope
-    reaches Hypothesis only through the listed imports; settings appear only as the root
-    conftest's exact pair.
-EXCLUDES: Which rows claim which boundaries and every JSON format (lt_formats.py); running tests,
+INTENT: Refuse early the known ways a file pytest can load, or code the run added anywhere, changes
+    Hypothesis settings or reaches the profile guard. The static list cannot be complete; dynamic
+    reach is the runtime guard's (guard/lt_profile_guard.py).
+OWNS: The settings scope (what pytest can load for the rows, graded whole, and every `.py` file
+    changed since the base commit, of which a changed production file pytest does not load is
+    graded on the statements `lt_base_additions` finds added, unless it holds a refused star
+    import, `_split_allowed`); the allow-list of Hypothesis imports and names; the root
+    conftest's exact profile pair; one-value strategies; the refusal of code naming the guard or
+    its environment and of a module shadowing it.
+INPUTS: The project folder, the write round's rows, the base commit.
+OUTPUTS: The allow-list's error strings, each naming the file and line.
+INVARIANTS: In a file pytest loads for the rows, and in every statement the run added, rewrote
+    or revived elsewhere, no listed refusal and no use of a name bound by a refused import passes;
+    settings appear only as the root conftest's exact pair. The limits lt_base_additions.py
+    states are beyond the static list (the profile guard's).
+PRESERVES: Production code that predates the base, which is the project's, not the run's.
+EXCLUDES: Boundary binding (lt_boundaries.py); telling a run's additions to a production module
+    from its older code (lt_base_additions.py); every JSON format (lt_formats.py); running tests,
     the stub and red checks (lt_gate.py, testing-forces); judging whether a strategy is too
     narrow beyond one value (the auditor).
-DEPENDS_ON: lt_formats.py (`seam_parameters`); testing-forces tf_code_checks.py (`_find_symbol`)
-    and tf_tests_phase.py (`_conftests`, `support_files`); git and the standard library.
-SOURCE_OF_TRUTH: references/schema.md "Boundary binding", "Hypothesis settings: an allow-list",
-    "The profile guard";
+DEPENDS_ON: lt_base_additions.py; lt_boundaries.py (`_callee`, `_literal`, `_resolve`);
+    testing-forces tf_formats.py (`PYTEST_FILE`) and tf_tests_phase.py (`_conftests`,
+    `support_files`); git and the standard library.
+SOURCE_OF_TRUTH: references/schema.md "Hypothesis settings: an allow-list", "The profile guard";
     design audit 3 findings 1 and 2.
 """
 
@@ -36,172 +35,10 @@ import subprocess
 import tomllib
 from pathlib import Path, PurePosixPath
 
-from lt_formats import seam_parameters
-from tf_code_checks import _find_symbol
+from lt_base_additions import added_statements, base_source
+from lt_boundaries import _callee, _literal, _resolve
+from tf_formats import PYTEST_FILE
 from tf_tests_phase import _conftests, support_files
-
-# ---------------------------------------------------------------- boundary binding
-
-UNRESOLVED = object()  # an argument or source the check cannot read: presence decides
-
-
-def boundary_bindings(project: Path, rows: list[dict], evaluation: dict) -> tuple[dict, list[str]]:
-    """Each boundary's binding by the first claiming row that binds it, joint before presence."""
-    seams = {s["name"]: s for s in evaluation["seams"]}
-    bindings, errors = {}, []
-    for boundary in evaluation.get("boundaries", []):
-        found = [(row["id"], _bind(project, row, boundary, seams[boundary["seam"]]))
-                 for row in rows if boundary["id"] in row["boundaries"]]
-        best = next((f for f in found if f[1] == "joint"), None) or next(
-            (f for f in found if f[1] == "presence"), None)
-        if best:
-            bindings[boundary["id"]] = {"test": best[0], "binding": best[1]}
-        else:
-            nodes = ", ".join(f"{r['test_file']}::{r['test_name']}" for r in rows
-                              if boundary["id"] in r["boundaries"]) or "no claiming test"
-            errors.append(f"boundary {boundary['id']}: value not found in {nodes}")
-    return bindings, errors
-
-
-def _bind(project: Path, row: dict, boundary: dict, seam: dict) -> str | None:
-    function, tree = _test_function(project, row)
-    if function is None:
-        return None
-    calls = [n for n in ast.walk(function) if isinstance(n, ast.Call)
-             and _callee(n) == seam["symbol"].rsplit(".")[-1]]
-    params = seam_parameters(seam) or []
-    readings = [_call_arguments(call, params, boundary["args"]) for call in calls]
-    if any(r is not UNRESOLVED and _joint(function, tree, r, boundary["args"]) for r in readings):
-        return "joint"
-    if (not calls or UNRESOLVED in readings) and _present(function, boundary["args"].values()):
-        return "presence"
-    return None
-
-
-def _test_function(project: Path, row: dict) -> tuple[ast.AST | None, ast.Module | None]:
-    try:
-        tree = ast.parse((project / row["test_file"]).read_text(encoding="utf-8"))
-    except (OSError, SyntaxError):
-        return None, None
-    return _find_symbol(tree, row["test_name"].replace("::", ".")), tree
-
-
-def _callee(call: ast.Call) -> str | None:
-    func = call.func
-    if isinstance(func, ast.Name):
-        return func.id
-    return func.attr if isinstance(func, ast.Attribute) else None
-
-
-def _call_arguments(call: ast.Call, params: list[str], wanted: dict) -> dict | object:
-    """Seam parameter -> argument node for the boundary's parameters; UNRESOLVED when `*`/`**`
-    hides the mapping. A parameter the call leaves to its default maps to None (never binds)."""
-    if any(isinstance(a, ast.Starred) for a in call.args) \
-            or any(k.arg is None for k in call.keywords):
-        return UNRESOLVED
-    given = dict(zip(params, call.args)) | {k.arg: k.value for k in call.keywords}
-    return {name: given.get(name) for name in wanted}
-
-
-def _joint(function: ast.AST, tree: ast.Module, reading: dict, wanted: dict) -> bool:
-    """One call's arguments supply every value: literals equal here, test parameters together from
-    one parametrize row per decorator (pytest's product) or from one @example."""
-    params = {a.arg for a in function.args.args + function.args.kwonlyargs}
-    needed = {}
-    for name, node in reading.items():
-        if isinstance(node, ast.Name) and node.id in params:
-            needed[node.id] = wanted[name]
-        elif node is None or not _same(_literal(node, tree), wanted[name]):
-            return False
-    if _reassigned(function, set(needed)):
-        return False  # the call reads a value the test body put there, not the row's
-    tables = [t for t in (_parametrize(d, tree) for d in function.decorator_list) if t]
-    rest = dict(needed)
-    for names, table in tables:
-        mine = {n: v for n, v in needed.items() if n in names}
-        if mine and not any(all(_same(row.get(n, UNRESOLVED), v) for n, v in mine.items())
-                            for row in table):
-            return False
-        for n in mine:
-            rest.pop(n)
-    return not rest or any(all(_same(e.get(n, UNRESOLVED), v) for n, v in rest.items())
-                           for e in _examples(function, tree))
-
-
-def _reassigned(function: ast.AST, names: set[str]) -> bool:
-    """Any store or delete of one of `names` in the body (assignment, for, with, walrus, del)."""
-    return any(isinstance(n, ast.Name) and n.id in names and isinstance(n.ctx, ast.Store | ast.Del)
-               for n in ast.walk(function))
-
-
-def _parametrize(decorator: ast.AST, tree: ast.Module) -> tuple[list[str], list[dict]] | None:
-    """(argnames, rows as name -> value) of one `pytest.mark.parametrize`; values the check cannot
-    read are UNRESOLVED."""
-    if not (isinstance(decorator, ast.Call) and len(decorator.args) >= 2
-            and ast.unparse(decorator.func).endswith("mark.parametrize")):
-        return None
-    names = _literal(decorator.args[0], tree)
-    names = [n.strip() for n in names.split(",")] if isinstance(names, str) else names
-    values = _resolve(decorator.args[1], tree)
-    if not isinstance(names, list | tuple) or not isinstance(values, ast.List | ast.Tuple):
-        return list(names) if isinstance(names, list | tuple) else [], []
-    rows = []
-    for element in values.elts:
-        if isinstance(element, ast.Call) and ast.unparse(element.func).endswith("param"):
-            element = ast.Tuple(elts=element.args)
-        cells = [element] if len(names) == 1 else getattr(element, "elts", [])
-        rows.append({n: _literal(c, tree) for n, c in zip(names, cells)})
-    return list(names), rows
-
-
-def _examples(function: ast.AST, tree: ast.Module) -> list[dict]:
-    """Each @example as parameter -> value: positional arguments fill the parameters @given fills
-    (its keywords, or the rightmost parameters for positional strategies)."""
-    given = next((d for d in function.decorator_list if isinstance(d, ast.Call)
-                  and _callee(d) == "given"), None)
-    params = [a.arg for a in function.args.args]
-    filled = [k.arg for k in given.keywords] if given and given.keywords else \
-        params[len(params) - len(given.args):] if given else []
-    return [dict(zip(filled, [_literal(a, tree) for a in d.args]))
-            | {k.arg: _literal(k.value, tree) for k in d.keywords}
-            for d in function.decorator_list if isinstance(d, ast.Call) and _callee(d) == "example"]
-
-
-def _resolve(node: ast.AST, tree: ast.Module) -> ast.AST:
-    """A module-level name's assigned expression, else the node itself."""
-    if isinstance(node, ast.Name):
-        for stmt in tree.body:
-            if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id
-                                                    for t in stmt.targets):
-                return stmt.value
-    return node
-
-
-def _literal(node: ast.AST, tree: ast.Module) -> object:
-    try:
-        return ast.literal_eval(_resolve(node, tree))
-    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-        return UNRESOLVED
-
-
-def _same(a: object, b: object) -> bool:
-    """Equal with types kept: True is not 1 and 10.0 is not 10; tuples equal lists."""
-    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
-        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
-    return type(a) is type(b) and a == b
-
-
-def _present(function: ast.AST, values) -> bool:
-    """Every value appears as a literal somewhere in the test function or its decorators."""
-    literals = [v for n in ast.walk(function) if isinstance(n, ast.Constant | ast.UnaryOp | ast.List
-                                                            | ast.Tuple)
-                if (v := _literal(n, ast.Module(body=[], type_ignores=[]))) is not UNRESOLVED]
-    return all(any(_same(lit, value) for lit in literals) for value in values)
-
-
-# ---------------------------------------------------------------- the Hypothesis allow-list
 
 ALLOWED_NAMES = frozenset({"given", "example", "assume", "note", "event", "target"})
 PROFILE_NAMES = frozenset({"settings", "Phase"})
@@ -221,8 +58,14 @@ def settings_errors(project: Path, rows: list[dict], base: str) -> list[str]:
     addopts, pythonpath = _pytest_config(project)
     errors = [f"{name}: addopts {token!r} touches Hypothesis" for name, token in addopts
               if "hypothesis" in token.lower()]
-    for rel in scope_files(project, rows, base, [t for _, t in addopts], pythonpath):
-        errors += _file_errors(project, rel, is_root=rel == root)
+    tracked, untracked = _changed_files(project, base)
+    loadable = loadable_files(project, rows, tracked + untracked, [t for _, t in addopts],
+                              pythonpath)
+    for rel in sorted(rel for rel in {*tracked, *untracked, *loadable}
+                      if rel.endswith(".py") and (project / rel).is_file()):
+        production = _graded_against_base(rel, loadable)
+        older = base_source(project, base, rel) if production and rel in tracked else None
+        errors += _file_errors(project, rel, rel == root, production, older)
     errors += _shadows(project, rows, pythonpath)
     if any(r["kind"] == "property" for r in rows) and not _has_pair(project / root):
         errors.append(f"{root}: the lean profile pair is required when a row is a property")
@@ -248,36 +91,50 @@ def root_conftest(rows: list[dict]) -> str:
     return PurePosixPath(*common, "conftest.py").as_posix()
 
 
-def scope_files(project: Path, rows: list[dict], base: str, addopts: list[str],
-                pythonpath: list[str]) -> list[str]:
-    """Every project `.py` file pytest can load for the rows, and every one changed since `base`."""
-    scope = set(_changed_files(project, base))
+def loadable_files(project: Path, rows: list[dict], changed: list[str], addopts: list[str],
+                   pythonpath: list[str]) -> set[str]:
+    """Every project file pytest can load for the rows: their test files, conftests and support
+    modules, and every plugin module named from those or from a `changed` file."""
+    loadable = set()
     for row in rows:
-        scope.update(_conftests(project, row["test_file"]))
-        scope.update(support_files(project, row["test_file"]))
+        loadable.add(row["test_file"])
+        loadable.update(_conftests(project, row["test_file"]))
+        loadable.update(support_files(project, row["test_file"]))
     plugins = [t[2:] or n for t, n in zip(addopts, addopts[1:] + [""]) if t.startswith("-p")]
     names = [p for p in plugins if p and not p.startswith("no:")]
-    pending = sorted(scope)
+    seen = loadable | set(changed)
+    pending = sorted(seen)
     while names or pending:  # pytest follows pytest_plugins through every module it loads
-        for name in names:
-            module = _module_file(project, name, pythonpath)
-            if module and module not in scope:
-                scope.add(module)
+        for module in filter(None, (_module_file(project, n, pythonpath) for n in names)):
+            loadable.add(module)
+            if module not in seen:
+                seen.add(module)
                 pending.append(module)
         names = _pytest_plugins(project / pending.pop()) if pending else []
-    return sorted(rel for rel in scope if rel.endswith(".py") and (project / rel).is_file())
+    return loadable
 
 
-def _changed_files(project: Path, base: str) -> list[str]:
-    """Changed and untracked files since `base`, relative to the project, not the repository."""
-    changed = _git(project, "diff", "--name-only", "--relative", base) \
-        + _git(project, "ls-files", "--others", "--exclude-standard")
-    return [rel for rel in changed if rel.endswith(".py") and not rel.startswith(RUN_FOLDER + "/")]
+def _changed_files(project: Path, base: str) -> tuple[list[str], list[str]]:
+    """(`.py` files git tracks that changed since `base`, untracked `.py` files), relative to the
+    project, not the repository, the run folder excluded."""
+    tracked = _git(project, "diff", "--name-only", "--relative", base)
+    untracked = _git(project, "ls-files", "--others", "--exclude-standard")
+    return _run_sources(tracked), _run_sources(untracked)
+
+
+def _run_sources(paths: list[str]) -> list[str]:
+    return [rel for rel in paths if rel.endswith(".py") and not rel.startswith(RUN_FOLDER + "/")]
+
+
+def _graded_against_base(rel: str, loadable: set[str]) -> bool:
+    """A changed file pytest does not load for the rows and pytest would not collect: production
+    code, whose code from before the base is the project's, not the run's."""
+    return rel not in loadable and not PYTEST_FILE.fullmatch(PurePosixPath(rel).name)
 
 
 def _git(project: Path, *argv: str) -> list[str]:
     done = subprocess.run(["git", "-c", "core.quotepath=off", *argv], cwd=project,
-                          capture_output=True, text=True, check=True)
+                          capture_output=True, encoding="utf-8", check=True)
     return done.stdout.splitlines()
 
 
@@ -328,23 +185,87 @@ def _tokens(value: object) -> list[str]:
         if isinstance(value, list) else []
 
 
-def _file_errors(project: Path, rel: str, is_root: bool) -> list[str]:
+def _file_errors(project: Path, rel: str, is_root: bool, production: bool,
+                 older: str | None) -> list[str]:
+    """The allow-list over one file. With `older`, a production file's text at the base: when its
+    only change is statements a run may add (`added_statements`), only those are graded, with a
+    name bound through a refused import refused at each use there, since the base's own import is
+    the project's; otherwise the whole file is graded, a production file's refusals saying so."""
     try:
         tree = ast.parse((project / rel).read_text(encoding="utf-8"))
     except (OSError, SyntaxError) as exc:
         return [f"{rel}: does not parse ({exc}); the allow-list cannot read it"]
+    added = _split_allowed(tree, added_statements(tree, older, _module_name(rel))
+                           if older is not None else None)
+    found = _refusals(tree, is_root, *_grading_scope(tree, added))
+    errors = [f"{rel}:{line}: {why}" for line, why in found]
+    if errors and production and added is None:
+        errors.append(f"{rel}: changed beyond stubs, imports, docstrings and `__all__` since the "
+                      "base, so the whole file is graded")
+    return errors
+
+
+def _module_name(rel: str) -> str:
+    """The name the file is imported by: its stem, or its package's for an `__init__.py`."""
+    path = PurePosixPath(rel)
+    return path.parent.name if path.stem == "__init__" else path.stem
+
+
+def _split_allowed(tree: ast.Module, added: list[ast.stmt] | None) -> list[ast.stmt] | None:
+    """`added`, unless the file holds a refused star import: the names it binds are unknown, so no
+    use of them could be refused as a door (`_door_use`); the whole file is graded instead."""
+    return None if added is None or "*" in _door_names(tree) else added
+
+
+def _grading_scope(tree: ast.Module, added: list[ast.stmt] | None) -> tuple[list, frozenset[str]]:
+    """(the nodes graded, the door names refused at a use): the whole tree with no doors, or the
+    `added` statements with the file's door names, since its older imports are not graded."""
+    if added is None:
+        return list(ast.walk(tree)), frozenset()
+    return [n for stmt in added for n in ast.walk(stmt)], _door_names(tree)
+
+
+def _refusals(tree: ast.Module, is_root: bool, graded: list[ast.AST],
+              doors: frozenset[str]) -> list[tuple[int, str]]:
+    """(line, reason) of every refused node among `graded`, a use of a door name included;
+    one-value strategies last."""
     allowed = ALLOWED_NAMES | (PROFILE_NAMES if is_root else frozenset())
     pair = _pair_statements(tree) if is_root else []
     inside = {id(n) for stmt in pair for n in ast.walk(stmt)}
-    bound, errors = _hypothesis_names(tree), []
-    for node in ast.walk(tree):
+    bound, found = _hypothesis_names(tree), []
+    for node in graded:
         problem = None if id(node) in inside else _refusal(node, allowed, is_root) or \
-            (_binding_refusal(node) if is_root else None) or _hypothesis_attribute(node, bound)
+            (_binding_refusal(node) if is_root else None) or _hypothesis_attribute(node, bound) \
+            or _door_use(node, doors)
         if problem:
-            line = getattr(node, "lineno", 0)
-            errors.append(f"{rel}:{line}: {problem} is outside the Hypothesis allow-list")
-    errors += [f"{rel}:{n.lineno}: {why}" for n, why in _one_value_strategies(tree)]
-    return errors
+            found.append((getattr(node, "lineno", 0),
+                          f"{problem} is outside the Hypothesis allow-list"))
+    ids = {id(n) for n in graded}
+    return found + [(n.lineno, why) for n, why in _one_value_strategies(tree) if id(n) in ids]
+
+
+def _door_names(tree: ast.Module) -> frozenset[str]:
+    """Names bound by an imported name the allow-list refuses (Hypothesis beyond the list,
+    importlib, `sys.modules`, the profile guard), each name of an import judged alone."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names |= {a.asname or a.name.split(".")[0] for a in node.names
+                      if _refusal(_import_of(node, a), ALLOWED_NAMES, is_root=False)}
+    return frozenset(names)
+
+
+def _import_of(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> ast.Import | ast.ImportFrom:
+    """The import statement of one of `node`'s names alone."""
+    if isinstance(node, ast.Import):
+        return ast.Import(names=[alias])
+    return ast.ImportFrom(module=node.module, names=[alias], level=node.level)
+
+
+def _door_use(node: ast.AST, doors: frozenset[str]) -> str | None:
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in doors:
+        return f"a use of {node.id} (bound by a refused import)"
+    return None
 
 
 def _refusal(node: ast.AST, allowed: frozenset, is_root: bool) -> str | None:

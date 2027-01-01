@@ -34,7 +34,7 @@ mechanism: incremental and cumulative segment audits replacing master-coder's en
 failure mode protected: several interacting defects found late in one large diff, which are hard to localize and fix.
 expected benefit: the same escaped-defect rate as master-coder with its end review, in fewer tokens and less wall-clock time.
 measured benefit: none yet; no paired run against master-coder has been made.
-cost / latency: one auditor call per segment; for n coding checkpoints, 2n - 1 audits plus up to 2 for the closing fixes; up to 3 audits for runs of at most 100 lines.
+cost / latency: one auditor call per segment; for n coding checkpoints, 2n - 1 audits plus up to 2 for the closing fixes; up to 10 audits for runs of at most 100 lines and for tests-first runs (icaa-review.md §1) (raised from 3 by the Architect on 2026-12-13).
 false-positive or nuisance rate: unmeasured.
 removal threshold: remove if a pre-registered paired pilot against master-coder with its end review shows more escaped critical or major defects, or does not lower both total tokens and wall-clock time.
 decision date: 2026-10-20 (adopted; to be re-decided after the pilot).

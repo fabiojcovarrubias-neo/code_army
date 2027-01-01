@@ -1,0 +1,58 @@
+{
+ "note": "Captured 2026-12-20 from the worktree CLIs: lt_run.py capabilities and ptm_run.py capabilities (-I, exit 0); ptm_run captured again 2026-12-23 at afb8b9eb; lt_run captured again 2026-12-31 from the constant CAPABILITIES its command prints, at contract CS-3 (slice_run_start.md).",
+ "lt_run": {
+  "schema": "deploy-testing-forces-capabilities/1",
+  "kept_stubs": true,
+  "repair_one_test": {
+   "command": "repair-test",
+   "usage": "repair-test <id> --design <file> [--improve] [--fix-digest <sha256 of the design file>]",
+   "kinds": [
+    "fix",
+    "improve"
+   ],
+   "checks": [
+    "kept_stub_red",
+    "real_code_green",
+    "no_weaker"
+   ],
+   "contract_entry_write": true,
+   "counts_rounds": false
+  },
+  "scoped_deploy": {
+   "command": "init",
+   "new_entries": "new",
+   "options": [
+    "--scope",
+    "--entries"
+   ],
+   "stubs_in_existing_files": true,
+   "split": "--split <ruling.json>: an approved split of the one entry --entries names",
+   "usage": "init <run_id> --spec <spec> --scope <DONE run folder> --entries <T<k>,...>",
+   "writes": "the named entries of the DONE run's test_contract.json and their tests"
+  }
+ },
+ "ptm_run": {
+  "built_pieces": {
+   "init_option": "--built-pieces",
+   "resume_at_done": true,
+   "resume_on_changed_contract": true
+  },
+  "checkpoint_run": {
+   "counts_builder_returns": false,
+   "init_option": "--checkpoint-run"
+  },
+  "fix_route": "deploy-testing-forces repair-one-test",
+  "per_test_limits": {
+   "builder_returns": null,
+   "test_fix_rounds": null
+  },
+  "resume": {
+   "round_8_reply_option": "--reply",
+   "undecided": true
+  },
+  "subprocess_lines": {
+   "coverage_patch": "subprocess",
+   "startup_hook": true
+  }
+ }
+}

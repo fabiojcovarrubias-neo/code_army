@@ -18,6 +18,7 @@ import ptm_baseline
 import ptm_checkpoint
 import pytest
 from conftest import PYPROJECT, REAL_BATCH_COUNT, collected_order, edit_state, ptm_cli, ptm_state, runs_log
+from runner_items import limit_copies, watch_copies
 from test_ptm_baseline import unmeasurable_memory
 from test_ptm_run import ADULT, STUBS, TOTAL, baseline, init, project_with, run_folder
 
@@ -26,8 +27,8 @@ class CommandSpy:
     """Every test launch with its command, explicit child env, start and end times, told apart by that env
     alone (the human's ruling of 2026-12-15, never by command-line tokens): a suite process is one whose env
     carries PTM_SUITE_NODES; every other launch given an explicit env is a per-test copy (copy 1 under
-    coverage, copies 2-3 through testing-forces' run_pytest_node), recorded with its node and the options
-    after its junit report. A command given no env (coverage combine and json, probes) is no test launch."""
+    coverage; all of them started by the runner), recorded with its node and the options after its junit
+    report. A command given no env (coverage combine and json, probes) is no test launch."""
 
     def __init__(self, monkeypatch) -> None:
         self.lock = threading.Lock()
@@ -47,15 +48,19 @@ class CommandSpy:
             try:
                 return real_run(command, *args, **kwargs)
             finally:
-                entry = {"command": list(command), "env": dict(env), "start": started, "end": time.monotonic()}
-                with self.lock:
-                    if "PTM_SUITE_NODES" in env:
-                        self.suites.append(dict(entry, nodes=env["PTM_SUITE_NODES"]))
-                    else:
-                        self.per_test.append(dict(entry, node=command[command.index("pytest") + 1],
-                                                  extra=after_report(command)))
+                launched(command, env, started)
+
+        def launched(command, env, started):
+            entry = {"command": list(command), "env": dict(env), "start": started, "end": time.monotonic()}
+            with self.lock:
+                if "PTM_SUITE_NODES" in env:
+                    self.suites.append(dict(entry, nodes=env["PTM_SUITE_NODES"]))
+                else:
+                    self.per_test.append(dict(entry, node=command[command.index("pytest") + 1],
+                                              extra=after_report(command)))
 
         monkeypatch.setattr(ptm_baseline.subprocess, "run", run)
+        watch_copies(monkeypatch, end=launched)
 
     def runs_of(self, name: str) -> list[dict]:
         return [c for c in self.per_test if c["node"].endswith(f"::{name}")]
@@ -151,7 +156,7 @@ def two_workers(project, monkeypatch) -> None:
 
 def recorded_batch_count(monkeypatch) -> list[tuple[tuple, int]]:
     """The real, unmodified batch_count wrapped by a recorder that calls it through (never a pin): each
-    call's arguments and result, in call order (the human's "Inputs accepted", 2026-12-15)."""
+    call's arguments and result, in call order (approved 2026-12-15)."""
     real, calls = REAL_BATCH_COUNT, []
     assert real.__module__ == "ptm_baseline" and real.__name__ == "batch_count"
 
@@ -371,18 +376,17 @@ def test_runs_kept_while_the_code_changed_are_kept_under_the_digests_they_ran_on
     project, contract = project_with(tmp_path, STOPS, [ADULT, TOTAL], monkeypatch)
     (project / "STOP").write_text("", encoding="utf-8")
     init(project, contract)
-    real, core = ptm_baseline.run_pytest_node, project / "src" / "calc" / "core.py"
+    core = project / "src" / "calc" / "core.py"
 
-    def edit_once(python, root, node, *args, **kwargs):
+    def edit_once(*_first_copy_that_ran):
         if not core.read_text(encoding="utf-8").endswith("# changed\n"):
             core.write_text(core.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
-        return real(python, root, node, *args, **kwargs)
 
-    monkeypatch.setattr(ptm_baseline, "run_pytest_node", edit_once)
-    code, out = ptm_cli("advance")
+    with monkeypatch.context() as edited:
+        watch_copies(edited, end=edit_once)
+        code, out = ptm_cli("advance")
     assert code == 1 and set(pending(project)["tests"]) == {"T1", "T2"}
     (project / "STOP").unlink()
-    monkeypatch.setattr(ptm_baseline, "run_pytest_node", real)
     spy, _ = advance_counting(project, monkeypatch)
     assert len(spy.runs_of("test_adult")) == 3 and len(spy.runs_of("test_total")) == 3
 
@@ -401,18 +405,11 @@ def test_a_refused_checkpoint_carries_over_the_runs_it_reused(tmp_path, monkeypa
 def test_a_per_test_failure_keeps_the_other_tests_runs(tmp_path, monkeypatch):
     project, contract = project_with(tmp_path, {}, [ADULT, TOTAL], monkeypatch)
     init(project, contract)
-    real, cut = ptm_baseline.run_pytest_node, {"on": True}
-
-    def total_times_out(python, root, node, *args, **kwargs):
-        if cut["on"] and node.endswith("::test_total"):
-            raise subprocess.TimeoutExpired(node, 1)
-        return real(python, root, node, *args, **kwargs)
-
-    monkeypatch.setattr(ptm_baseline, "run_pytest_node", total_times_out)
-    code, out = ptm_cli("advance")
+    with monkeypatch.context() as limited:
+        limit_copies(limited, "T2", 0.01, copies=(2, 3))
+        code, out = ptm_cli("advance")
     assert code == 1 and "did not finish" in out
     assert set(pending(project)["tests"]) == {"T1"}
-    cut["on"] = False
     spy, _ = advance_counting(project, monkeypatch)
     assert spy.runs_of("test_adult") == [] and len(spy.runs_of("test_total")) == 3
 
@@ -526,7 +523,7 @@ def checkpoint_again(project, monkeypatch) -> tuple[CommandSpy, str]:
 
 def test_suite_batches_run_at_once(tmp_path, monkeypatch):
     """Every pair of batch intervals overlaps: one instant has all three running, which no sequence can give.
-    Spec §4.2 amended with human approval ("Drop the 2.5 s time limit!! Its stupid", 2026-12-15): its "wall
+    Spec §4.2 amended with human approval (the 2.5 s time limit dropped, 2026-12-15): its "wall
     time < 2.5 s" clause is dropped, a load-dependent bound (10-13 s measured on a saturated machine)."""
     project = suite_project(tmp_path, monkeypatch, 3, seconds=1.0, forces=NOT_STATE_FREE)
     idle_machine(monkeypatch, project)
@@ -815,7 +812,11 @@ def test_copy_one_runs_under_coverage_with_the_tests_own_context(tmp_path, monke
         [first] = measured
         command = first["command"]
         assert command[:4] == [state["python"], "-m", "coverage", "run"]
-        assert f"--rcfile={run_folder(project) / 'coverage.rc'}" in command
+        # CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 8: the measured copy's rc is the run's coverage.rc plus
+        # `patch = subprocess`, so the lines its subprocesses reach are its own too
+        assert f"--rcfile={run_folder(project) / 'coverage_measured.rc'}" in command
+        rc = (run_folder(project) / "coverage.rc").read_text(encoding="utf-8")
+        assert (run_folder(project) / "coverage_measured.rc").read_text(encoding="utf-8") == rc + "patch = subprocess\n"
         assert f"--context={token_of(node)}" in command
         assert any(a.startswith("--data-file=") for a in command[4:command.index("pytest")])
         assert command[command.index("pytest") - 1:command.index("pytest") + 2] == ["-m", "pytest", node]
@@ -829,17 +830,15 @@ def test_a_measured_copy_that_wrote_no_data_is_a_refused_checkpoint(tmp_path, mo
     The checkpoint is refused and counted, T1's finished runs are kept, and T2 is not green."""
     project, contract = project_with(tmp_path, {}, [ADULT, TOTAL], monkeypatch)
     init(project, contract)
-    real = ptm_baseline.subprocess.run
 
-    def total_loses_its_data(command, *args, **kwargs):
-        done = real(command, *args, **kwargs)
-        env = kwargs.get("env") or {}
+    def total_loses_its_data(command, env, _started):
         data = next((a.split("=", 1)[1] for a in command if a.startswith("--data-file=")), None)
         if data and "PTM_SUITE_NODES" not in env and "tests/test_total.py::test_total" in command:
             Path(data).unlink(missing_ok=True)
-        return done
+            for part in Path(data).parent.glob(f"{Path(data).name}.*"):  # its subprocess-coverage parts (§3.6.3 item 8)
+                part.unlink()
 
-    monkeypatch.setattr(ptm_baseline.subprocess, "run", total_loses_its_data)
+    watch_copies(monkeypatch, end=total_loses_its_data)
     code, _ = ptm_cli("advance")
     state = ptm_state(project)
     assert code == 1 and state["failures"] == {"BASELINE": 1}
@@ -857,17 +856,13 @@ def test_a_measured_copy_that_failed_is_a_verdict_not_a_refusal(tmp_path, monkey
     verdict, so the checkpoint is written with T2 not green, nothing is refused, and no artifact is published."""
     project, contract = project_with(tmp_path, {"tests/test_total.py": RED_WHEN_MEASURED}, [ADULT, TOTAL], monkeypatch)
     init(project, contract)
-    real = ptm_baseline.subprocess.run
 
-    def total_loses_its_data(command, *args, **kwargs):
-        done = real(command, *args, **kwargs)
-        env = kwargs.get("env") or {}
+    def total_loses_its_data(command, env, _started):
         data = next((a.split("=", 1)[1] for a in command if a.startswith("--data-file=")), None)
         if data and "PTM_SUITE_NODES" not in env and "tests/test_total.py::test_total" in command:
             Path(data).unlink(missing_ok=True)
-        return done
 
-    monkeypatch.setattr(ptm_baseline.subprocess, "run", total_loses_its_data)
+    watch_copies(monkeypatch, end=total_loses_its_data)
     ptm_cli("advance")
     assert "BASELINE" not in (ptm_state(project).get("failures") or {})
     record = last_record(project)
@@ -1077,7 +1072,9 @@ def test_the_combine_keeps_and_names_exactly_the_current_artifacts(tmp_path, mon
     baseline(project)
     run = ptm_run.Run(run_folder(project))
     expected = [str(artifact_of(project, t["test_file"], t["test_name"])) for t in run.tests()]
-    [combine] = spy.combines
+    # the checkpoint's one combine, over coverage.rc; each measured copy also combines its own parts under
+    # coverage_measured.rc (§3.6.3 item 8), which is not this combine
+    [combine] = [c for c in spy.combines if f"--rcfile={run_folder(project) / 'coverage.rc'}" in c]
     assert "--keep" in combine and combine[-len(expected):] == expected
     assert not [a for a in combine[combine.index("combine") + 1:-len(expected)] if not a.startswith("--")]
     assert all(Path(p).is_file() for p in expected)
@@ -1108,6 +1105,7 @@ def test_a_per_test_run_never_inherits_the_suite_marker(tmp_path, monkeypatch):
         return real_run(command, *args, **kwargs)
 
     monkeypatch.setattr(ptm_baseline.subprocess, "run", explicit_env)
+    watch_copies(monkeypatch, start=lambda command, env: env is None and launched.append({"command": command}))
     baseline(project)
     assert not launched  # every pytest launch is given an explicit env, never the inherited one
     assert len(spy.runs_of("test_adult")) == 3 and all("PTM_SUITE_NODES" not in c["env"] for c in spy.per_test)

@@ -61,7 +61,12 @@ spec leaves free; never ask a test to assert it), `missing_behaviour` (no test e
 behaviour the spec states; name it in `behaviour`), `weak_assertion` (a covering test exercises it
 but does not assert the changed outcome; name that test in `test`). For `unspecified`,
 `behaviour` names the concrete behaviour the mutant changes that the spec leaves undefined, and
-`reason` cites the spec passages that leave it free. Under state `improvement_scope` `all`,
+`reason` cites the spec passages that leave it free. `permitted_by_spec` only when state
+`adjudications` lists a ruling file of the human that names this mutant as permitted: then
+`change` is the mutant's exact behavioural change, `clause` quotes the spec's words that leave it
+free (verbatim, as `check` finds them in the spec), and `approval` is that ruling file's path as
+the adjudication records it; without such a ruling it is `unspecified`, never `permitted_by_spec`.
+Under state `improvement_scope` `all`,
 `unspecified` does not close the item: the run stops for the human to amend the spec. The verdict
 still follows the spec alone; never pick `missing_behaviour` or `weak_assertion` to avoid that
 stop. When state `spec_amendments` lists this item, an earlier round was judged against an older

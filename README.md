@@ -20,9 +20,9 @@ Claude Code folder and wires the hooks.
 | [human-semantic-first](skills/human-semantic-first/SKILL.md) | Writes, revises or reviews a development contract, spec or plan so its meaning survives an independent reading. Only an independent reconstruction can declare it ready. | You write, patch, review or call ready a contract for a coding agent. |
 | [select-algorithm](skills/select-algorithm/SKILL.md) | Splits a behaviour into ranked needs, classifies each against a bundled algorithms ontology, and decides each with independent judges, writing a decision record. Runs the bundled `dsa_selection` tool. | A defined behaviour needs algorithms, data structures or agentic methods chosen, with libraries. |
 | [testing-forces](skills/testing-forces/SKILL.md) | Designs and writes a component's tests before its production code exists. An evaluator-auditor pair assesses the spec's behaviours and seams; author-auditor pairs, one item at a time, build a JSON test contract and make each test hard to game; an evaluator-auditor pair then records, per test, its incremental tier, whether it needs mutation testing, whether to watch it for improvement and what it may run in parallel with; author-auditor pairs design the code each test needs, the pytest-gremlins mutants it must kill and its test file (at most 10 tests per file). code-commander then writes signature-only seam stubs and one test per phase, and an evaluator-auditor pair checks each test against the contract. A test is accepted only when it fails for the right reason (a `NotImplementedError` from its stubs); the final gate re-checks every test concurrently, following the parallel determinations. Writes `test_contract.json` in `.testing_forces/<run-id>/`. Running the tests against real code and mutation testing are left to execute-testing-forces. Its `tf_*` scripts are also the shared library that deploy-testing-forces and execute-testing-forces import, so keep it installed. | You want a component's failing tests and test contract ready before anyone builds it. |
-| [execute-testing-forces](skills/execute-testing-forces/SKILL.md) | Formerly proving-tests-with-mutants. Pass 2 of testing-forces or deploy-testing-forces, once the real code exists. Runs every contract test three times on the real code in parallel worker processes (respecting each test's parallel determination); a red or flaky test is diagnosed by an evaluator-auditor pair as a code defect for the builder or a test defect that code-commander fixes. Then it mutates the code with pytest-gremlins 1.15.1, one session per group, and classifies every mutant from a kill guard's log (a crash, collection error or timeout is never a kill). It binds each test's expected kills to the gremlins on the lines that test really ran, helpers included, and compares them with what it really killed. Each surviving mutant and missed kill is triaged, a stronger test is designed and written by code-commander, and a new session must show it killed. `--improvement-scope risk` (the default) improves the survivors of high-risk tests; `all` improves every survivor and stops at WAITING_SPEC for you to settle any behaviour the spec leaves undefined. After a change only the tests and mutants it can affect run again, and every group's Gremlins session runs at once. Writes `report.json` with the score, the comparison, the improvements and the executed lines no gremlin mutates, in `.proving_tests/<run-id>/`. | The code behind a testing-forces contract now exists and its tests must be proven. |
-| [deploy-testing-forces](skills/deploy-testing-forces/SKILL.md) | Formerly writing-lean-tests. A faster tests-first pass: an evaluator-auditor pair tags each spec rule by risk (high, medium, low) and sets its test budget (2, 1, 1); an author writes Hypothesis properties and parametrised tables against signature-only stubs through master-coder-ICAA; one batched audit can add, change or cut tests. A script proves every test red for the right reason, binds each stated boundary to one seam call, refuses Hypothesis settings changes statically, and reruns each red check under a pytest plugin that checks every Hypothesis run against the lean profile. Writes a `lean-tests/1` `test_contract.json` in `.lean_tests/<run-id>/`, which execute-testing-forces accepts. A finished run's `amend-parallel` records the resources its seams and tests share, so execute-testing-forces can run them in parallel. | You want a component's failing tests quickly, before anyone builds it ("write the tests first"). |
-| [code-commander](skills/code-commander/SKILL.md) | Drives one contract, or one phase of it, to its exit gate: proofs before code, implementation, diagnosis of failed proofs, and a fresh completion audit. | You say "Implement `<contract>` [phase `<id>`]". |
+| [execute-testing-forces](skills/execute-testing-forces/SKILL.md) | Formerly proving-tests-with-mutants. Pass 2 of testing-forces or deploy-testing-forces, once the real code exists. Runs every contract test three times on the real code in parallel worker processes (respecting each test's parallel determination); a red or flaky test is diagnosed by an evaluator-auditor pair as a code defect for the builder or a test defect that deploy-testing-forces' repair-one-test step fixes. Mutants are planted only on request: `--mutants <list>` plants the critical mutants an evaluator-auditor pair chose, `--mutants all` plants every one, and without it none is planted and the report says so. It runs pytest-gremlins 1.15.1, one session per group, and classifies every mutant from a kill guard's log (a crash, collection error or timeout is never a kill). It binds each test's expected kills to the gremlins on the lines that test really ran, helpers included, and compares them with what it really killed. Each surviving mutant and missed kill is triaged, a stronger test is designed and written by the repair-one-test step, and a new session must show it killed. `--improvement-scope risk` (the default) improves the survivors of high-risk tests; `all` improves every survivor and stops at WAITING_SPEC for you to settle any behaviour the spec leaves undefined, by amending it or by ruling that it permits the change (`permitted_by_spec`). After a change only the tests and mutants it can affect run again, and every group's Gremlins session runs at once. Writes `report.json` with the score, the comparison, the improvements, the tests that never ran the code they claim to test and the executed lines no gremlin mutates, in `.proving_tests/<run-id>/`. | The code behind a testing-forces contract now exists and its tests must be proven. |
+| [deploy-testing-forces](skills/deploy-testing-forces/SKILL.md) | Formerly writing-lean-tests. A faster tests-first pass: an evaluator-auditor pair tags each spec rule by risk (high, medium, low) and sets its test budget (2, 1, 1); an author writes Hypothesis properties and parametrised tables against signature-only stubs through master-coder-ICAA; one batched audit can add, change or cut tests. A script proves every test red for the right reason, binds each stated boundary to one seam call, refuses Hypothesis settings changes statically, and reruns each red check under a pytest plugin that checks every Hypothesis run against the lean profile. Writes a `lean-tests/1` `test_contract.json` in `.lean_tests/<run-id>/`, which execute-testing-forces accepts. A finished run's `amend-parallel` records the resources its seams and tests share, so execute-testing-forces can run them in parallel; `repair-test` fixes or adds one test; and a scoped run (`init --scope`) writes only the new or changed entries of a finished contract. | You want a component's failing tests quickly, before anyone builds it ("write the tests first"). |
+| [code-commander](skills/code-commander/SKILL.md) | Drives one contract, or one phase of it, to its exit gate: tests before code through deploy-testing-forces, implementation, proof on the real code through execute-testing-forces, diagnosis of failures, and a fresh completion audit. A failure gets an 8-round repair cycle whose last round asks you. A request for a whole contract is first divided into slices, each audited, built, committed and proven in its own run. Governed by [its contract](skills/code-commander/references/CODE_COMMANDER_CONTRACT_V3.2.md); how slicing works: [docs/code-commander/cc-slicing-architecture.md](docs/code-commander/cc-slicing-architecture.md). | You say "Implement `<contract>` [phase `<id>`]". |
 | [master-coder-ICAA](skills/master-coder-ICAA/SKILL.md) | Production-coding workflow: classifies the change, sizes the run, and reviews it with incremental and cumulative adversarial audits. | You name it, or code-commander's implementer enters it. |
 | [informed-recommendation](skills/informed-recommendation/SKILL.md) | Judges the current session against its objective and gives the best course of action. Evaluator-auditor pairs check for drift; on critical or major drift they plan a correction, otherwise they find the next step, researching current docs and forums first when it is uncertain. Reports in 150 words or less. Its hook blocks file edits outside its run folder until you have answered a drift report. Writes its work in `.informed_recommendation/<run-id>/`. | You ask whether the session is on track or what to do next. |
 
@@ -47,7 +47,7 @@ testing-forces' author, are copied from mattpocock/skills and keep their MIT lic
 | `ptm-evaluator`, `ptm-author`, `ptm-auditor` | execute-testing-forces |
 | `lt-evaluator`, `lt-author`, `lt-auditor` | deploy-testing-forces |
 | `ir-evaluator`, `ir-auditor` | informed-recommendation |
-| `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor` | code-commander |
+| `cc-implementer`, `cc-proof-author`, `cc-diagnoser`, `cc-completion-auditor`, `cc-pair-evaluator`, `cc-pair-auditor`, `cc-slice-auditor` | code-commander |
 | `icaa-auditor` | master-coder-ICAA |
 
 ## How the skills fit together
@@ -61,12 +61,16 @@ testing-forces' author, are copied from mattpocock/skills and keep their MIT lic
 4. **select-algorithm** chooses the algorithm and library for each need and records the decision in the contract.
 5. **testing-forces** turns a component's spec into a test contract and failing tests before the code exists;
    **deploy-testing-forces** does the same faster, with fewer risk-budgeted property and table tests.
-6. **code-commander** implements the contract; its implementer writes code through **master-coder-ICAA**.
+6. **code-commander** implements the contract, slice by slice when you give it a whole one. It runs steps 5
+   (deploy-testing-forces) and 7 itself; its implementer writes code through **master-coder-ICAA**.
 7. **execute-testing-forces** proves those tests on the real code with pytest-gremlins and strengthens each one a mutant survives.
 
 ## Requirements
 
-- Claude Code with the Skill, Agent and SendMessage tools.
+- Claude Code with the Skill, Agent and SendMessage tools; 2.1.295 or later for code-commander, whose
+  hooks block a call when they fail to run (`onFailure: "block"`).
+- code-commander also uses skills that are not part of code_army: `graphify` (and its `graphify` command
+  on `PATH`, which slicing needs) and `systematic-debugging` (obra/superpowers).
 - git, and Python 3.10 or later for `install.py` and the hooks (standard library only).
 - select-algorithm's tool: Python 3.12 with `pyarrow`, `duckdb` and `pytest` (pinned in its `requirements.txt`).
 - testing-forces, deploy-testing-forces and execute-testing-forces: Python 3.12 or later as the
@@ -165,7 +169,7 @@ tests and caches) is installed.
   its hooks) installed, and an interpreter with `pytest`, `coverage` and exactly `pytest-gremlins==1.15.1`:
   the project's `.venv`, or pass `--python` at `init`; `init` refuses any other Gremlins version. It keeps
   each run in `<project>/.proving_tests/<run-id>/`, never changes production code (a code defect goes back
-  to you as `defects.json`), and needs no hook of its own. Some of its steps run the whole suite or a
+  to you as `defects.json`), and needs no hook of its own. It fixes or adds a test through deploy-testing-forces, so keep that installed. Some of its steps run the whole suite or a
   Gremlins session and can take minutes; the skill runs them in the background.
 - **Using the testing-forces skills, step by step**: install code_army with a Python 3.12+
   `--python` and restart Claude Code. In the project to test, create its interpreter, for example
@@ -181,7 +185,24 @@ tests and caches) is installed.
   `.lean_tests/<run-id>/test_contract.json`" once the code exists.
 - **code-commander**: run it inside a git repository. At start it checks that its skills, agents and
   hooks are installed and stops with instructions if not. It keeps its run state in
-  `.code_commander/`, which it git-ignores.
+  `.code_commander/`, which it git-ignores. To slice a whole contract, the project's `.gitignore` must
+  end with these lines, committed, and must not ignore `.lean_tests/` whole; the skill checks this
+  first and offers the change:
+
+  ```gitignore
+  __pycache__/
+  .pytest_cache/
+  .coverage
+  .coverage.*
+  .hypothesis/
+  .gremlins_cache/
+  .proving_tests/
+  .code_commander/
+  graphify-out/
+  !.lean_tests/*/kept/**
+  .lean_tests/*/evidence/
+  .lean_tests/current
+  ```
 - **master-coder-ICAA**: works without any hook; the gate below only enforces its entry.
 
 ## Hooks
@@ -190,7 +211,7 @@ The hooks run from `code_army/hooks/` through one dispatcher, `global_hooks.py`.
 
 | Hook | Needed by | What it does |
 |---|---|---|
-| Code Commander gates | code-commander (required) | During a run: records the ledger and verdicts, blocks a stop until the exit gate passes, caps questions and repair rounds, enforces the time budget and the auditor's command allowlist, and keeps the implementer on master-coder-ICAA. Outside a run they do nothing. |
+| Code Commander gates | code-commander (required) | During a run: records the ledger and verdicts, blocks a stop until the exit gate passes, caps questions, counts the 8 repair rounds, enforces the time budget and the auditor's command allowlist, keeps the implementer on master-coder-ICAA, holds the order of tests before code, and records the slice plan auditor's verdict. During a run they fail closed: a hook that cannot decide blocks the call. Outside a run they do nothing. |
 | master-coder gate | nothing (optional) | Denies edits to production Python until master-coder-ICAA is entered in that session, and reports lint results after each edit when `ruff` is installed. Test folders are exempt; add more non-production folders, one per line, in `.claude/master-coder-non-production.txt`. |
 
 ## Tests
@@ -203,11 +224,13 @@ python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
 python -m pytest skills/use-code-army/tests -p no:cacheprovider
 python -m pytest skills/testing-forces/tests -p no:cacheprovider
 <python with hypothesis> -m pytest skills/deploy-testing-forces/tests -p no:cacheprovider
+<python with hypothesis> -m pytest skills/deploy-testing-forces/stub_tests -p no:cacheprovider
 <python with pytest-gremlins 1.15.1, coverage, pytest-randomly 5.0.0 and pytest-timeout 2.4.0> -m pytest skills/execute-testing-forces/tests -p no:cacheprovider
 cd skills/select-algorithm/dsa_selection && <its venv python> -m pytest -c pytest.ini tests -q
 ```
 
-The hooks tests skip their ruff cases when `ruff` is absent. A few select-algorithm checks skip
+The hooks tests need the packages of the execute-testing-forces line plus `hypothesis` and `setuptools`;
+they skip their ruff cases when `ruff` is absent. A few select-algorithm checks skip
 outside a git checkout.
 
 ## Known limits
@@ -218,15 +241,6 @@ outside a git checkout.
   `skills/writing-lean-tests` and `skills/proving-tests-with-mutants` folders from your Claude folder;
   `install.py` names any it finds.
   Run folders keep their names (`.lean_tests/`, `.proving_tests/`).
-- **Relative `--python` at `init`.** testing-forces and deploy-testing-forces record a relative
-  `--python` exactly as typed, so a later command run from another folder no longer finds the
-  interpreter. Pass an absolute path, or a bare name found on `PATH` (such as
-  `python`), or leave `--python` out so the project's `.venv` is picked up. execute-testing-forces
-  already resolves a relative path. A fix for the other two is pending.
-- **No `permitted_by_spec` verdict yet.** execute-testing-forces cannot close a surviving mutant as
-  permitted because the spec leaves its change free. Such a survivor can only be triaged as
-  `unspecified`: under scope `all` the run stops at WAITING_SPEC for you to amend the spec, and under
-  `risk` it is reported as `closed_unspecified`, a spec gap for you to settle. The verdict is pending.
 - **Windows path length.** See "Get the repository" and select-algorithm above.
 - **Older Claude Code versions** that name the subagent tool `Task` instead of `Agent` are not supported.
 - **Without `ruff`**, the master-coder gate still gates but gives no lint feedback.

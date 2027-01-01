@@ -1,0 +1,16 @@
+{
+  "run_id": "r1",
+  "project": "C:/captures/bt_dep/test_deploy_done0/p",
+  "spec": "spec.md",
+  "spec_sha256": "3538e9810d17af2b707e668d47ede8b0dd65fb3df7ec28c491b37b800f847377",
+  "python": "C:\\project\\.venv\\Scripts\\python.exe",
+  "hypothesis_version": "6.148.7",
+  "base_commit": "aec4e74291d732afefea3fbc56e798843e972315",
+  "started": 1797770248.2397928,
+  "phase": "DONE",
+  "round": 1,
+  "attempt": 1,
+  "cut": [],
+  "evaluation": "evaluation/r1.json",
+  "ended": 1797770261.454706
+}

@@ -1,0 +1,16 @@
+{
+  "run_id": "r1",
+  "project": "C:/captures/bt_dep2/test_deploy_blocked0/p",
+  "spec": "spec.md",
+  "spec_sha256": "3538e9810d17af2b707e668d47ede8b0dd65fb3df7ec28c491b37b800f847377",
+  "python": "C:\\project\\.venv\\Scripts\\python.exe",
+  "hypothesis_version": "6.148.7",
+  "base_commit": "648606d1a1ff1b5c27ebeb9f95e591b23dfdf1ec",
+  "started": 1797770305.9541378,
+  "phase": "BLOCKED",
+  "round": 1,
+  "attempt": 1,
+  "cut": [],
+  "blocked": "the spec names no seam for the split",
+  "ended": 1797770305.9761415
+}

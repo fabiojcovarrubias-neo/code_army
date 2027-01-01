@@ -9,14 +9,16 @@ OWNS: The `amend-parallel` command and its entry refusals; `check amendment`
     ending) and its cap AMEND_ROUNDS; the rewrite of `test_contract.json` at an accepted
     amendment; `amend/test_contract.before.json` (BEFORE); the record `state.amendment` (round,
     attempt, last refusal; then the accepted and audit files, the contract sha256 before and
-    after and the widened ids, or the block reason); the DONE status note naming the amendment.
+    after and the widened ids, or the block reason); the DONE status notes naming the
+    amendment and the caps a standing rule continued.
 INPUTS: An lt_run `Run`; the amendment file and its audit in `amend/`; `test_contract.json`.
 OUTPUTS: CLI text; GateError on a refusal or a block (exit 1 through lt_run).
 INVARIANTS: `test_contract.json` changes only after a CLEAN audit and a passed drift check
     (lt_contract.amend_contract), and only through `_commit_amendment`; a contract that is gone,
     not UTF-8 JSON, not contract-shaped or drifted blocks the amendment; BEFORE is written once,
     atomically, with the bytes the drift check read, and never overwritten; every ending,
-    accepted or blocked, returns the run to DONE; a blocked amendment is never retried.
+    accepted or blocked, returns the run to DONE; a blocked amendment is never opened again,
+    and only one blocked by a cap may be continued (lt_continue).
 ASSUMES: One writer per run folder (lt_run's rule); the run reached DONE through lt_run.
 PRESERVES: The test loop's `state.round`, `attempt`, `evaluation`, `ended` and `cut` (AMEND counts
     in `state.amendment`, through `Run.counter`); the evaluation, write, audit, red and gate
@@ -26,8 +28,9 @@ EXCLUDES: The amendment file's format (lt_formats.check_amendment); the merge, d
     the ledger and the other phases (lt_run); judging resources (lt-evaluator, lt-auditor).
 DEPENDS_ON: lt_run's `Run`, duck-typed (`state`, `folder`, `file`, `evaluation`, `audited`,
     `block`, `save`; its `block` hands an AMEND block back to `block_amendment`, so the two
-    modules know each other); lt_contract, lt_formats, lt_gate (`text_sha256`); testing-forces
-    tf_evidence (`write_json_atomic`) and tf_loop (`GateError`, `read_json`).
+    modules know each other); lt_continue (`limit`, `note_cap`), lt_contract, lt_formats, lt_gate
+    (`text_sha256`); testing-forces tf_evidence (`write_json_atomic`) and tf_loop (`GateError`,
+    `blocked_text`, `read_json`, `rules_note`).
 SOURCE_OF_TRUTH: references/schema.md "Parallel amendment" and "States, caps and ledger" (its
     "Blocked amendment" rule); WP-amend spec_1 §3.1-§3.6 (decisions D1-D4).
 """
@@ -40,11 +43,12 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
+from lt_continue import limit, note_cap
 from lt_contract import CONTRACT_FILE, ContractDrift, amend_contract
 from lt_formats import check_amendment, holding
 from lt_gate import text_sha256
 from tf_evidence import write_json_atomic
-from tf_loop import GateError, read_json
+from tf_loop import GateError, blocked_text, read_json, rules_note
 
 if TYPE_CHECKING:
     from lt_run import Run
@@ -68,13 +72,16 @@ def undetermined(run: Run) -> bool:
 
 
 def done_note(run: Run) -> str:
-    """The line DONE's status adds about the amendment; empty when there is nothing to say."""
-    return _blocked_note(run) or _undetermined_note(run)
+    """What DONE's status adds: the amendment's state and the caps a standing rule continued;
+    empty when there is nothing to say."""
+    return (_blocked_note(run) or _undetermined_note(run)) + rules_note(run.state)
 
 
 def _blocked_note(run: Run) -> str:
-    blocked = run.state.get("amendment", {}).get("blocked")
-    return f"\nThe parallel amendment is BLOCKED: {blocked}" if blocked else ""
+    amendment = run.state.get("amendment", {})
+    if "blocked" not in amendment:
+        return ""
+    return f"\nThe parallel amendment is {blocked_text(amendment)}"
 
 
 def _undetermined_note(run: Run) -> str:
@@ -116,7 +123,7 @@ def _no_contract(run: Run) -> str:
 
 
 def _blocked_before(run: Run) -> str:
-    """The cap of a blocked amendment is the human's: never retried."""
+    """A blocked amendment is never opened again; one at a cap may be continued (lt_continue)."""
     blocked = run.state.get("amendment", {}).get("blocked")
     return f"an earlier amendment ended blocked: {blocked}" if blocked else ""
 
@@ -129,8 +136,10 @@ def _already_determined(run: Run) -> str:
 # ---------------------------------------------------------------- transitions
 
 
-def block_amendment(run: Run, reason: str) -> NoReturn:
-    """End the amendment blocked: the run back to DONE, the contract untouched (D2)."""
+def block_amendment(run: Run, reason: str, cap: str | None = None) -> NoReturn:
+    """End the amendment blocked, by `cap` if one did it: the run back to DONE, the contract
+    untouched (D2)."""
+    note_cap(run, run.state["amendment"], cap, reason)
     run.state["amendment"]["blocked"] = reason
     run.state["phase"] = "DONE"
     run.save()
@@ -157,9 +166,9 @@ def advance_amendment(run: Run) -> str:
 def _next_amendment_round(run: Run) -> str:
     """A holding audit: the next amendment round, or the amendment blocked at AMEND_ROUNDS."""
     amendment = run.state["amendment"]
-    if amendment["round"] >= AMEND_ROUNDS:
-        block_amendment(run, f"the amendment still has holding findings after {AMEND_ROUNDS} "
-                        "rounds")
+    if amendment["round"] >= limit(run, "rounds", AMEND_ROUNDS):
+        block_amendment(run, "the amendment still has holding findings after "
+                        f"{amendment['round']} rounds", "rounds")
     amendment.update(round=amendment["round"] + 1, attempt=1)
     amendment.pop("last_refusal", None)
     run.save()

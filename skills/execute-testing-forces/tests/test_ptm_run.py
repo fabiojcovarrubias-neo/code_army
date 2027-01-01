@@ -7,6 +7,7 @@ own real pytest process, and the suite checkpoint under real coverage.
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import pytest
@@ -34,7 +35,7 @@ def project_with(tmp_path, files: dict[str, str], tests: list[dict], monkeypatch
 
 
 def init(project, contract, run_id: str = "r1", python: str = sys.executable) -> tuple[int, str]:
-    return ptm_cli("init", run_id, "--contract", str(contract), "--python", python)
+    return ptm_cli("init", run_id, "--contract", str(contract), "--python", python, "--mutants", "all")
 
 
 def run_folder(project, run_id: str = "r1"):
@@ -93,6 +94,25 @@ def test_init_refuses_an_interpreter_without_pytest_gremlins(tmp_path, monkeypat
     project, contract = project_with(tmp_path, {}, [ADULT], monkeypatch)
     code, out = init(project, contract, python=sys._base_executable)
     assert code == 1 and "pytest_gremlins" in out
+
+
+def test_init_resolves_a_relative_interpreter_against_the_working_directory(tmp_path, monkeypatch):
+    """2026-12-16: `--python .venv/Scripts/python.exe` from the project was refused as unable to
+    import pytest. A relative path is resolved where it was typed, and recorded absolute, since
+    sessions later run in other folders (mirrors)."""
+    project, contract = project_with(tmp_path, {}, [ADULT], monkeypatch)
+    monkeypatch.chdir(project)
+    relative = os.path.relpath(sys.executable, project).replace("\\", "/")
+    code, out = init(project, contract, python=relative)
+    assert code == 0, out
+    assert ptm_state(project)["python"] == os.path.abspath(sys.executable)
+
+
+def test_init_names_an_interpreter_that_does_not_exist(tmp_path, monkeypatch):
+    project, contract = project_with(tmp_path, {}, [ADULT], monkeypatch)
+    code, out = init(project, contract, python=str(tmp_path / "no-python.exe"))
+    assert code == 1 and "not found" in out, out
+    assert not run_folder(project).exists()
 
 
 def test_init_records_the_default_improvement_scope_risk(ready):
@@ -294,17 +314,16 @@ def test_failure_cap_refused_attempts_block_the_run_and_a_blocked_run_refuses_ad
     assert ptm_cli("advance")[0] == 1
 
 
-def test_a_stub_defect_still_there_after_builder_cap_returns_blocks_at_init(tmp_path, monkeypatch):
-    from ptm_loop import BUILDER_CAP
-
+def test_a_stub_defect_still_there_after_many_returns_keeps_waiting_for_the_builder(tmp_path, monkeypatch):
+    """CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 3: no builder-return limit ends a test's 8-round cycle, so
+    returns past two cycles still wait for the builder, each one counted."""
     stubbed = CORE.replace("    return age >= 18", "    raise NotImplementedError")
     project, contract = project_with(tmp_path, {"src/calc/core.py": stubbed}, [ADULT, TOTAL], monkeypatch)
     init(project, contract)
-    for attempt in range(1, BUILDER_CAP + 1):
-        code, _ = ptm_cli("resume")
-        expected = "BLOCKED" if attempt == BUILDER_CAP else "WAITING_BUILDER"
-        assert ptm_state(project)["phase"] == expected and code == (1 if attempt == BUILDER_CAP else 0)
-    assert ptm_state(project)["builder_returns"] == {"T1": BUILDER_CAP}
+    for _ in range(17):
+        code, out = ptm_cli("resume")
+        assert code == 0 and ptm_state(project)["phase"] == "WAITING_BUILDER", out
+    assert ptm_state(project)["builder_returns"] == {"T1": 17}
 
 
 

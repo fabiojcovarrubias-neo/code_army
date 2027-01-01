@@ -87,6 +87,8 @@ def test_a_survivor_is_triaged_designed_written_proven_checked_and_accepted(tmp_
     assert code == 0, out
     accepted = json.loads((run_folder(project) / "contract.json").read_text(encoding="utf-8"))["added_tests"]
     assert [t["id"] for t in accepted] == ["T3"] and accepted[0]["test_name"] == "test_eighteen"
+    assert ptm_state(project)["improved_tests"] == ["T3"]
+    assert ptm_state(project)["improvement"][items[1]]["coverage"] == ptm_state(project)["coverage"]["checkpoint"]
     mutants = {m["id"]: m for m in json.loads((run_folder(project) / "mutants.json").read_text(encoding="utf-8"))["mutants"]}
     assert mutants[items[1]]["class"] == "killed" and "T3" in mutants[items[1]]["killed_by"]
     state = ptm_state(project)

@@ -20,7 +20,7 @@ Paths in this file are relative to the skill folder.
 | `RUN_MAX_LINES` | 500 |
 | `FILE_MAX_LINES` | 500 |
 | `MAX_CODING_CHECKPOINTS` | 4 |
-| `SMALL_RUN_MAX_AUDIT_ROUNDS` | 3 |
+| `SMALL_RUN_MAX_AUDIT_ROUNDS` | 10 |
 
 A line is a production line added or removed in the diff from the run's base (`git diff --numstat`),
 excluding `tests/`, docs and fixtures.
@@ -37,6 +37,12 @@ Compare the estimate with the realized diff at every checkpoint and before finis
 A small run whose realized diff passes `SMALL_RUN_MAX_LINES` switches to the checkpoint review;
 its current state becomes CP(0). The switch is one-way. A run whose realized diff passes
 `RUN_MAX_LINES` stops expanding, finishes `INCOMPLETE`, and names the remainder as the next run.
+
+A run `lt-author` enters is reviewed as a tests-first run (§2): the small-run review whatever its
+size, never switching, since a checkpoint closes a complete obligation, which a stub cannot, and
+only §3 never reports a fix made after the last audit as audited. Its stub lines still count
+against `RUN_MAX_LINES`. If an auditor denies the scope, the run finishes `BLOCKED` with the
+denial as an open finding; it never falls back to the checkpoint review.
 
 ## 2. What an audit looks for
 
@@ -62,6 +68,30 @@ A finding blocks only when it names the file and symbol and either quotes the cl
 or cites a failing test or analyzer diagnostic. A finding without a location is recorded as a
 design risk and reported. The worker never lowers an auditor's severity; it may dispute a
 finding only with evidence.
+
+**Tests-first scope.** The brief of a run `lt-author` enters names `LT_RUN` (a deploy-testing-forces
+run folder) and `TREE` (the absolute root of the audited work tree). Before grading, confirm all
+of these; if any fails, report "tests-first scope denied" with the failed check as a critical
+finding and grade nothing more (the run finishes `BLOCKED`, §1). A brief without `LT_RUN` is not
+a tests-first run: grade the full rubric, with no denial.
+- `LT_RUN` is `<TREE>/.lean_tests/<run_id>`, and its `state.json` has that `run_id`, phase `WRITE`
+  and `project` equal to `TREE` (slashes normalized), and every file of the diff exists under
+  `TREE` with the diff's post-image text;
+- every stub file (each seam `path` of the accepted evaluation `state.json` names) is stub-only:
+  each function or method the diff adds or changes passes `_is_stub_body`, and each class
+  `_is_stub_class`, the stub rule of the deploy-testing-forces gate (the installed
+  `{{CLAUDE_DIR}}/skills/testing-forces/scripts/tf_code_checks.py`); every default
+  value is a literal or a name; at module level the diff adds only docstrings, imports,
+  `if TYPE_CHECKING:` blocks of imports and `__all__`. Conftests, test files and their support
+  modules are graded below but never stub-checked: the root conftest's Hypothesis profile is
+  required module-level code.
+
+In a confirmed tests-first run, grade every file of the diff (stubs, root conftest, tests) on this
+rubric, with one split. A test that no implementation satisfying the spec `state.json` names
+(`spec`, relative to `project` unless absolute) can pass is critical: setup it cannot reach, an input the spec
+rules out, an assertion the spec contradicts. Whether a test is strong enough (a passing cheat, a
+lost clause, a boundary, redundancy, or any other strength obligation of the lean-tests schema)
+is never a finding here: the deploy-testing-forces gate and its batched `lt-auditor` audit own it.
 
 A file over `FILE_MAX_LINES` is fixed by writing it more efficiently, never by splitting a
 cohesive unit for the count: a line limit is an inspection signal, and worsening the design to

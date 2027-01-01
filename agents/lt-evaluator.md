@@ -19,6 +19,10 @@ input, and you never copy them.
 
 1. Read `<LT_RUN>/state.json` and the spec it names (`spec`, relative to `project`). If
    `state.json` has `last_refusal`, read it: your predecessor's file was refused for those errors.
+   If `state.json` has `scope` (a scoped run; schema "Scoped deploy run"), also read the evaluation
+   its `scope.parent` run's `state.json` names, an exception to the `.lean_tests/` rule: keep that
+   evaluation's rule, seam and boundary ids for the items still meant, never renumber, and give
+   new ids only to new items.
 2. If `LT_ROUND` is above 1, read `evaluation/r<n>.json` and `r<n>.audit.json` of the earlier
    rounds. Fix every critical, major and redundant finding, or argue it in the text it concerns.
 3. Write one rule per rule the spec states, never split and never merged: `statement` in the

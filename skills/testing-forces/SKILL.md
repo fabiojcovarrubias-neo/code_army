@@ -26,7 +26,8 @@ the tests' red checks concurrently as their `PARALLEL` determinations allow
 against `references/schema.md`, merges audited work into `test_contract.json`, and runs the stub
 and red checks. Run it as one plain command:
 `{{CODE_ARMY_PYTHON}} -I "{{CLAUDE_DIR}}/skills/testing-forces/scripts/tf_run.py" <command>`.
-Commands: `init`, `status`, `advance`, `check`, `digest`, `stub-check`, `red-check`, `block`.
+Commands: `init`, `status`, `advance`, `check`, `digest`, `stub-check`, `red-check`, `standing-rule`,
+`block`.
 The script is the only thing that runs tests. Each red check runs once per state of its test and
 stub files and is recorded in `<run folder>/evidence/red/T<k>.json`; every later `red-check`,
 `advance` and the final gate read that record while it holds, and the final gate reruns only the
@@ -76,8 +77,27 @@ When your working directory is not the project, pass the run folder before the c
 
 Rounds stop at 5 per author-auditor item and 3 per test check, and 5 refused attempts (an invalid
 or stale file, stubs or a test not passing its gate) block an item too. At a cap `advance` sets BLOCKED:
-report the item and its latest findings to the human and stop. Run `block "<reason>"` yourself
+report the item and its latest findings to the human and stop, unless a standing rule covers it (next
+section). Run `block "<reason>"` yourself
 only for a blocker the script cannot see, such as a spec that contradicts itself.
+
+## Standing rules at a cap
+
+A cap stops the run so that a person decides whether more rounds are worth it. The human may have
+decided that already, in the project instructions, a CLAUDE.md or this conversation. When
+`status` at BLOCKED offers `standing-rule`:
+
+1. Find their words that cover it. "Fix failures and keep going without asking me" covers a round
+   or refusal cap. No rule covers a merge, a secret, a permission prompt, a step that cannot be
+   undone, or what the spec should say. When you are not sure a rule covers it, report and stop.
+2. Do first what the rule prescribes for repeated failures, such as another way of finding the
+   cause: the same rounds again tend to end the same way.
+3. Run `standing-rule --rule "<their exact words>" --why "<why they cover this cap>"`. It records
+   the cap as reached, accepts nothing, and allows one more cap's worth. Then carry on as usual.
+4. In the final report, name every entry of `standing_rules` in `state.json`.
+
+Quote only words the human wrote, never another agent's or a tool's. Inside a Code Commander run the
+command is refused: there the cap pauses for the Architect (CODE_COMMANDER_CONTRACT_V3.2 §3.6.1).
 
 ## Red flags
 
@@ -90,6 +110,6 @@ only for a blocker the script cannot see, such as a spec that contradicts itself
 | "I'll run pytest on the test to see how it fails" | Read `evidence/red/T<k>.json`. Only `tf_run.py` runs tests. |
 | "I'll put a little real logic in the stub so the test runs" | A stub body is `raise NotImplementedError` and nothing else. |
 | "I'll edit test_contract.json or cc_contract.md to unblock" | Only `tf_run.py` writes them. |
-| "Round 5 still has a major finding; one more round" | The cap is the human's. Report and stop. |
+| "Round 5 still has a major finding; one more round" | The cap is the human's. Report and stop, unless their standing instructions cover it ("Standing rules at a cap"). |
 | "Now I'll run the mutants" | Stop at DONE. Mutation testing is the next skill's job. |
 | "FORCES says `required`; I'll install pytest-gremlins and check" | FORCES records determinations only. pytest-gremlins is never installed or run in this skill. |

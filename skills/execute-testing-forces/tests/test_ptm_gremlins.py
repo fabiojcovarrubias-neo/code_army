@@ -221,6 +221,7 @@ def session_of(project, nodes: dict[str, str], targets: str, limit: int, idle_li
                        idle_limit=idle_limit, test_order={"plugin": None, "seed": None})
 
 
+@pytest.mark.serial_timing  # parallel load made it flaky (`0 >= 2`)
 def test_a_valid_session_with_hung_mutants_is_not_cut_at_twice_its_limit(tmp_path):
     """Gremlins confirms hung mutants one at a time after its pool, printing nothing (verdicts.py
     solo and unmutated runs); every finished test beats the kill guard's heartbeat, so the session
@@ -230,7 +231,9 @@ def test_a_valid_session_with_hung_mutants_is_not_cut_at_twice_its_limit(tmp_pat
     session = session_of(project, nodes, "src/loop/core.py", HUNG_LIMIT, 2 * HUNG_LIMIT, tmp_path)
     assert session.exit_code in (0, 1), session.output[-2000:]
     assert session.report is not None
-    assert sum(r["status"] == "timeout" for r in session.report["results"]) >= 2
+    statuses = [r["status"] for r in session.report["results"]]
+    # the observed statuses go in the message: a failure shows what Gremlins called the hung mutants
+    assert statuses.count("timeout") >= 2, f"statuses {statuses}; output:\n{session.output[-3000:]}"
 
 
 CHILD = {

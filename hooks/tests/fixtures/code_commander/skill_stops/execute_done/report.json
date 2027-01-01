@@ -1,0 +1,153 @@
+{
+  "baseline": {
+    "kind": "baseline",
+    "repeats": 3,
+    "tests": {
+      "T1": {
+        "outcomes": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "suite": "passed",
+        "verdict": "green"
+      },
+      "T2": {
+        "outcomes": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "suite": "passed",
+        "verdict": "green"
+      }
+    },
+    "reused_runs": {},
+    "order": {
+      "plugin": "randomly",
+      "copy_seeds": [
+        1695185953,
+        1695185954,
+        1695185955
+      ],
+      "suite_seed": 1695185952
+    },
+    "slowest_case": {
+      "test": "T1",
+      "seconds": 0.045
+    }
+  },
+  "final_checkpoint": {
+    "kind": "final",
+    "repeats": 0,
+    "reused": true,
+    "tests": {
+      "T1": {
+        "outcomes": [],
+        "suite": "reused",
+        "verdict": "green"
+      },
+      "T2": {
+        "outcomes": [],
+        "suite": "reused",
+        "verdict": "green"
+      }
+    }
+  },
+  "defects": [],
+  "test_fixes": [],
+  "mutation": {
+    "killed": 4,
+    "pardoned": 0,
+    "survived": 3,
+    "permitted_by_spec": 0,
+    "unresolved": 0,
+    "score": 0.5714
+  },
+  "comparison": {
+    "results": [
+      {
+        "test": "T1",
+        "index": 0,
+        "gremlins": [
+          "core_0c6d_g005"
+        ],
+        "bound_by": "script",
+        "result": "MET"
+      },
+      {
+        "test": "T2",
+        "index": 0,
+        "gremlins": [
+          "core_0c6d_g007"
+        ],
+        "bound_by": "script",
+        "result": "MET"
+      }
+    ],
+    "no_kill_reason_contradicted": []
+  },
+  "unmutated_lines": [],
+  "unmeasured_tests": [],
+  "improvement_scope": "risk",
+  "left_out": [],
+  "out_of_scope_survivors": [],
+  "tests_without_kills": [],
+  "improvements": [],
+  "closed": [
+    {
+      "item": "core_0c6d_g001",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    },
+    {
+      "item": "core_0c6d_g003",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    },
+    {
+      "item": "core_0c6d_g004",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    }
+  ],
+  "closed_unspecified": [],
+  "closed_permitted_by_spec": [],
+  "spec_amendments": [],
+  "adjudications": [],
+  "unresolved": [],
+  "runs": {
+    "by_phase": {
+      "BASELINE": {
+        "tests_run": 2,
+        "reused": 0,
+        "sessions": 0,
+        "seconds": 18.422
+      },
+      "MUTATION": {
+        "tests_run": 0,
+        "reused": 0,
+        "sessions": 1,
+        "seconds": 32.125
+      },
+      "FINAL": {
+        "tests_run": 0,
+        "reused": 8,
+        "sessions": 0,
+        "seconds": 0.0
+      }
+    },
+    "sessions": [
+      {
+        "phase": "MUTATION",
+        "group": "safe-in",
+        "session": 1,
+        "workers": 16,
+        "tests": 2,
+        "targets": "src/calc/core.py",
+        "targeted": false,
+        "seconds": 32.125
+      }
+    ]
+  }
+}

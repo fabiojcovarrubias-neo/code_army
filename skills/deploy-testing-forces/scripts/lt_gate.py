@@ -20,8 +20,9 @@ INVARIANTS: The gate stops at the first failing group, so no red check runs whil
     one exception to record reuse).
 EXCLUDES: Formats and ICAA routing (lt_formats.py, lt_run.py); refusals and state (lt_run.py); the
     stub check, red judge, records and scheduler themselves (testing-forces, imported unchanged).
-DEPENDS_ON: lt_source_checks.py, lt_contract.py, guard/lt_profile_guard.py (loaded by pytest, not
-    imported); testing-forces tf_tests_phase.py, tf_code_checks.py, tf_evidence.py.
+DEPENDS_ON: lt_boundaries.py, lt_source_checks.py, lt_contract.py, guard/lt_profile_guard.py
+    (loaded by pytest, not imported); testing-forces tf_tests_phase.py, tf_code_checks.py,
+    tf_evidence.py.
 SOURCE_OF_TRUTH: references/schema.md "The gate", "Stub and red checks", "The profile guard";
     design §6.4-§6.5.
 """
@@ -38,8 +39,9 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
+from lt_boundaries import boundary_bindings
 from lt_contract import UndeterminedSeamResources, project_rows
-from lt_source_checks import boundary_bindings, settings_errors
+from lt_source_checks import settings_errors
 from tf_code_checks import stub_check
 from tf_evidence import evidence_path, write_json_atomic
 from tf_tests_phase import (
@@ -210,9 +212,12 @@ def text_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def tests_digest(project: Path, write_file: Path, evaluation_file: Path, rows: list[dict]) -> str:
+def tests_digest(project: Path, write_file: Path, evaluation_file: Path, rows: list[dict],
+                 recorded: dict[str, str] | None = None) -> str:
     """What a tests audit names: the write file, the accepted evaluation and, per row, the files its
-    red record keys on (test file, stubs, conftests, support modules)."""
+    red record keys on (test file, stubs, conftests, support modules). `recorded` gives the
+    digest of a file no longer on disk as the audit saw it (lt_rebuild: a stub code replaced)."""
+    recorded = recorded or {}
     files = set()
     for row in rows:
         files.add(row["test_file"])
@@ -222,6 +227,6 @@ def tests_digest(project: Path, write_file: Path, evaluation_file: Path, rows: l
     digest = hashlib.sha256()
     for name, path in [("write", write_file), ("evaluation", evaluation_file)] + [
             (rel, project / rel) for rel in sorted(files)]:
-        content = text_sha256(path) if path.is_file() else "-"
+        content = recorded.get(name) or (text_sha256(path) if path.is_file() else "-")
         digest.update(f"{name}\0{content}\0".encode())
     return digest.hexdigest()

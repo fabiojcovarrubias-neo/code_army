@@ -1,0 +1,15 @@
+{
+ "permission_mode": "default",
+ "effort": {
+  "level": "medium"
+ },
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "PreToolUse",
+ "tool_name": "PowerShell",
+ "tool_input": {
+  "command": "Write-Output probe",
+  "description": "Write probe text"
+ }
+}

@@ -1,0 +1,74 @@
+{
+  "run_id": "r1",
+  "project": "C:/captures/bt_exec/test_execute_fix_phase0/p",
+  "python": "C:\\project\\.venv\\Scripts\\python.exe",
+  "contract_source": "C:/captures/bt_exec/test_execute_fix_phase0/p/.testing_forces/p1/test_contract.json",
+  "contract_sha256": "650a7c207494de28fd18c8040138fbc8fd7891bb4eba455aab46f7152731a615",
+  "improvement_scope": "risk",
+  "checkpoint_run": false,
+  "built_pieces": false,
+  "left_out": [],
+  "memory_per_worker": 209715200,
+  "testpaths": [
+    "tests"
+  ],
+  "phase": "DIAGNOSIS",
+  "item": "T1",
+  "round": 1,
+  "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+  "cache_cleared": false,
+  "session": 0,
+  "checkpoint": 1,
+  "green": {
+    "T2": "233595154a91ee44bacfbb21a96dba1614d91588aecefe2a53ace8b72cd8e96b"
+  },
+  "deps": {
+    "T1": [
+      "src/calc/core.py",
+      "tests/test_adult.py"
+    ],
+    "T2": [
+      "src/calc/core.py",
+      "tests/factories.py",
+      "tests/test_total.py"
+    ]
+  },
+  "failures": {},
+  "fixes": {
+    "T1": {
+      "diagnosis": "diagnosis/T1/r1.json",
+      "assertions": 2,
+      "findings": [],
+      "rounds": 1
+    }
+  },
+  "builder_returns": {},
+  "checkpoint_order": {
+    "plugin": "randomly",
+    "seed": 1695185952
+  },
+  "plain_seconds": {
+    "T1": 8.343,
+    "T2": 7.672
+  },
+  "suite_batches": {
+    "batches": 2,
+    "cpus": 16,
+    "busy_cpus": 16.0,
+    "free_memory": 19132514304,
+    "memory_per_worker": 209715200,
+    "parallel_safe": 2,
+    "serial": 0
+  },
+  "baseline_checkpoint": 1,
+  "coverage": {
+    "checkpoint": 1,
+    "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+    "sha256": "a30de36039e37330e4d57a1cd8c706acdd98c306e7bfaf6e0067020bf8cf5228"
+  },
+  "diagnose": [
+    "T1"
+  ],
+  "step": "fix",
+  "round_base": 1
+}

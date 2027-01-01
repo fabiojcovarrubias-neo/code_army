@@ -9,8 +9,10 @@ OWNS: The FINAL steps (`checkpoint`, `sessions`); reusing the checkpoint when no
     tests' digests and the lines each test covers now) and their one targeted session; the final
     mutant table; regressions against the
     last accepted `mutants.json`; the unmutated lines (production statements the run's tests ran
-    that carry no gremlin); `tests_without_kills`; `report.json` (with ptm_compare's
-    `improvement_scope` and `out_of_scope_survivors`, `closed_unspecified` and `spec_amendments`)
+    that carry no gremlin); the tests that never ran the code they claim to test (D27);
+    `tests_without_kills`; `report.json` (with ptm_compare's
+    `improvement_scope` and `out_of_scope_survivors`, `closed_unspecified`, `closed_permitted_by_spec`
+    (D24), `spec_amendments` and `adjudications`)
     and the printed
     summary; the move to DONE.
 INPUTS: A run (ptm_run.Run) in phase FINAL; `mutants.json`, `comparison.json`, `defects.json` and
@@ -21,7 +23,8 @@ OUTPUTS: `gremlins/classes-final-<group>.json`, `mutants-final.json`, `report.js
 INVARIANTS: FINAL runs only on the code recorded at INIT. A red final checkpoint is a refused
     attempt (FAILURE_CAP) before it goes to DIAGNOSIS. `regressed` also lists an accepted
     improvement whose test no longer kills its gremlin. The report's score is killed / (killed +
-    survived); timeout and invalid mutants are
+    survived + permitted_by_spec): a `permitted_by_spec` closure is counted apart from killed and
+    survived and never raises the score (D24); timeout and invalid mutants are
     reported together as unresolved, pardoned ones apart; Gremlins' `percentage` is never used
     (F4). A red test in the checkpoint goes to DIAGNOSIS, never into the report as passing.
     `runs` sums the run log by phase and never decides anything.
@@ -40,20 +43,22 @@ EXCLUDES: Sessions, purges and classification (ptm_gremlins.py, ptm_mutation.py)
 DEPENDS_ON: ptm_affected.py, ptm_depmap.py; ptm_baseline.py (reached_lines, production_files),
     ptm_checkpoint.py (run_checkpoint, stale_tests),
 ptm_compare.py (statement_starts,
-    statements_of), ptm_diagnosis.py, ptm_gremlins.py, ptm_improve.py (back_to_spec_gaps),
-    ptm_loop.py, ptm_mutation.py, ptm_spec_gaps.py (open_spec_gaps); tf_loop.py,
+    statements_of, _claimed_node, _tree), ptm_diagnosis.py, ptm_gremlins.py, ptm_improve.py (back_to_spec_gaps),
+    ptm_loop.py, ptm_mutation.py, ptm_spec_gaps.py (open_spec_gaps); tf_code_checks.py, tf_loop.py,
     tf_run.py of the testing-forces skill.
 SOURCE_OF_TRUTH: design §2.7 and §3 `report.json`; §2.4 "Score"; references/schema.md D12
     (unmutated lines: requester decision of 2026-12-08 after live run split-bill-1, where spec rule
     6 had no mutation proof and the report did not say so); SPEC-parallel-by-default rev 2
     "FINAL", user stories 24, 25, 36 (`--full` reruns every row in the group's full session);
-    D18 (lean-tests/1 report keys); D19 (the improvement scope and `closed_unspecified`:
+    D18 (lean-tests/1 report keys); D27 (the claims); D19 (the improvement scope and `closed_unspecified`:
     coordinator ruling D2 of 2026-12-14 for WP-all, superseded under `all` by D20: spec gaps).
 """
 
 from __future__ import annotations
 
+import ast
 import json
+import re
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -61,7 +66,11 @@ from typing import TYPE_CHECKING
 from ptm_affected import stale_cells
 from ptm_baseline import code_digest, production_files, reached_lines
 from ptm_checkpoint import run_checkpoint, stale_tests
+from ptm_chosen import chosen_report, chosen_summary, session_targets, uncaught
 from ptm_compare import (
+    FUNCTION_NODES,
+    _claimed_node,
+    _tree,
     compare,
     improvement_scope,
     out_of_scope_survivors,
@@ -70,8 +79,8 @@ from ptm_compare import (
 )
 from ptm_depmap import measured, read_depmap, test_digests
 from ptm_diagnosis import start_diagnosis
-from ptm_gremlins import Group, groups_of, id_order, merge_groups, targets_of
-from ptm_improve import back_to_spec_gaps
+from ptm_gremlins import Group, groups_of, id_order, merge_groups
+from ptm_improve import NO_TEST, back_to_spec_gaps
 from ptm_loop import DEFECTS, count_refusal, fail, next_action
 from ptm_mutation import (
     Launch,
@@ -81,10 +90,16 @@ from ptm_mutation import (
     store_of,
     targeted_launch,
 )
-from ptm_spec_gaps import open_spec_gaps
+from ptm_spec_gaps import MUTANT_KEYS, open_spec_gaps
+from tf_code_checks import _without_docstring
 from tf_evidence import RUN_LOG, evidence_path, log_run
 from tf_loop import read_json
 from tf_run import write_json
+
+NOT_RUN = "no line of it ran in the test's process or a measured child"
+# a file that can start a process, whose coverage is lost when it drops the environment or is killed
+STARTS_PROCESS = re.compile(r"subprocess|multiprocessing|ProcessPool|pexpect|xprocess"
+                            r"|os\.(system|popen|spawn|posix_spawn|fork|exec|startfile)")
 
 if TYPE_CHECKING:
     from ptm_run import Run
@@ -165,9 +180,10 @@ def _final_plan(run: Run, group: Group, tests: list[dict]) -> FinalPlan:
                 for m in table if group.key in m["groups"]]
     in_group = [t for t in tests if t["id"] in group.nodes.values()]
     covering_now = _covering_now(run, accepted, in_group)
-    if run.full or len(accepted) < len(table):  # a group with no row for some mutant: nothing to reuse there
+    # A group with no row for some mutant has nothing to reuse; an approved list may name no mutant at all.
+    if run.state.get("chosen") != [] and (run.full or len(accepted) < len(table)):
         return FinalPlan(group, accepted, {r["id"] for r in accepted},
-                         Launch(group, targets_of(tests), store_of(run, group.key), cache=True))
+                         Launch(group, session_targets(run, tests), store_of(run, group.key), cache=True))
     digests = test_digests(run.project, in_group, run.state.get("deps", {}))
     stale = stale_cells({r["id"]: r for r in accepted}, digests, covering_now)
     if not stale:
@@ -225,10 +241,14 @@ def _covering_now(run: Run, rows: list[dict], tests: list[dict]) -> dict[str, se
     return covering
 
 
-def mutation_counts(mutants: list[dict]) -> dict:
-    count = {c: sum(1 for m in mutants if m["class"] == c) for c in ("killed", "survived", "pardoned")}
+def mutation_counts(mutants: list[dict], permitted: frozenset[str] = frozenset()) -> dict:
+    """The final table's counts. A survivor closed `permitted_by_spec` (its gremlin id in `permitted`)
+    is counted apart, as neither killed nor survived, and stays in the score's denominator (D24)."""
+    count = {c: sum(1 for m in mutants if m["class"] == c) for c in ("killed", "pardoned")}
+    count["survived"] = sum(1 for m in mutants if m["class"] == "survived" and m["id"] not in permitted)
+    count["permitted_by_spec"] = sum(1 for m in mutants if m["class"] == "survived" and m["id"] in permitted)
     unresolved = sum(1 for m in mutants if m["class"] in ("timeout", "invalid"))
-    scored = count["killed"] + count["survived"]
+    scored = count["killed"] + count["survived"] + count["permitted_by_spec"]
     return {**count, "unresolved": unresolved, "score": round(count["killed"] / scored, 4) if scored else 0.0}
 
 
@@ -269,6 +289,59 @@ def unmeasured_tests(reached: dict[str, dict | None]) -> list[str]:
     return sorted((t for t, lines in reached.items() if lines is None), key=id_order)
 
 
+def claims_of(run: Run, reached: dict, during: dict) -> dict:
+    """The tests shown to run no line of any symbol their entry claims, and every other claim coverage does
+    not show (D27). `reached`: each test's lines; `during`: those that ran while it ran."""
+    not_run, unproven = [], []
+    for test in run.tests():
+        claims = [(s["symbol"], _claim(run, test, s, reached[test["id"]], during[test["id"]]))
+                  for s in test.get("stubs", [])]
+        if claims and all(why == NOT_RUN for _, why in claims):
+            not_run.append(test["id"])
+        else:
+            unproven += [{"test": test["id"], "stub": symbol, "why": why}
+                         for symbol, why in claims or [(None, "its entry names no symbol")] if why]
+    return {"claims_not_run": not_run, "claims_unproven": unproven}
+
+
+def _claim(run: Run, test: dict, stub: dict, lines: dict | None, during: dict | None) -> str | None:
+    """None when the claimed symbol's body ran while the test ran, NOT_RUN when it did not run at all,
+    else why coverage cannot tell."""
+    if lines is None:
+        return "the test has no current measurement"
+    path = stub["path"]
+    node = _claimed_node(_tree(run.project, path), path, stub["symbol"])
+    body, starts = _body_lines(node), statement_starts(run.project, path)
+    if body & statements_of(starts, during.get(path, ())):
+        return None
+    if body & statements_of(starts, lines.get(path, ())):
+        return "it ran only while a file was loaded or in a child process"
+    if not test.get("in_process", True) or any(
+            STARTS_PROCESS.search((run.project / file).read_text(encoding="utf-8", errors="replace"))
+            for file in run.state["deps"][test["id"]]):
+        return "it may have run in a process that coverage does not measure"
+    if path in lines and (isinstance(node, ast.ClassDef) or node.decorator_list or not body):
+        return "a class, a decorated function or a body with no statement"
+    return NOT_RUN
+
+
+def _body_lines(node: ast.AST) -> set[int]:
+    """The first lines of the statements in a function's body, or in a class's methods' bodies."""
+    functions = [n for n in ([node] if isinstance(node, FUNCTION_NODES) else node.body) if isinstance(n, FUNCTION_NODES)]
+    return {s.lineno for f in functions for top in _without_docstring(f.body) for s in ast.walk(top)
+            if isinstance(s, ast.stmt)}
+
+
+def permitted_closures(improvement: dict, final: list[dict]) -> list[dict]:
+    """The items closed `permitted_by_spec` (D24), in item order: the mutant's final row, what it
+    changes, the spec clause that leaves it free and the human's adjudication approving it. The
+    mutation counts hold them as `permitted_by_spec`, never as killed (mutation_counts)."""
+    rows = {m["id"]: m for m in final}
+    return [{"item": i, "mutant": {k: rows[i.partition("@")[0]][k] for k in MUTANT_KEYS}, **r["permitted"],
+             "reason": r["reason"]}
+            for i, r in improvement.items() if r["verdict"] == "permitted_by_spec"]
+
+
 def report_of(run: Run, final: list[dict], regressed: list[str]) -> dict:
     """report.json (§3): only items whose gremlin is in the final table are reported as settled."""
     present = {m["id"] for m in final}
@@ -276,15 +349,24 @@ def report_of(run: Run, final: list[dict], regressed: list[str]) -> dict:
     defects = read_json(run.folder / DEFECTS)["defects"] if (run.folder / DEFECTS).is_file() else []
     unresolved = [{"item": m["id"], "why": m["class"]} for m in final if m["class"] in ("timeout", "invalid")]
     closed = [{"item": i, "verdict": r["verdict"], "reason": r.get("reason", "")}
-              for i, r in improvement.items() if r["verdict"] in ("equivalent", "unspecified")]
+              for i, r in improvement.items() if r["verdict"] in NO_TEST]
+    reached = reached_lines(run, run.state["code_sha256"])
+    outdated = [r["test"] for r in run.state.get("improvement", {}).values()
+                if r.get("coverage") == run.state["coverage"]["checkpoint"]]  # improved since that coverage
     return {
         "baseline": read_json(run.folder / "runs" / f"checkpoint-{run.state['baseline_checkpoint']}.json"),
         "final_checkpoint": read_json(run.folder / "runs" / f"checkpoint-{run.state['checkpoint']}.json"),
         "defects": defects, "test_fixes": sorted(run.state.get("fixes", {})),
-        "mutation": mutation_counts(final), "comparison": compare(run, final),
-        "unmutated_lines": unmutated_lines(run, final),
-        "unmeasured_tests": unmeasured_tests(reached_lines(run, run.state["code_sha256"])),
+        "mutation": mutation_counts(final, frozenset(i.partition("@")[0] for i, r in improvement.items()
+                                                     if r["verdict"] == "permitted_by_spec")),
+        "comparison": compare(run, final),
+        "chosen_mutants": chosen_report(run, tests_without_kills(run, final)),
+        "unmutated_lines": unmutated_lines(run, final) if run.state.get("chosen") is None else [],
+        "unmeasured_tests": unmeasured_tests(reached),
+        **claims_of(run, reached | dict.fromkeys(outdated),
+                    reached_lines(run, run.state["code_sha256"], test_time=True)),
         "improvement_scope": improvement_scope(run),
+        "left_out": run.state.get("left_out", []),  # built-pieces mode: tests of unbuilt stubs (§3.6.3 item 1)
         "out_of_scope_survivors": out_of_scope_survivors(run, final),
         "tests_without_kills": tests_without_kills(run, final),
         "improvements": [{"item": i, "verdict": r["verdict"], "test": r["test"],
@@ -292,7 +374,9 @@ def report_of(run: Run, final: list[dict], regressed: list[str]) -> dict:
                          for i, r in improvement.items() if r.get("verdict_after") == "accepted"],
         "closed": closed,
         "closed_unspecified": [c for c in closed if c["verdict"] == "unspecified"],
+        "closed_permitted_by_spec": permitted_closures(improvement, final),
         "spec_amendments": run.state.get("spec_amendments", []),
+        "adjudications": run.state.get("adjudications", []),
         "unresolved": unresolved + [{"item": g, "why": "regressed"} for g in regressed
                                     if g not in {u["item"] for u in unresolved}],
         "runs": runs_summary(run.folder),
@@ -332,7 +416,8 @@ def summary(report: dict) -> str:
     counts, results = report["mutation"], report["comparison"]["results"]
     lines = [f"Baseline: {sum(1 for t in base.values() if t['verdict'] == 'green')} of {len(base)} tests green.",
              f"Defects for the builder: {[d['test'] for d in report['defects']]}; test fixes: {report['test_fixes']}.",
-             f"Mutants: {counts['killed']} killed, {counts['survived']} survived, {counts['unresolved']} unresolved, "
+             f"Mutants: {counts['killed']} killed, {counts['survived']} survived, "
+             f"{counts['permitted_by_spec']} permitted by the spec, {counts['unresolved']} unresolved, "
              f"{counts['pardoned']} pardoned; score {counts['score']}.",
              "Comparison: " + ", ".join(f"{r}: {sum(1 for x in results if x['result'] == r)}"
                                        for r in ("MET", "MISSED", "INCONCLUSIVE", "NOT_GENERATED"))
@@ -342,17 +427,24 @@ def summary(report: dict) -> str:
              f"{report['out_of_scope_survivors']}.",
              f"Closed as unspecified: {len(report['closed_unspecified'])} "
              f"(spec gaps for the human to settle): {[c['item'] for c in report['closed_unspecified']]}.",
-             f"Spec amendments: {len(report['spec_amendments'])}."]
+             f"Closed as permitted by the spec: {len(report['closed_permitted_by_spec'])} (adjudicated by "
+             f"the human, counted apart from killed and survived): {[c['item'] for c in report['closed_permitted_by_spec']]}.",
+             f"Spec amendments: {len(report['spec_amendments'])}; adjudications: {len(report['adjudications'])}."]
+    lines += [f"Tests that never ran the code they claim to test: {report['claims_not_run'] or 'none'}."]
+    lines += [f"Claim not shown: {c['test']} {c['stub']}: {c['why']}." for c in report["claims_unproven"]]
     lines += [f"Closed {c['item']} ({c['verdict']}): {c['reason']}" for c in report["closed"]]
     lines += [f"Unresolved {u['item']}: {u['why']}" for u in report["unresolved"]]
     lines += [f"Unmutated {u['file']}:{u['line']}: {u['source']}" for u in report["unmutated_lines"]]
-    return "\n".join(lines)
+    return "\n".join(chosen_summary(report) + lines)
 
 
 def finish(run: Run) -> str:
     per_group = {key: read_json(run.folder / "gremlins" / f"classes-final-{key}.json")["rows"]
                  for key in run.state["final_done"]}
     final = merge_groups(per_group)
+    if missed := uncaught(run, final):
+        fail(run, "the run cannot finish: every approved mutant must be caught by a test the list expects:\n"
+             + "\n".join(missed))
     accepted = {m["id"]: m for m in read_json(run.folder / "mutants.json")["mutants"]}
     write_json(run.folder / "mutants-final.json", {"code_sha256": run.state["code_sha256"], "mutants": final})
     report = report_of(run, final, regressions(run, accepted, final))

@@ -35,7 +35,10 @@ that is not recorded is a finding to report, never something you produce.
    - `audit-triage`: `equivalent` only when no caller can observe the change (try to name an input
      that tells them apart; if you find one, that is critical); `unspecified` only when the spec
      truly leaves the changed behaviour free, and an `unspecified` whose `behaviour` does not
-     name the undefined behaviour concretely is major; `weak_assertion` names a covering test that
+     name the undefined behaviour concretely is major; a `permitted_by_spec` whose `clause` does
+     not leave this very `change` free, whose `change` is not what the mutant does, or whose
+     `approval` file does not record the human's ruling that this mutant is permitted is critical;
+     `weak_assertion` names a covering test that
      exercises the behaviour; `missing_behaviour` names a behaviour the spec states. A
      `missing_behaviour` or `weak_assertion` for a behaviour the spec does not state is critical:
      a test would pin an invented requirement. After a spec amendment (state `spec_amendments`),

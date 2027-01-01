@@ -1,0 +1,124 @@
+{
+  "run_id": "r1",
+  "project": "C:/captures/bt_exec/test_execute_done0/p",
+  "python": "C:\\project\\.venv\\Scripts\\python.exe",
+  "contract_source": "C:/captures/bt_exec/test_execute_done0/p/.testing_forces/p1/test_contract.json",
+  "contract_sha256": "650a7c207494de28fd18c8040138fbc8fd7891bb4eba455aab46f7152731a615",
+  "improvement_scope": "risk",
+  "checkpoint_run": false,
+  "built_pieces": false,
+  "left_out": [],
+  "memory_per_worker": 209715200,
+  "testpaths": [
+    "tests"
+  ],
+  "phase": "DONE",
+  "item": null,
+  "round": 0,
+  "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+  "cache_cleared": true,
+  "session": 1,
+  "checkpoint": 2,
+  "green": {
+    "T1": "0d76c44a62e50c4ec2bc894b391158181c6bc3aab08ec8f34ea2f631038fb9b6",
+    "T2": "233595154a91ee44bacfbb21a96dba1614d91588aecefe2a53ace8b72cd8e96b"
+  },
+  "deps": {
+    "T1": [
+      "src/calc/core.py",
+      "tests/test_adult.py"
+    ],
+    "T2": [
+      "src/calc/core.py",
+      "tests/factories.py",
+      "tests/test_total.py"
+    ]
+  },
+  "failures": {},
+  "fixes": {},
+  "builder_returns": {},
+  "checkpoint_order": {
+    "plugin": "randomly",
+    "seed": 1695185952
+  },
+  "plain_seconds": {
+    "T1": 8.828,
+    "T2": 8.765
+  },
+  "suite_batches": {
+    "batches": 2,
+    "cpus": 16,
+    "busy_cpus": 16.0,
+    "free_memory": 19169165312,
+    "memory_per_worker": 209715200,
+    "parallel_safe": 2,
+    "serial": 0
+  },
+  "baseline_checkpoint": 1,
+  "coverage": {
+    "checkpoint": 1,
+    "code_sha256": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+    "sha256": "bd51d9d75f0ee04fe9ec05c55f04e4d289987a72a8cd18a456c30f3605ec7571"
+  },
+  "mutation_code": "8c6a87c9937deef9326c687ce1ce78dda9321fddfc9fa8768f6085fbfa655184",
+  "mutation": null,
+  "test_order": {
+    "plugin": "randomly",
+    "seed": 2355791817
+  },
+  "project_group": "safe-in",
+  "mirrors": false,
+  "purge_pending": false,
+  "comparison": {
+    "bound": {
+      "T1#0": {
+        "gremlins": [
+          "core_0c6d_g005"
+        ],
+        "bound_by": "script"
+      },
+      "T2#0": {
+        "gremlins": [
+          "core_0c6d_g007"
+        ],
+        "bound_by": "script"
+      }
+    },
+    "pending": [],
+    "candidates": {
+      "T1#0": [
+        "core_0c6d_g005"
+      ],
+      "T2#0": [
+        "core_0c6d_g007"
+      ]
+    }
+  },
+  "improvement_items": [
+    "core_0c6d_g001",
+    "core_0c6d_g003",
+    "core_0c6d_g004"
+  ],
+  "step": null,
+  "improvement": {
+    "core_0c6d_g001": {
+      "triage": "triage/core_0c6d_g001/r1.json",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    },
+    "core_0c6d_g003": {
+      "triage": "triage/core_0c6d_g003/r1.json",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    },
+    "core_0c6d_g004": {
+      "triage": "triage/core_0c6d_g004/r1.json",
+      "verdict": "equivalent",
+      "reason": "the spec states the age-18 boundary"
+    }
+  },
+  "round_base": 1,
+  "final_done": [
+    "safe-in"
+  ]
+}

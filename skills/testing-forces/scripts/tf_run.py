@@ -15,16 +15,18 @@ OUTPUTS: CLI subcommands (see `main`); exit 0 on success, including an `advance`
     the round to its next writer or auditor; 1 on a refusal: an invalid or stale file, a failed
     check or gate, or a cap that blocks the run (reasons on stdout); 2 on misuse.
 INVARIANTS: An item is merged only when the audit of its latest round names that round's file by
-    digest and has no critical or major finding; no author-auditor item runs past ROUND_CAP rounds.
+    digest and has no critical or major finding; no author-auditor item runs past ROUND_CAP rounds
+    unless a standing rule continued that cap, which state `standing_rules` records.
 EXCLUDES: Judging the content of an evaluation, contract, behaviour, forces determination, design
     or test (the agents do); writing test or stub code (code-commander does); running tests against
     production code, running mutants, incremental or parallel execution (a separate skill's second
     pass: FORCES only records what that pass will need); any network or LLM call; the shared loop
-    primitives and status (tf_loop.py); the TESTS phase (tf_tests_phase.py); rendering
+    primitives and status (tf_loop.py); continuing a cap (tf_standing_rule.py); the TESTS phase
+    (tf_tests_phase.py); rendering
     cc_contract.md (tf_cc_contract.py); the format checks (tf_formats.py); the stub and red checks
     (tf_code_checks.py).
-DEPENDS_ON: tf_loop.py, tf_tests_phase.py, tf_cc_contract.py, tf_formats.py, tf_code_checks.py, tf_evidence.py,
-    all in this script's folder.
+DEPENDS_ON: tf_loop.py, tf_standing_rule.py, tf_tests_phase.py, tf_cc_contract.py,
+    tf_formats.py, tf_code_checks.py, tf_evidence.py, all in this script's folder.
 SOURCE_OF_TRUTH: the skill's SKILL.md and references/schema.md.
 """
 
@@ -72,10 +74,12 @@ from tf_loop import (  # noqa: E402
     fail,
     next_action,
     read_json,
+    restart_rounds,
     sha256_file,
     validate_work,
     writer_lines,
 )
+from tf_standing_rule import COMMAND, add_parser, apply_standing_rule  # noqa: E402
 from tf_tests_phase import (  # noqa: E402
     CHECK_CAP,  # noqa: F401  (re-exported: the tests read the caps through tf_run)
     _advance_tests,
@@ -297,7 +301,7 @@ def cmd_init(args: argparse.Namespace) -> str:
     folder = project / ROOT / args.run_id
     if folder.exists():
         raise GateError(f"run folder {folder} already exists")
-    python = args.python or _default_python(project)
+    python = interpreter_path(args.python) if args.python else _default_python(project)
     _require_pytest(python)
     folder.mkdir(parents=True)
     rel_spec = spec.relative_to(project).as_posix() if spec.is_relative_to(project) else spec.as_posix()
@@ -314,10 +318,21 @@ def _require_pytest(python: str) -> None:
     try:
         done = subprocess.run([python, "-c", "import pytest"], capture_output=True, timeout=60,
                               stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        raise GateError(f"the interpreter {python} was not found, so it has no pytest; pass --python") from None
     except (OSError, subprocess.TimeoutExpired):
         done = None
     if done is None or done.returncode != 0:
         raise GateError(f"the interpreter {python} has no pytest; pass --python")
+
+
+def interpreter_path(given: str) -> str:
+    """`--python` as recorded by every pass's init: a relative path resolved against the working
+    directory it was typed in, since later commands run in other folders (a group's mirror); an
+    absolute path or a bare name (`python`, left to PATH) as given."""
+    if Path(given).is_absolute() or Path(given).name == given:
+        return given
+    return os.path.abspath(given)  # abspath, not resolve: a venv's python may be a link
 
 
 def _default_python(project: Path) -> str:
@@ -377,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     red.add_argument("test")
     stubs = sub.add_parser("stub-check")
     stubs.add_argument("--test")
+    add_parser(sub)
     blocked = sub.add_parser("block")
     blocked.add_argument("reason")
     args = parser.parse_args(argv)
@@ -398,10 +414,11 @@ def _dispatch(args: argparse.Namespace) -> str:
     if args.command == "status":
         s = run.state
         return f"Phase {s['phase']}, item {s.get('item')}, round {s.get('round')}.\n{next_action(run)}"
-    if args.command == "advance":
-        return advance(run)
-    if args.command == "check":
-        return cmd_check(run, args.kind, args.path)
+    moves = {"advance": lambda: advance(run),
+             "check": lambda: cmd_check(run, args.kind, args.path),
+             COMMAND: lambda: apply_standing_rule(run, args, restart_rounds)}
+    if args.command in moves:
+        return moves[args.command]()
     if args.command == "red-check":
         errors = red_check_once(run, args.test)
         record = red_record_path(run, args.test)

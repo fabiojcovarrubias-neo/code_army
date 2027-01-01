@@ -1,7 +1,8 @@
 """The IMPROVEMENT phase: one surviving or missed mutant at a time, turned into a test that kills it.
 
 INTENT: Improve the suite only on audited judgement and measured proof: each item is triaged by an
-    audited evaluator, a test is designed by an audited author, written by code-commander, and
+    audited evaluator, a test is designed by an audited author, written by deploy-testing-forces'
+    repair-one-test step, and
     accepted only when it is green, the production code is unchanged, and a fresh Gremlins rerun
     shows that very test killing that very mutant.
     A `<gremlin>@T<k>` item may close by a new test that kills the gremlin; T<k>'s own stated kill
@@ -22,9 +23,12 @@ INPUTS: A run (ptm_run.Run) in phase IMPROVEMENT (in FINAL for its guard `back_t
 OUTPUTS: Next-action text; GateError on a refusal or a cap; `contract.json` and `mutants.json`
     updates through the run; state `improvement` (per item: its design, test, proof, verdict).
 INVARIANTS: An item closes only on an audited triage: as `equivalent` or `unspecified` under the
-    scope `risk`, as `equivalent` only under `all`, where an `unspecified` item is an open spec gap
+    scope `risk`, as `equivalent` only under `all`, and as `permitted_by_spec` under both only when
+    its clause is in the spec and its approval is an adjudication the run recorded (D24; it keeps
+    its change, clause and approval in its record and is never counted killed); under `all` an `unspecified` item is an open spec gap
     that never lets the run reach FINAL: the pass collects every gap, then the run waits at
-    WAITING_SPEC, and only a changed spec digest reopens the gap items (ptm_spec_gaps). A test is
+    WAITING_SPEC, and only a changed spec digest or the human's adjudication file reopens the gap
+    items (ptm_spec_gaps), a changed spec also every permitted closure whose clause it dropped. A test is
     accepted only after `prove` passes and its audited check matches. `prove` requires the item's
     gremlin to be fresh in the proving session and `killed` with this test failing in `call`; a
     strengthened test keeps no fewer assertions and still kills every gremlin it killed before.
@@ -33,13 +37,16 @@ INVARIANTS: An item closes only on an audited triage: as `equivalent` or `unspec
     covering set it knows whole, so a merged row equals the row a full session would give.
 EXCLUDES: Sessions, purges and classification (ptm_gremlins.py, ptm_mutation.py); rounds, caps,
     audits (ptm_loop.py); formats (ptm_formats.py); rendering cc_contract.md (ptm_cc_contract.py).
-DEPENDS_ON: ptm_baseline.py, ptm_checkpoint.py, ptm_cc_contract.py, ptm_diagnosis.py, ptm_formats.py,
+DEPENDS_ON: ptm_baseline.py, ptm_checkpoint.py, ptm_cc_contract.py, ptm_copies.py, ptm_diagnosis.py, ptm_formats.py,
     ptm_gremlins.py, ptm_loop.py, ptm_mutation.py, ptm_spec_gaps.py; tf_formats.py, tf_loop.py,
     tf_run.py of the testing-forces skill.
-SOURCE_OF_TRUTH: design §2.6; §2 caps; ruling 5 (code-commander writes test code), ruling 7;
+SOURCE_OF_TRUTH: design §2.6; §2 caps; ruling 5 (test code is written outside this skill: by
+    deploy-testing-forces' repair-one-test step, CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 6), ruling 7;
+    §3.6.3 item 3 (a test's fix rounds are counted, never capped);
     SPEC-parallel-by-default rev 2 "Targeted Gremlins session" (its fallback: pytest-gremlins 1.15.1
     cannot select single gremlins), user stories 18-22, owner decisions 1 and 2; references/schema.md
-    D20 (spec gaps under the scope `all`: the human's ruling of 2026-12-14).
+    D20 (spec gaps under the scope `all`: the human's ruling of 2026-12-14) and D24 (the
+    `permitted_by_spec` verdict: the human's ruling R6 of 2026-12-16).
 """
 
 from __future__ import annotations
@@ -48,17 +55,18 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING
 
-from ptm_baseline import EnvironmentFailure, per_test_runs
-from ptm_checkpoint import stale_tests
+from ptm_baseline import EnvironmentFailure
 from ptm_cc_contract import cc_command, render_cc_contract
+from ptm_checkpoint import stale_tests
 from ptm_concurrent import gremlin_id_at
+from ptm_continue import block_undecided
+from ptm_copies import per_test_runs
 from ptm_depmap import test_digests
 from ptm_diagnosis import assertion_count, judge_check, record_green, start_diagnosis
 from ptm_evidence import green_digests, green_once, reusable, why_run
 from ptm_formats import check_design, check_triage
 from ptm_gremlins import Group, forget_gremlins, group_key, groups_of, merge_groups
 from ptm_loop import (
-    CHECK_CAP,
     ROUND_CAP,
     fail,
     next_action,
@@ -78,15 +86,16 @@ from ptm_mutation import (
     targeted_session,
     workers_for,
 )
-from ptm_spec_gaps import is_open_gap, open_spec_gaps, wait_for_spec
+from ptm_spec_gaps import is_open_gap, open_spec_gaps, permitted_errors, wait_for_spec
 from tf_evidence import evidence_path, log_run
-from tf_loop import GateError, block, read_json, sha256_file
+from tf_loop import GateError, read_json, sha256_file
 from tf_run import write_json
 
 if TYPE_CHECKING:
     from ptm_run import Run
 
-NO_TEST = ("equivalent", "unspecified")  # the triage verdicts that never get a test
+NO_TEST = ("equivalent", "unspecified", "permitted_by_spec")  # the triage verdicts that never get a test
+PERMIT_RECORD = ("behaviour", "change", "clause", "approval")  # kept for report.json (D24)
 KILLED_BEFORE = "killed_before_its_turn"  # rechecked against the current table every pass
 
 
@@ -189,7 +198,7 @@ def _valid_work(run: Run, work, errors: list[str]) -> None:
 
 def _advance_triage(run: Run, work, audit) -> str:
     doc = read_json(work)
-    _valid_work(run, work, check_triage(doc, run.state["item"], run.state["round"]))
+    _valid_work(run, work, check_triage(doc, run.state["item"], run.state["round"]) + permitted_errors(run, doc))
     if valid_audit(run, audit, work, targets=None)["verdict"] == "ISSUES":
         return next_round(run, ROUND_CAP, "the audit found critical or major issues")
     record = _record(run)
@@ -206,9 +215,12 @@ def _advance_triage(run: Run, work, audit) -> str:
 
 
 def _settle_without_test(run: Run, doc: dict) -> str:
-    """An audited `equivalent` or `unspecified` triage: the item needs no test. Under the scope
-    `all` an `unspecified` item stays an open spec gap (never settled); the pass moves on."""
+    """An audited `equivalent`, `unspecified` or `permitted_by_spec` triage: the item needs no test.
+    Under the scope `all` an `unspecified` item stays an open spec gap (never settled); the pass
+    moves on. A `permitted_by_spec` item keeps what it changes, the clause and the approval (D24)."""
     _record(run)["reason"] = doc["reason"]
+    if doc["verdict"] == "permitted_by_spec":
+        _record(run)["permitted"] = {key: doc[key] for key in PERMIT_RECORD}
     item, run.state["item"] = run.state["item"], None
     if is_open_gap(run, doc["verdict"]):
         return f"{item} is a spec gap (unspecified): it stays open, and the run stops for the spec when " \
@@ -223,7 +235,8 @@ def back_to_spec_gaps(run: Run) -> str:
 
 
 def _new_test_id(run: Run) -> str:
-    return f"T{max(int(t['id'][1:]) for t in run.tests()) + 1}"
+    """After every id the run holds, a left-out test's included, so no id is ever reused."""
+    return f"T{max(int(t['id'][1:]) for t in run.all_tests()) + 1}"
 
 
 def _advance_design(run: Run, work, audit) -> str:
@@ -263,7 +276,7 @@ def proving_test(run: Run, item: str) -> dict:
 def improve_check(run: Run, item: str) -> list[str]:
     """The exit gate of IMPROVE-<item>: the test green on the real code (its repeats only), the
     production code unchanged, and a strengthened test keeping its assertions. Cheap by design:
-    the one Gremlins proof is `advance`'s (`prove`), never code-commander's."""
+    the one Gremlins proof is `advance`'s (`prove`), never the test writer's."""
     test = proving_test(run, item)
     before = run.state["improvement"][item].get("assertions", 0)
     return green_once(run, test, assertion_count(run, test), before)
@@ -384,9 +397,9 @@ def _known_whole(targets: list[str], proving: str, before: dict[str, list[str] |
 def _advance_write(run: Run) -> str:
     item = run.state["item"]
     errors = prove(run, item)
-    if errors:
-        fail(run, f"prove {item} fails; phase IMPROVE-{item} is not done:\n" + "\n".join(errors)
-             + f"\n{cc_command(run, f'IMPROVE-{item}')}")
+    if errors:  # a failed test-fix round, Code Commander's to count, never a refusal toward FAILURE_CAP (§4.3)
+        raise GateError(f"prove {item} fails; phase IMPROVE-{item} is not done:\n" + "\n".join(errors)
+                        + f"\n{cc_command(run, f'IMPROVE-{item}')}")
     run.state["step"] = "check"
     run.save()
     return f"{item} is proven killed by its test. Next:\n{next_action(run)}"
@@ -400,17 +413,17 @@ def _advance_check(run: Run, work, audit) -> str:
     test = proving_test(run, run.state["item"])
     test_findings, check_findings = judge_check(run, work, audit, test)
     if test_findings:
-        if record["fix_rounds"] >= CHECK_CAP:
-            block(run, f"{run.state['item']}'s test still does not match its design after {CHECK_CAP} rounds")
-            raise GateError(next_action(run))
         record["fix_rounds"] += 1
         record["findings"] = [{k: f[k] for k in ("severity", "issue", "evidence")} for f in test_findings]
-        run.state.update(step="write", round=run.state["round"] + 1)
+        record.pop("reply", None)  # a round-8 reply directs round 8 only
+        run.state["round"] += 1
+        run.state.update(step="write", round_base=run.state["round"])  # a check dispute counts from here
         run.save()
         render_cc_contract(run)
         return f"The test does not match its design; see phase IMPROVE-{run.state['item']}. Next:\n{next_action(run)}"
     if check_findings:
-        return next_round(run, CHECK_CAP, "the auditor rejected the check")
+        return next_round(run, ROUND_CAP, "the auditor rejected the check",
+                          on_cap=partial(block_undecided, run, test["id"]))
     return accept(run, test)
 
 
@@ -429,7 +442,8 @@ def accept(run: Run, test: dict) -> str:
     rows = read_json(run.folder / "gremlins" / proof.get("classes",
                      f"classes-{proof['group']}-session-{proof['session']}.json"))["rows"]
     _merge_rows(run, proof["group"], rows)
-    record["verdict_after"] = "accepted"
+    record.update(verdict_after="accepted", coverage=run.state["coverage"]["checkpoint"])  # D27: older than the test
+    run.state["improved_tests"] = [*run.state.get("improved_tests", []), test["id"]]  # kept when the code changes
     record_green(run, test["id"])
     run.state["step"] = "select"  # accepted: a retry reruns only the selection below
     run.save()

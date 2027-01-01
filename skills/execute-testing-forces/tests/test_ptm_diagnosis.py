@@ -87,21 +87,20 @@ def test_a_code_defect_goes_to_the_builder_and_resume_proves_the_fix(tmp_path, m
     assert ptm_state(project)["phase"] == "MUTATION"
 
 
-def test_the_same_test_returned_to_the_builder_past_the_cap_blocks(tmp_path, monkeypatch):
-    from ptm_loop import BUILDER_CAP
-
+def test_the_same_test_returned_to_the_builder_past_its_eighth_round_goes_back_to_the_builder(tmp_path, monkeypatch):
+    """CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 3: no builder-return limit ends a test's 8-round cycle."""
     project = red_run(tmp_path, monkeypatch, {"src/calc/core.py": CORE.replace(">= 18", "> 18"),
                                               "tests/test_adult.py": FIXED.replace("is_adult(30)", "is_adult(18)")})
-    for attempt in range(BUILDER_CAP):
+    for attempt in range(9):
         assert ptm_state(project)["round"] == attempt + 1  # a new pass never reuses earlier round files
         diagnose(project, diagnosis("CODE_DEFECT", round_no=ptm_state(project)["round"]))
         assert ptm_state(project)["phase"] == "WAITING_BUILDER"
         assert ptm_cli("resume")[0] == 0
         baseline(project)
-    code, _ = diagnose(project, diagnosis("CODE_DEFECT", round_no=ptm_state(project)["round"]))
+    code, out = diagnose(project, diagnosis("CODE_DEFECT", round_no=ptm_state(project)["round"]))
     state = ptm_state(project)
-    assert code == 1 and state["phase"] == "BLOCKED" and "T1 came back from the builder" in state["blocked"]
-    assert state["builder_returns"] == {"T1": BUILDER_CAP}  # the builder is not asked a fourth time
+    assert code == 0 and state["phase"] == "WAITING_BUILDER", out  # the builder is asked a tenth time
+    assert state["builder_returns"] == {"T1": 9}
 
 
 def test_a_test_defect_is_fixed_by_code_commander_through_an_audited_phase(tmp_path, monkeypatch):
@@ -159,19 +158,19 @@ def test_an_audit_with_issues_starts_round_two_and_an_invalid_diagnosis_is_refus
     assert ptm_state(project)["failures"] == {"T1": 1}
 
 
-def test_a_mismatching_check_sends_the_test_back_until_the_check_cap_blocks(tmp_path, monkeypatch):
-    from ptm_loop import CHECK_CAP
-
+def test_a_mismatching_check_sends_the_test_back_past_its_eighth_fix_round(tmp_path, monkeypatch):
+    """CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 3: no test-fix limit ends a test's 8-round cycle, so a check
+    that keeps mismatching sends the test back to a new fix round each time, past two cycles' worth."""
     project = red_run(tmp_path, monkeypatch)
     diagnose(project, diagnosis())
     (project / "tests" / "test_adult.py").write_text(FIXED, encoding="utf-8")
-    for round_no in range(1, CHECK_CAP + 1):
+    for round_no in range(1, 11):
         assert ptm_cli("advance")[0] == 0  # green-check passes: on to the check
         code, out = check(project, round_no, "MISMATCH", findings=[MAJOR])
-        if round_no < CHECK_CAP:
-            assert code == 0 and ptm_state(project)["step"] == "fix" and ptm_state(project)["round"] == round_no + 1
-            assert "asserts a child is an adult" in (run_folder(project) / "cc_contract.md").read_text(encoding="utf-8")
-    assert code == 1 and ptm_state(project)["phase"] == "BLOCKED"
+        assert code == 0 and ptm_state(project)["step"] == "fix" and ptm_state(project)["round"] == round_no + 1, out
+        assert "asserts a child is an adult" in (run_folder(project) / "cc_contract.md").read_text(encoding="utf-8")
+    state = ptm_state(project)
+    assert state["phase"] == "DIAGNOSIS" and state["fixes"]["T1"]["rounds"] == 11
 
 
 def test_every_non_green_test_is_diagnosed_before_the_builder_gets_the_defects(tmp_path, monkeypatch):
@@ -207,11 +206,10 @@ def test_a_test_defect_without_a_string_fix_is_a_format_error_not_a_crash():
         assert any(e.startswith("fix") or e.startswith("diagnosis.fix") for e in errors)
 
 
-def test_a_test_that_keeps_coming_back_as_a_test_defect_blocks_at_the_check_cap(tmp_path, monkeypatch):
-    """Green alone but red in the suite: each pass's fix passes green-check, so only a per-test
-    CHECK_CAP over every pass ends the BASELINE-DIAGNOSIS loop."""
-    from ptm_loop import CHECK_CAP
-
+def test_a_test_that_keeps_coming_back_as_a_test_defect_gets_a_fix_round_each_pass(tmp_path, monkeypatch):
+    """Green alone but red in the suite: each pass's fix passes green-check, and each pass's diagnosis opens one
+    more fix round, counted over every pass (`fixes[T].rounds`), with no limit that ends the test's 8-round
+    cycle (CODE_COMMANDER_CONTRACT_V3.2 §3.6.3 item 3): the cycle's round 8 is the Architect's, not a block."""
     # Red only under the suite's coverage: the suite's order is pinned to a seed from the contract digest
     # (ISSUES R3), so a fixture that needs test_adult to run first in the suite is red for some contracts
     # and never for others (this one runs test_total first).
@@ -219,7 +217,7 @@ def test_a_test_that_keeps_coming_back_as_a_test_defect_blocks_at_the_check_cap(
         "import os\nfrom calc.core import total\n\n\ndef test_total():\n"
         "    assert total(2, 3) == (6 if os.environ.get('PTM_SUITE_NODES') else 5)\n")}
     project = red_run(tmp_path, monkeypatch, order)
-    for _ in range(CHECK_CAP):
+    for _ in range(9):
         state = ptm_state(project)
         assert state["phase"] == "DIAGNOSIS" and state["item"] == "T2"
         doc = diagnosis(test="T2", round_no=state["round"], evidence="depends on test order", fix="isolate it")
@@ -236,5 +234,7 @@ def test_a_test_that_keeps_coming_back_as_a_test_defect_blocks_at_the_check_cap(
     state = ptm_state(project)
     doc = diagnosis(test="T2", round_no=state["round"], evidence="depends on test order", fix="isolate it")
     audit(write(run_folder(project) / "diagnosis" / "T2" / f"r{state['round']}.json", doc), state["round"])
-    code, _ = ptm_cli("advance")
-    assert code == 1 and ptm_state(project)["phase"] == "BLOCKED"
+    code, out = ptm_cli("advance")
+    state = ptm_state(project)
+    assert code == 0 and state["phase"] == "DIAGNOSIS" and state["step"] == "fix", out
+    assert state["fixes"]["T2"]["rounds"] == 10

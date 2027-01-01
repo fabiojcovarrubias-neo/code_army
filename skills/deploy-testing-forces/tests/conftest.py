@@ -3,7 +3,7 @@ writes, and a real target project on disk (a git work tree with the Hypothesis p
 and tests).
 
 The JSON builders return the documents the evaluator and the author write for the split_bill spec
-(`C:/tmp/tf-live-1` `master:spec.md`); each test changes one thing in them.
+(a live run's spec); each test changes one thing in them.
 """
 
 from __future__ import annotations
@@ -312,7 +312,7 @@ def reach_done(folder: Path, evaluation: dict | None = None, write: dict | None 
 
 
 def pre_r4_done(folder: Path, evaluation: dict | None = None, write: dict | None = None) -> None:
-    """A DONE run as a run made before R4 left it (the WC-2 shape, WP-amend probe_target.out):
+    """A DONE run as a run made before R4 left it (an old shape):
     reach DONE, then apply the exact inverse of R4's output, no seam `resources` in the accepted
     evaluation or the contract and no `forces.parallel.determined_by`."""
     reach_done(folder, evaluation, write)

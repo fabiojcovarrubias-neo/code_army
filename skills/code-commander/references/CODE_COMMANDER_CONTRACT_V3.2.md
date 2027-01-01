@@ -2,45 +2,10 @@
 
 **Version:** 3.2  
 **Status:** Canonical; distributed with the `code-commander` skill as `references/CODE_COMMANDER_CONTRACT_V3.2.md`  
-**Date:** 2026-10-08  
-**Host environments:** Claude Code 2.1.293 and Cursor; mechanisms per Appendix A  
-**Production implementation authority:** `master-coder`; in Claude Code, its clone `master-coder-ICAA` (§3.5)  
-**Contract-completion model:** adapted from GitHub Spec Kit `converge`  
-**Behavioral-verification model:** adapted from pstack verification-map and real-artifact verification practices  
-**Failed-proof diagnosis:** project skill `diagnose-failed-proof`, whose procedure is `systematic-debugging` Phases 1–3 (§3.7)  
-**Final completion acceptance:** fresh completion auditor that writes nothing and re-executes the stored proof commands  
-**Cited decisions:** ADR identifiers, Architect rulings and the Cursor factory contract name the decisions behind a clause. They are not distributed with this contract; the clause text here is binding on its own.
-
----
-
-## v3.2 host-binding summary
-
-v3.2 keeps the v3.1 architecture and binds it to the hosts that run it:
-
-- the host mechanism for each control is named in Appendix A;
-- the loop backstops are enforced by hooks, not remembered by the model (§11.6, §11.8);
-- the completion auditor re-executes the recorded proof commands and can execute nothing else (§11.7);
-- each control reuses the upstream mechanism it is adapted from: Spec Kit `converge` for the inventory and convergence (§3.2, §12.3); pstack `create-verification-skill`, `maintain-verification-skill` and its verification ledger for the map, the drift check and evidence (§3.6, §7.3, §11.2); `systematic-debugging` Phases 1–3 for diagnosis (§3.7). Copied upstream text keeps its MIT copyright and permission notice;
-- the proof for a gap is authored before it is implemented (§8, `AUTHORING_PROOF`);
-- a request may name one phase of the contract (§1.1);
-- amended 2026-10-25 by the Architect ("make it work for both types of contracts, this new one and the current setup"): a proof may be authored in the run or pre-written before it, as a test-first plan writes them, and both are registered and frozen the same way (§11.1).
-
-The mandatory operational budgets of §11.8 supersede the v3.1 summary's statement that no universal budget is added. They remain operational stops, not correctness rules.
-
----
-
-## v3.1 adversarial-hardening summary
-
-v3.1 keeps the v3.0 architecture unchanged and adds only controls that close demonstrated failure modes:
-
-- an early semantic-conflict check to prevent contradictory obligations from producing repair oscillation;
-- adaptive partitioning of the final independent audit for large contracts;
-- persisted Expectation Baselines so weakened success criteria remain detectable;
-- explicit read-only enforcement for completion auditors;
-- clarification that Code Commander `COMPLETE` is contract-completion status, not merge/deployment status;
-- respect for any operating budget already configured by the host or repository, without imposing arbitrary universal budgets.
-
-v3.1 deliberately does **not** reintroduce retired external acceptance authority, add universal retry/time limits, or introduce new user-operated process.
+**Date:** 2026-10-08; amended 2026-12-20 (ADR-CCTF-CC-TEST-FLOW), 2026-12-22 (§3.6.3 item 9, same ADR), 2026-12-23 (CC3-43, since retired, same ADR), 2026-12-24 (§12.4, units, same ADR), 2026-12-30 (slice planning removed; §11.1, a slice's scoped start; same ADR; and slicing: §12.4, CC3-44, CC3-45), 2026-12-31 (§3.6.1, §4.5 and CC3-31, mutants only for critical behavior, same ADR) and 2027-01-01 (§3.6.1, no list means no mutants, and tests that never ran their code are reported, and CC3-43 retired, same ADR)  
+**Host environments:** Claude Code 2.1.293 and Cursor; mechanisms per Appendix A; the fail-closed hooks need Claude Code 2.1.295 or later  
+**Owners:** production code §3.5; tests §3.6; diagnosis §3.7; completion audit §11.7. Readings R1–R5 cited below are stated where they apply.  
+**Cited decisions:** ADR identifiers, Architect rulings, repository-policy references and the Cursor factory contract name the decisions behind a clause; `references/decisions/` holds the four ADR-CC records. ADR-CCTF-CC-TEST-FLOW and the Cursor factory contract are not distributed with this contract; the clause text here is binding on its own.
 
 ---
 
@@ -48,117 +13,35 @@ v3.1 deliberately does **not** reintroduce retired external acceptance authority
 
 ## 1.1 What Code Commander is for
 
-Code Commander exists so a user can give one ordinary instruction such as:
+The user gives one instruction, `Implement <contract>` (or `Implement <contract> phase <id>`), and receives a truthful, completed implementation without operating the workflow. Framework commands, loop and verification selection, debugging handoffs and convergence reruns stay internal.
 
-```text
-Implement contracts/FEATURE_X.md
-```
+A request may name one phase. The scope is then that phase's row in the contract's delivery plan, exactly as written: its entry gate, work list and exit gate. Inventory, convergence, coverage and audit cover only that scope; work outside it is reported, never done. `COMPLETE` for a phase means only that its exit gate is met under §12.11; it never closes the phase under any other repository rule.
 
-and receive a truthful completed implementation without having to operate the workflow manually.
+Code Commander keeps the work moving until the scope is complete with current behavioral proof. A genuine semantic, authority, access or environment blocker pauses the run for the Architect's answer; it never ends it. Only the Architect ends a run before `COMPLETE` (§1.3). The user should not need to decide which framework, test or agent acts next, or whether a failure is a coding or a verification problem.
 
-The request may name one phase: `Implement <contract> phase <id>`. The scope is then that phase's row in the contract's delivery plan: its entry gate, its work list and its exit gate, as written. The inventory, convergence, coverage and audit cover only that scope. Work outside it is reported, never done. `COMPLETE` for a phase means its exit gate is met under §12.11; it does not close the phase under any separate repository rule.
-
-From that single request, Code Commander is responsible for keeping the work moving until one of two things is true:
-
-1. the contract is complete and the final implementation has current behavioral proof; or
-2. a genuine semantic, authority, access, or environment blocker requires human input.
-
-The user should not need to decide which framework to invoke, which test to run, whether a failure is a coding problem or a verification problem, or which agent should act next.
-
-Code Commander is therefore a **thin orchestration layer**. It does not replace the specialized systems beneath it.
-
-Its job is to keep four questions separate:
-
-1. **What does the contract still require?**  
-   Answered by Spec Kit-style convergence.
-
-2. **How should production code be changed?**  
-   Answered by `master-coder`.
-
-3. **Does the changed behavior actually work through the real system surface?**  
-   Answered by pstack-style behavioral verification.
-
-4. **Why did a real behavioral proof fail?**  
-   Answered by `diagnose-failed-proof`.
-
-Code Commander decides which of those questions must be answered next.
-
----
+Code Commander is a thin orchestration layer: it decides which owner in §2.8 answers next and does not replace those owners.
 
 ## 1.2 What success means
 
-Code Commander may declare a run complete only when:
-
-- the authoritative contract has no remaining missing, partial, or contradictory implementation gap;
-- every contract-required behavior that needs executable proof is represented in the behavioral-verification map;
-- the final full behavioral-verification pass succeeds against the exact current implementation state;
-- no later production change has invalidated that proof; and
-- no unresolved blocker remains; and
-- a fresh read-only completion auditor independently confirms that the final `COMPLETE` claim is supported by the contract, implementation, convergence state, verification coverage, and current evidence.
-
-In plain language:
-
-> **Everything the contract requires must be present, and the required real behaviors must demonstrably work in the final state.**
-
-A green test process, a completed checklist, a task marked done, or an agent's statement that the work is finished is never enough by itself.
-
----
+`COMPLETE` is declared only when the completion predicate of §12.11 holds. No contract gap remains. Every contract behavior that needs executable proof is covered by a registered test (under the fallback, a map entry). The final whole-suite run passes on the exact current state, and no later production change has made it stale. No blocker is unresolved. A fresh read-only completion auditor accepts the claim. A green test run, a finished checklist or an agent's statement is never enough by itself.
 
 ## 1.3 Prompting experience
 
-The normal interaction is intentionally simple.
+"The Architect" is whoever runs Code Commander; Code Commander never addresses a named person.
 
-The user says:
+Ask the Architect only what the contract, the accepted decisions and the project evidence do not already answer. Every question Code Commander or a testing skill puts to the Architect first passes this **contract screen** (CC3-18). The exception is the three operational questions, which no contract answers: the budget question (§11.8), the round-8 question (§4.3; its exemption is derived, not ruled, because it takes the place of the removed repair-cap question) and the fallback question (§3.6.2). A change to a test's contract entry is always put to the Architect for approval (§4.3).
 
-```text
-Implement <contract>.
-```
+A question is one compact message: the issue in plain language; the recommended action and why; the few materially different alternatives, each with its behavioral consequence; a reply format such as `A`, `B` or `C`; and a stop option. Any other answer resumes the same logical run.
 
-Code Commander then operates automatically.
-
-Routine framework commands, loop selection, debugging handoffs, verification selection, and convergence reruns are internal concerns.
-
-The user should be interrupted only when a material decision cannot be derived from the authoritative contract or project evidence.
-
-When human input is genuinely required, Code Commander asks one compact question containing:
-
-- the issue in plain language;
-- the recommended interpretation or action and why;
-- the few materially different alternatives;
-- the behavioral consequence of each;
-- a simple response format such as `A`, `B`, or `C`.
-
-After the answer, the same logical run resumes.
+**Stopping.** The run ends before `COMPLETE` only when the Architect stops it: a typed message whose whole text is `STOP`, in any letter case, in any run state before `COMPLETE`, or whose whole text is the open question's stop option letter (only the Architect stops a run: ADR-CCTF-CC-TEST-FLOW, 2026-12-20 01:35; the trigger itself is derived, not ruled). The hook records it (§11.1) and the run moves to `STOPPED` (CC3-38). A `STOPPED` run is never resumed; a later `Implement <contract>` starts a new logical run. Every pause message ends with one line, outside its 150 words, naming both ways to stop.
 
 ---
 
 # 2. Authoritative Semantic Model
 
-This section is the compact reference model for the intended architecture.
-
 ## 2.1 Problem
 
-AI coding workflows commonly fail in two different ways:
-
-1. they stop while contract work is still missing or only partially implemented; or
-2. they appear complete because tests, imports, or process exits are green even though the real required behavior is wrong.
-
-A single agent that tries to infer requirements, implement code, interpret proof, diagnose failures, and declare completion is too easy to fool with its own assumptions.
-
-Code Commander solves this by separating **completion**, **implementation**, **behavioral proof**, and **debugging** into different responsibilities and by forcing the workflow to move through explicit loops.
-
-## 2.2 Current design problem
-
-Earlier Code Commander designs accumulated custom logic for interpreting requirement identifiers, deciding whether tests proved requirements, inferring completion, and interpreting verification status.
-
-That approach was vulnerable to structural proxies such as:
-
-- a document reference looking like a requirement;
-- a test file mentioning a requirement without exercising it;
-- a module being imported without its behavior actually being used;
-- a successful process exit being treated as proof of the required behavior.
-
-The new architecture must avoid solving these problems with more heuristic inference inside Code Commander.
+AI coding workflows fail by stopping with contract work missing or partial, or by looking complete because tests, imports or exits are green while the required behavior is wrong. One agent that infers requirements, codes, interprets proof, diagnoses and declares completion is easily fooled by its own assumptions. Code Commander therefore separates completion, implementation, behavioral proof and debugging into different owners and moves the work through explicit loops. Code Commander also wrote its own proofs and ran them one claim at a time. On a contract with many behaviors that takes too long. The two testing skills already write tests that are hard to game before the code exists, run them concurrently, and prove the suite with mutants, so they are the default proof provider (ADR-CCTF-CC-TEST-FLOW).
 
 ## 2.3 Desired behavior
 
@@ -171,84 +54,45 @@ authoritative contract
         ↓
 semantic contract inventory
         ↓
+deploy-testing-forces writes and sets every test of the scope (red before any code)
+        ↓
 Spec Kit-style convergence adapter
         ↓
-one bounded contract gap
+the next unit (§12.4; fallback: one bounded contract gap)
         ↓
 master-coder
         ↓
-focused pstack-style behavioral verification
+execute-testing-forces runs the tests the change can affect (mutants: §3.6.1)
         ↓
-pass ───────────────→ converge again
-fail ─→ diagnose ─→ repair ─→ rerun same proof
+pass ─→ converge again
+fail ─→ its diagnosis ─→ repair ─→ rerun the affected tests
 inconclusive ─→ repair proof capability/environment ─→ retry
         ↓
-when convergence reports no remaining gaps
+when convergence reports no remaining gaps and no fix is left
         ↓
 contract-to-verification coverage reconciliation
         ↓
-full behavioral-verification pass
+one whole-suite run with the approved mutants and improvement
+bug found ─→ fix ─→ rerun the affected tests ─→ whole suite again
         ↓
 fresh read-only completion audit
         ↓
 COMPLETE only if completeness, behavior, and independent acceptance are current
 ```
 
-## 2.4 Must change
+Fallback: only after a testing skill crashes or errors for a compatibility reason, and only with the Architect's approval (§3.6.2).
 
-Code Commander must no longer act as the primary semantic engine for:
+## 2.4 Must not
 
-- parsing arbitrary requirement-looking tokens from contracts;
-- guessing proof mappings from filenames or keyword proximity;
-- deciding behavioral truth from test-process status alone;
-- treating imports, file identity, or task completion as behavioral evidence;
-- creating a separate completion model that competes with Spec Kit-style convergence;
-- creating a separate behavioral truth model that competes with pstack-style verification;
-- invoking Spec Kit's own implementation lifecycle, `tasks.md`, or `/speckit.implement` as a competing source of intent or production implementation path.
+Code Commander never:
 
-## 2.5 Must remain unchanged
-
-The following responsibilities remain intentional:
-
-- the development contract remains the authority for required behavior;
-- `master-coder` remains the sole production implementation authority;
-- Code Commander remains the one-prompt run owner and routing layer;
-- failed behavioral proof is diagnosed before production repair;
-- genuine semantic ambiguity is escalated to the human rather than guessed;
-- routine workflow complexity remains hidden from the user.
-
-## 2.6 Must never happen
-
-Code Commander must never:
-
-- declare completion because tasks are marked done;
-- accept a requirement as satisfied only because related words appear in code or tests;
-- treat a green test command as proof when the required behavior was not exercised;
-- ask `master-coder` to debug a failed proof before the failure has been causally diagnosed;
-- let a failed verifier silently rewrite the contract's meaning;
-- let the verification layer become a second product specification;
-- let Code Commander prescribe production architecture that belongs to `master-coder`;
-- continue changing production code indefinitely when the same proof is not becoming more discriminating or more successful;
-- declare `COMPLETE` from stale verification evidence;
-- weaken or redefine an expected behavioral observable after that observable exposes a failure, unless the authoritative contract itself is changed by the responsible authority;
-- let the same long-running implementation context be the sole accepter of the final `COMPLETE` claim.
-- oscillate between mutually incompatible contract obligations as if each were an ordinary implementation defect; when the contract itself cannot be satisfied coherently, the conflict must be surfaced to the human authority.
-
-## 2.7 Causal mechanism
-
-The architecture works because each failure mode is assigned to the authority best suited to detect it.
-
-- A semantic contract inventory gives convergence a stable, human-readable set of required behaviors without reducing the contract to regex-derived tokens.
-- A semantic-conflict check runs on that inventory before implementation begins so obligations that cannot jointly hold are resolved before they create repair oscillation.
-- A Spec Kit-style convergence adapter repeatedly compares intended work with current implementation, making unfinished contract work visible.
-- `master-coder` receives bounded engineering problems instead of owning completion judgment.
-- pstack-style verification drives the real behavior and observes the outcome, reducing reliance on proxy evidence.
-- `diagnose-failed-proof` separates the cause of a failed proof from the repair, preventing premature production changes.
-- Returning to convergence after repairs catches contract regressions introduced while fixing behavior.
-- A final full verification pass catches integration failures that focused checks can miss.
-- A fresh read-only completion auditor checks the final completion claim without inheriting the implementer's working narrative.
-
-No one subsystem is trusted to certify the entire run by itself.
+- uses requirement-looking tokens as semantic authority (CC3-20); a contract id only labels an entry (§3.2);
+- guesses proof mappings from filenames or keyword proximity;
+- decides behavioral truth from test-process status alone;
+- treats imports, file identity or task completion as behavioral evidence;
+- keeps a completion model that competes with convergence, or a behavioral-truth model that competes with the testing skills (fallback: the map);
+- uses Spec Kit's implementation lifecycle, `tasks.md` or `/speckit.implement` as a source of intent or a production path;
+- prescribes production architecture, which belongs to `master-coder`, unless the contract requires it.
 
 ## 2.8 Ownership
 
@@ -257,59 +101,20 @@ No one subsystem is trusted to certify the entire run by itself.
 | What behavior is required? | Authoritative development contract |
 | What required work is still missing, partial, contradictory, or unrequested? | Spec Kit-style convergence adapter |
 | What should happen next operationally? | Code Commander |
-| How should production code be designed or changed? | `master-coder` |
-| Does the real required behavior work? | pstack-style behavioral verification |
-| Why did a real behavioral proof fail? | `diagnose-failed-proof` |
-| What does an unresolved semantic ambiguity mean? | Human authority |
+| How should production code be designed or changed? | `master-coder` (in Claude Code `master-coder-ICAA`); in a testing-skills run, only where `deploy-testing-forces` has written the tests (§3.6.1, CC3-36) |
+| Who writes and repairs tests? | `deploy-testing-forces` only (fallback, with approval: the proof author writes and repairs only tests it wrote; a test `deploy-testing-forces` wrote is still fixed by its repair-one-test step, §3.6.2) |
+| Does the behavior work? Which tests rerun? | `execute-testing-forces`; Code Commander picks no tests (fallback: the map) |
+| Why did a real behavioral proof fail? | `execute-testing-forces`' diagnosis (fallback: `diagnose-failed-proof`) |
+| Is a seemingly wrong test really wrong? | `execute-testing-forces`' audited evaluator–auditor pair (§4.3) |
+| Rounds 5–7 of each 8-round repair or test-fix cycle | a fresh evaluator–auditor pair using the `graphify` map, which a fresh subagent brings up to date first, and `systematic-debugging` (§4.3) |
+| Round 8 of the cycle | `informed-recommendation`, then the Architect's reply (§4.3) |
+| What does an unresolved semantic ambiguity mean? | The Architect (§1.3) |
+| Whether a test's contract entry may change | The Architect (§4.3) |
 | Is the final `COMPLETE` claim independently supported? | Fresh read-only completion auditor |
-
-## 2.9 Critical boundary cases
-
-The architecture must handle these cases explicitly:
-
-1. **Convergence finds unfinished work.**  
-   The next bounded gap goes to `master-coder`.
-
-2. **Focused behavioral proof fails.**  
-   The failure enters diagnosis before any repair is chosen.
-
-3. **Proof cannot currently determine truth.**  
-   This is `INCONCLUSIVE`, not `FAILED` and not `VERIFIED`.
-
-4. **A behavioral repair changes production code.**  
-   The affected focused proof must be rerun, then convergence must run again.
-
-5. **Convergence says no gaps remain but a required behavior is absent from the verification map.**  
-   Completion is blocked until coverage is repaired.
-
-6. **Final full verification finds a regression.**  
-   The run returns through diagnosis and repair, then re-converges and reruns the full verification pass.
-
-7. **A verifier fails after the expected result was established.**  
-   The harness or way of driving the behavior may be repaired, but the expected result may not be weakened to fit the implementation.
-
-8. **A contract explicitly defines a source implementation and a replacement or replica target.**  
-   Proof must show that the target executed for the behavior under test. If parity with a pinned source is required, the relevant proof is first run on that source baseline.
-
-9. **The contract contains obligations that cannot jointly hold.**  
-   The run groups the conflicting obligations into one semantic decision and asks the human before implementation continues.
-
-10. **A repair of one obligation predictably reopens another obligation that had already been verified.**  
-    Code Commander stops treating the recurrence as an ordinary coding defect, checks whether the obligations are semantically compatible, and escalates only if they cannot be satisfied together.
-
-11. **The contract itself permits materially different externally relevant interpretations.**  
-    The run asks the human rather than choosing silently.
-
-12. **The run appears complete in its own working context.**  
-    A fresh read-only completion audit must independently accept the completion claim before `COMPLETE` is emitted.
 
 ## 2.10 Unknowns and implementation freedom
 
-This contract defines workflow ownership and stopping conditions.
-
-It does not require one specific internal class hierarchy, database format, queue implementation, or orchestration library.
-
-Those are implementation choices unless a repository constraint independently makes them mandatory.
+This contract fixes workflow ownership, pauses and the end conditions of §1.3. Internal class hierarchy, database format, queue implementation and orchestration library are implementation choices unless a repository constraint makes one mandatory.
 
 ---
 
@@ -317,149 +122,96 @@ Those are implementation choices unless a repository constraint independently ma
 
 ## 3.1 Authoritative development contract
 
-The contract is upstream of Code Commander.
-
-It defines intended behavior, constraints, non-goals, and acceptance semantics.
-
-Code Commander may identify ambiguity or contradiction in the contract, but it may not silently rewrite the contract to make implementation easier.
-
+The development contract is upstream of Code Commander and defines intended behavior, constraints, non-goals and acceptance semantics. Code Commander may report its ambiguities or contradictions but may not silently rewrite it to ease implementation.
 
 ## 3.2 Semantic contract inventory
 
-At grounding, Code Commander creates one internal **Semantic Contract Inventory** for the exact grounded contract version.
+At grounding, Code Commander builds one **Semantic Contract Inventory** for the exact grounded contract version. It lists the contract behaviors and constraints that can affect implementation or acceptance. Each entry holds the contract's identifier if it has one, the plain-language obligation, a source reference, and whether it needs executable behavioral evidence, another authoritative evidence form, or no runtime proof. As in Spec Kit `converge`, an entry is identified by the contract's own source reference (a requirement id such as `CC3-07`, or the clause that states it), never by an id the run invents. The inventory is rebuilt from the contract on every pass, and entry status lives in the run file (§11.2). It must be generated from the contract's meaning, not by accepting every requirement-looking token or uppercase identifier. Items that are clearly explanatory, superseded, unresolved questions, or references defined elsewhere are not silently promoted into obligations. It is neither a second specification nor user-authored paperwork.
 
-The inventory is a stable list of the contract behaviors and constraints that can affect implementation or acceptance.
-
-Each entry contains:
-
-- an existing contract identifier when one exists;
-- the plain-language semantic obligation;
-- a source reference into the contract;
-- whether the item requires executable behavioral evidence, another authoritative evidence form, or no runtime proof.
-
-As in Spec Kit `converge`, an entry is identified by the contract's own source reference (a requirement id such as `CC3-07`, or the clause that states it), never by an id the run invents. The inventory is rebuilt from the contract on every pass. Entry status lives in the run file (§11.2).
-
-The inventory is not a second specification and is not user-authored bureaucracy.
-
-Its purpose is to prevent every convergence pass from rediscovering a different interpretation of what the contract contains.
-
-It must be generated semantically from the contract, not by accepting every requirement-looking token or uppercase identifier.
-
-Items that are clearly explanatory, superseded, unresolved questions, or references defined elsewhere are not silently promoted into obligations.
-
-Before implementation begins, Code Commander also performs a semantic-conflict check over the inventory.
-
-The check asks whether any two or more active obligations cannot all be satisfied in the same allowed implementation state. It must reason from their plain-language semantics and source context, not merely from identifier overlap.
-
-If a material conflict is found, Code Commander groups the related obligations into one compact human decision before implementation continues. It does not alternate repairs between incompatible clauses.
-
-The fresh completion audit checks that this inventory does not omit a material contract behavior before accepting `COMPLETE`.
-
-## 3.3 Code Commander
-
-Code Commander is the run owner.
-
-It:
-
-- grounds the exact contract requested by the user;
-- invokes or adapts the convergence capability;
-- selects the next bounded unresolved gap;
-- routes production work to `master-coder`;
-- invokes focused and final behavioral verification;
-- routes actual failed proof to diagnosis;
-- routes inconclusive proof to proof-capability or environment repair;
-- reruns the required outer loop after repairs;
-- persists enough run state to resume the same logical run;
-- reports either truthful completion or a truthful blocker.
-
-It does not implement production code.
+Before implementation, Code Commander checks the inventory for active obligations that cannot all hold in one allowed implementation state, reasoning from their meaning and source context, not from identifier overlap. A material conflict goes to the Architect as one grouped decision before implementation continues; repairs never alternate between incompatible clauses.
 
 ## 3.4 Spec Kit-style convergence adapter
 
-The convergence adapter answers:
-
-> **What is still not aligned between the authoritative contract and the current implementation?**
-
-It classifies findings as:
-
-- **MISSING** — required behavior or artifact is absent;
-- **PARTIAL** — some required behavior exists, but the requirement is not fully satisfied;
-- **CONTRADICTS** — current implementation conflicts with the authoritative contract;
-- **UNREQUESTED** — behavior or scope appears to have been added without contract authority.
-
-**ALIGNED** names an inventory entry with no `MISSING`, `PARTIAL` or `CONTRADICTS` finding. `ALIGNED` is a convergence statement only; it never means `VERIFIED` (invariant 5).
-
-The capability must retain a source reference back to the human-readable contract statement that gives the finding meaning.
-
-`CONVERGED` means no unresolved completion finding remains relative to the grounded contract and Semantic Contract Inventory.
-
-The adapter may borrow Spec Kit's convergence semantics, but it must not make `tasks.md`, a Spec Kit plan, or `/speckit.implement` authoritative. The development contract remains the source of intent and `master-coder` remains the production implementation path.
-
-It does **not** mean the real behavior has been proven.
+The convergence adapter answers: what is still not aligned between the contract and the current implementation? It classifies findings as **MISSING** (absent), **PARTIAL** (present but not fully satisfied), **CONTRADICTS** (conflicts with the contract) or **UNREQUESTED** (added without contract authority), each with a source reference to the contract statement that gives it meaning. An inventory entry with no `MISSING`, `PARTIAL` or `CONTRADICTS` finding is **ALIGNED**. **CONVERGED** means no unresolved finding remains against the grounded contract and inventory. Neither means `VERIFIED` (invariant 5). The adapter may borrow Spec Kit's convergence semantics; `tasks.md`, a Spec Kit plan and `/speckit.implement` are never authoritative (CC3-23).
 
 ## 3.5 `master-coder`
 
-`master-coder` is the sole production implementation authority.
+`master-coder` is the sole production implementation authority. In Claude Code every Code Commander coding unit goes through `master-coder-ICAA`, the Architect-approved clone that reviews with incremental and cumulative adversarial audits (ADR-CC-ICAA-ONLY-IMPLEMENTATION). In this contract `master-coder` means `master-coder-ICAA` when the host is Claude Code; plain `master-coder` is never used in a Claude Code run, and Cursor keeps `master-coder`. It receives a bounded unit (§12.5) and decides the production design. Neither Code Commander nor the convergence capability should prescribe classes, functions, refactoring structure or production architecture unless the contract requires them.
 
-**Claude Code binding.** In Claude Code every Code Commander coding unit goes through `master-coder-ICAA`, the Architect-approved clone of `master-coder` that reviews with incremental and cumulative adversarial audits. In this contract, `master-coder` means `master-coder-ICAA` when the host is Claude Code. Plain `master-coder` is not used in a Claude Code run. Cursor keeps `master-coder`.
+## 3.6 Behavioral verification
 
-It receives bounded implementation or repair work with enough semantic context to understand:
+The testing skills prove behavior by default. Code Commander orchestrates them and never re-implements what they do: it does not write tests, choose which tests to run, run pytest or the mutation tool, or classify a mutant.
 
-- the contract behavior being satisfied;
-- the observed gap or diagnosed defect;
-- relevant constraints;
-- the evidence that will later be used to verify the result.
+Throughout this contract, the **verification map** is the run's set of proofs, each tied to the contract behavior it proves: by default the `deploy-testing-forces` contract (`test_contract.json`) and its tests; under the fallback, the pstack-style map of §3.6.2. A **proof command** is, by default, the completion auditor's audit re-run (§11.7); under the fallback, a map entry's driving command. A **testing-skills run** is a run whose fallback has not been approved; from that approval on it is a fallback run to its end (§3.6.2).
 
-`master-coder` decides the production design and implementation shape within those constraints.
+### 3.6.1 The default: the testing skills
 
-Neither Code Commander nor the convergence capability should prescribe classes, functions, refactoring structure, or production architecture unless the governing contract itself requires them.
+**Writing the tests.** At the start of the run, before any production code is written, Code Commander gives the contract (or the named phase) to `deploy-testing-forces` as its spec, in one run for the whole scope; only a slice's run, from the second slice on, begins with a scoped deploy run over the finished tests instead (§11.1, *A slice's scoped start*). A test that a test-first plan wrote in advance is an input to that run: it is registered only if the skill's audit accepts it into its write file; otherwise the skill writes its own test for that rule. Its tests are checked red at their signature-only stubs. The skill keeps each unit's stubs after the code replaces them (§3.6.3). Code Commander continues only when the skill reaches `DONE`, its tests checked and its `test_contract.json` written. If the skill's evaluation lists open questions, Code Commander puts them to the Architect, after the contract screen of §1.3, before any code is written. An answer that changes the contract, or what a written test must assert, goes to `GROUNDING`, and a scoped deploy run then rewrites the changed entries and their tests before coding resumes. Any other answer leaves the tests as written.
 
-## 3.6 pstack-style behavioral verification
+**Changing entries.** `deploy-testing-forces` owns `test_contract.json`. A new or changed entry (after a re-grounding, after the Architect's recorded approval of an entry change, or for a behavior coverage reconciliation finds uncovered, §4.5) is written by a **scoped deploy run**: a `deploy-testing-forces` run over those entries alone, to `DONE` (§3.6.3). The only other writer is the repair-one-test step, which adds the entry of a suite-improvement test it writes (derived, not ruled). Besides stubs in new files, a scoped deploy run may in an existing production file only add stubs of its own scope and the imports they need, or put a stub in place of a function that no earlier slice wrote or tested; any other change to such a file blocks the run, and an entry that this cannot express still pauses the run in `HUMAN_DECISION` (ruled 2026-12-30, ADR-CCTF-CC-TEST-FLOW). Each test traces to the contract clause its rule quotes and so to its inventory entry (§3.2). In a testing-skills run each test, by its test id, is one **claim** everywhere in this contract.
 
-Behavioral verification answers:
+**Running and proving the tests.** Only `execute-testing-forces` runs tests as proof. `deploy-testing-forces`' checks of a test it writes (at the stub and, for a repair-one-test write, on the real code) are part of writing it. After a change, `execute-testing-forces` reruns, concurrently, only the tests the change can affect, widening to the whole group when its dependency map cannot vouch; which mutants a run plants is set by *Which mutants* below. Code Commander picks no tests.
 
-> **Can the required behavior be driven through the real system surface, and does the expected observable occur?**
+- *Inside a unit.* The implementer (`master-coder-ICAA`) writes production code only for a unit whose tests `deploy-testing-forces` has written; the unit handoff names those tests by test id (CC3-36). At each of its checkpoints, and at the end of a small run, it tests through `execute-testing-forces` on the pieces built so far instead of its own test runs, and fixes the code defects in its own unit that run reports as part of building the unit. A checkpoint run uses a run folder of its own, and is skipped while no test of the run is built yet (the skip is derived, not ruled): it moves no state of Code Commander's skill runs and counts toward no limit. Any other stop of a checkpoint run ends the unit, and the implementer returns that stop to Code Commander, which routes it as below (CC3-40). Code Commander's brief directs this and a hook denies the implementer any other test run; `master-coder-ICAA`'s text is unchanged and, outside Code Commander, it tests as before.
+- *After each unit and each repair.* Code Commander runs `execute-testing-forces` on the same contract, in its own run folder. While stubs of later units are still unbuilt, this run and the implementer's checkpoint runs use the skill's built-pieces mode (§3.6.3). A stub is **replaced** when the skill's own stub check no longer finds it unbuilt, so a wrong signature is a defect of a built piece, not an unbuilt one. A test is **built** when all its stubs are replaced; a hook records the newly built tests at each return of the implementer, whatever its outcome, and when a scoped deploy run finishes. A unit that returns with no newly built test is not run, unless it returned a checkpoint stop: Code Commander's own run then reproduces that stop and routes it as below before the remainder is handed on (derived, not ruled). When a scoped deploy run changed entries while the skill's run is not at `DONE`, or when `resume` refuses after a change of code, Code Commander starts a new run in a new run folder, whose `DONE` counts the same (derived, not ruled).
+- *At the end.* When no fix is left, Code Commander runs the whole suite once with `--full`, leaving no test out: every test, mutation testing, the comparison of stated and real kills, and the improvement of the suite. *Which mutants* below narrows the last three. A bug that run finds is fixed, the affected tests rerun, and the whole suite runs again (ADR-CCTF-CC-TEST-FLOW point 5). In that `--full` run a `WAITING_BUILDER` makes the skill run `FAILED` as final evidence. The Code Commander run continues: the bug is repaired through the implementer, verified by a focused run, and only a new `--full` run counts as final (derived, not ruled).
+- *Which mutants.* Mutants are used only for really critical behavior, as few as possible (ruled 2027-01-01 02:25 UTC, ADR-CCTF-CC-TEST-FLOW). A test evaluator–auditor pair names them in a list, each with its file, line, change, critical behavior and expected tests, and checks that every other test tests the right thing. The final `--full` run is started with that list (`init --mutants`) and plants exactly those mutants. A run started without a list plants no mutant, and its report says so. Every focused run and every checkpoint run is started that way; a final `--full` run without a list is refused (ruled 2027-01-01 17:27 UTC, same ADR). The `DONE` of a focused or checkpoint run means its tests are green (derived, not ruled); every report names each test that ran no line of the code it claims to test and each claim it could not show, and a named test is a Major finding for the pair unless the pair shows from the code that it does run it (derived, not ruled); the audit re-run takes no list and ends before mutation (§11.7). A run started with a list refuses one that was not audited or does not match the code, and it reaches `DONE` only when an expected test, or a test its improvement added or strengthened, catches each one; in built-pieces mode a mutant with no built test waits, and the report names it. Its comparison and improvement cover only the listed mutants, and its report says that the other tests were audited and not proven with mutants. A list may name no mutant.
 
-The maintained behavioral-verification map is a Code Commander adaptation of pstack's user-facing feature-map pattern. It connects a contract behavior to:
+**What the skills' stops mean.** A red test is diagnosed by `execute-testing-forces`' own audited evaluator–auditor pair, and its verdict is the typed cause Code Commander acts on (§3.7). The skills' stops route as follows:
 
-- the behavior or feature being proved;
-- the real entry point or system surface;
-- the driver or executable action;
-- the observable result;
-- the evidence produced.
+- a code defect (`WAITING_BUILDER`) goes to the implementer (`master-coder-ICAA`) in one repair handoff that names every red test it carries, one repair round for each (§4.3), then the skill resumes, except in the final `--full` run (*At the end*);
+- a spec gap (`WAITING_SPEC`) is a semantic question for the Architect (CC3-18). An answer that amends the contract goes to `GROUNDING` and to a scoped deploy run for the changed entries, and proof then continues in a new run (*After each unit and each repair*); any other answer resumes it with `--adjudication`, given a ruling file that Code Commander writes in its run directory from the Architect's recorded answer;
+- a test fix or suite improvement the skill has designed and audited (a `FIX-` or `IMPROVE-` phase of its `cc_contract.md`) is written only by `deploy-testing-forces`' repair-one-test step, never by a new deploy run. The step rewrites one existing test, or writes one suite-improvement test and adds its entry to `test_contract.json`. What it writes is: in rounds 1–4 of the test's 8-round cycle (§4.3), the skill's audited design; in rounds 5–7, the pair's accepted fix (§4.3); in round 8, the fix the Architect's reply to the round-8 question directs; under the fallback, the proof author's stated fix (§3.6.2). It checks the test by script in a working-tree copy at the test's kept stub, where it must fail for the right reason, and on the real code, where it must pass. A missing stub is a refusal. In every test-fix round a fix changes only how the test drives or observes the code, never its expected values (ADR-CCTF-CC-TEST-FLOW 2026-12-20 03:26, 04:30, 04:32). A fix is **no weaker** when it still fails at its kept stub and every literal expected value, table row and `then` literal equals its contract entry's; the step checks this by script and refuses otherwise. Restoring a drifted literal to its entry's value needs no question. Changing an expected value of the entry is a contract-entry change and needs the Architect's approval (ADR-CCTF-CC-TEST-FLOW, 21:24 call 1). A suite improvement traces to an existing contract clause and adds no required behavior (§11.5);
+- a skill **refusal** is the skill's own answer that a command cannot proceed, naming why. A **compatibility crash or error** is the skill failing to run at all: an unhandled error, or commands or files that do not match what this contract expects. Only a compatibility crash or error may lead to the fallback question (§3.6.2); no stop on a question, a cap or a refusal does;
+- every refusal and every `BLOCKED` of either skill pauses the run in `HUMAN_DECISION`; the repair-one-test step's refusal of a fix is instead that test-fix round's failure (§4.3). Code Commander explains the skill's reason conceptually in at most 150 words, gives a recommendation, and waits. It does not retry, continue on its own or fall back. It resumes as the answer directs unless the Architect stops it (§1.3). One block has a set question: a test's contract entry contradicts the contract, and the Architect is asked to approve the entry change, which a scoped deploy run makes (§4.3). The skills' own per-test caps never end a claim's or test's 8-round cycle (§3.6.3; derived, not ruled); round 8 is Code Commander's own pause with the round-8 question (§4.3), not a skill block;
+- the skill's pair could not decide whether a test is wrong: the test stays a red test in the claim's next round, whose diagnosis decides again whether the code or the test is repaired; the test is repaired only on the pair's conclusive verdict (§4.3). Code Commander resumes the skill for that round (§3.6.3 item 4); no separate question is asked, and the undecided round counts by §4.3's round rule (readings R3 and R5; derived, not ruled);
+- `DONE` of `execute-testing-forces` after the whole-suite run is the final verification (§4.5).
 
-The map is not a second requirements document.
+**Evidence.** Each skill records every gate in its run folder's `evidence/`, keyed by digests of the files the gate read. Those records and the skills' state and report files are the run's behavioral evidence. Git ignores the run folders of both skills whole; once CS-3 (`references/cc-slicing/slice_run_start.md`) is installed, it ignores of `deploy-testing-forces` only the `evidence/` folders and `.lean_tests/current`, so a commit can hold the finished tests' contract, kept stubs and state. Because the records of the gates are git-ignored, the completion auditor reruns the tests itself and binds the mutation report by digest, apart from the state key (§11.3, §11.7).
 
-The expected observable must come from the authoritative contract or an already accepted authoritative test/evidence definition. When a new executable translation is needed, it must be derived before the implementation under test is used to judge the expected outcome.
+### 3.6.2 The fallback: a pstack-style verification map
 
-When an expected observable is first defined, Code Commander persists an **Expectation Baseline**: one row appended to the run's append-only expectation log (§11.2) holding the contract source reference, the map entry, the exact proof command, the observable result that command must produce, and the git blob id of each registered proof file (§11.1) the claim uses. The audit rejects a claim whose registered proof file no longer matches the blob id in its latest row. The proof command and its observable are taken from the map entry's "Driving" bullet (§12.6). Rows are never rewritten. A later proof-command version is a new row that names the row it supersedes and repeats the same expected result.
+A run always starts with the testing skills, never in the fallback. The fallback:
 
-After a behavioral claim has failed, verifier repair may change how the behavior is driven, observed, or instrumented, but it may not weaken or redefine the expected result. Changing the expected result is a semantic contract decision.
+- is used only when a testing skill crashes or errors because of a compatibility problem, which should not happen for tests `deploy-testing-forces` wrote, and never for a skill stop on a question or a cap;
+- is never used silently: Code Commander first tells the Architect, conceptually in at most 150 words, what failed, why, and how the tests would run under the fallback, including how a defective test `deploy-testing-forces` wrote is then fixed (below), and asks for approval. A hook denies the proof author in a run that uses the testing skills until that approval is recorded (§11.8);
+- once approved, covers the whole rest of the run: the remaining gaps are selected as §12.4 says; `execute-testing-forces` no longer runs; the proof author writes the drivers, map entries and, as new files, tests for claims that have no registered test; final verification and the completion audit use the map.
 
-The current map and the original Expectation Baseline both remain available to the final completion audit so that weakening cannot be hidden by replacing the current map in place.
+Tests `deploy-testing-forces` wrote stay registered proof files, and the proof author never edits one. When the fallback diagnosis (§3.7) finds such a test defective, the proof author states its fix, and `deploy-testing-forces`' repair-one-test step writes that fix. The fallback approval covers that edit when it keeps the test's expected values (derived, not ruled); changing an expected value needs the Architect's approval (§3.6.1). The rest of this section applies from that approval on; the Expectation Baseline and the rule that an expected result is never weakened apply in both modes.
 
-Its purpose is to prove behavior already defined by the contract. The map must also be maintained when product behavior or verification entry points materially drift.
+When an expected observable is first defined, the run appends an **Expectation Baseline** row to its append-only expectation log (§11.2): the contract source reference, the map entry, the exact proof command, the observable it must produce, and the git blob id of each registered proof file the claim uses (§11.1). Under the fallback the command and observable come from the entry's Driving bullet (§12.6); with the testing skills the command is the audit re-run (§11.7), the observable is the entry's `then`, and a hook appends the rows (§11.1). Rows are never rewritten: a later proof-command version is a new row naming the row it supersedes, with the same expected result. The audit rejects a claim whose registered proof file no longer matches the blob id in its latest row.
 
-## 3.7 `diagnose-failed-proof`
+The map must also be maintained when product behavior or verification entry points materially drift (pstack `maintain-verification-skill`).
 
-`diagnose-failed-proof` is entered only after accepted behavioral proof actually runs and fails.
+### 3.6.3 Required changes to the testing skills
+
+This contract relies on these changes, made in the skills' sources (`deploy-testing-forces`, `execute-testing-forces`) as part of implementing this contract, through `master-coder-ICAA` (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW):
+
+1. `execute-testing-forces` gains a built-pieces mode: it leaves out only the tests of unbuilt stubs instead of refusing to start, and a run that reached `DONE` on the pieces built so far resumes when a test it left out is built (§3.6.1; the resume clause is derived, not ruled).
+2. `execute-testing-forces` counts builder returns only in Code Commander's runs; a run started as an implementer's checkpoint run counts none (derived, not ruled).
+3. Neither per-test limit of `execute-testing-forces` (builder returns, test-fix rounds) ends a test's 8-round cycle of §4.3 (derived, not ruled).
+4. Its `resume` continues a test given the Architect's recorded reply to its round-8 question: the reply is carried out as round 8's fix, and if the test is still red after it, round 1 of a new cycle follows (reading R5; derived, not ruled). It also continues a test whose wrong-test verdict was undecided, as that test's next round (§3.6.1) (derived, not ruled).
+5. `deploy-testing-forces` gains the repair-one-test step of §3.6.1 and keeps each unit's stubs.
+6. `execute-testing-forces`' skill text routes its `FIX-` and `IMPROVE-` phases to that step instead of to `code-commander` (derived, not ruled).
+7. `deploy-testing-forces` gains the scoped deploy run of §3.6.1: a run over the entries Code Commander names at its start (§11.1) that rewrites or adds only those entries of `test_contract.json` and their tests, through its normal evaluation, writing and audit, and leaves every other entry and test unchanged. At a slice's scoped start (§11.1) the entries may instead be named as new, their ids coming from the run's own evaluation; the probe of CC3-37 asks for this part only at such a start.
+8. `execute-testing-forces`' dependency map counts the lines a test reaches in subprocesses it starts (§12.12 check 3).
+9. `execute-testing-forces` resumes a run at `DONE` also when the digest of the source `test_contract.json` differs from the one the run last read. That resume re-reads the file and merges it into the run's copy: an entry that is new or changed in the source since the run last read it replaces the run's version; every other entry keeps the run's version, so a strengthened test keeps its added outcomes; an entry gone from the source is dropped; and each test id appears once, a suite-improvement test in `added_tests` keeping the run's version when it first appears in the source. The run keeps the source file as it last read it for this comparison, takes every field other than the tests from the new source, and checks the `test_deps` pins again as at init. New and changed tests are marked stale, so they rerun, with the mutants §3.6.1 allows (the merge rule is derived, not ruled).
+
+At run start a probe checks each change. If any is absent, a testing-skills run does not start: it pauses as `BLOCKED`, explaining which change is missing (CC3-37).
+
+## 3.7 Failed-proof diagnosis
+
+With the testing skills, `execute-testing-forces`' evaluator diagnoses a red test and its auditor checks the diagnosis; Code Commander takes that verdict as the typed cause and runs no diagnosis of its own. The verdict is a code defect, a test defect within its contract entry, an entry that contradicts the contract, no accepted verdict on whether the test is wrong, or a spec gap (§3.6.1, §4.3). A persistent failure gets the pair of §4.3.
+
+Under the fallback, `diagnose-failed-proof` is entered only after accepted behavioral proof actually runs and fails. A testing-skills run does not check for it at run start; Code Commander checks for it once the Architect has approved the fallback, and if it is missing the run pauses `BLOCKED`, naming it (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW).
 
 Its purpose is causal diagnosis. Its procedure is `systematic-debugging` Phases 1–3: reproduce, gather evidence, compare with working patterns, and test one hypothesis at a time. The project skill copies those phases, the referenced `root-cause-tracing.md`, and the "3+ failed fixes" and Red Flags lines, with the MIT copyright and permission notice. It omits Phase 4, the calls to other skills, and the "No Root Cause" section, which the rules below replace. No other skill from its collection is part of this workflow.
 
-It determines whether the failure is caused by:
+It returns exactly one typed cause: production code; verifier or harness; runtime integration; environment or access; stale or inconsistent proof setup; or unresolved semantic authority.
 
-- production code;
-- the verifier or harness;
-- runtime integration;
-- environment or access;
-- stale or inconsistent proof setup;
-- unresolved semantic authority.
+Phase 1 instrumentation (logging, probes, temporary edits) is allowed only inside an exact copy of the current working tree, uncommitted and untracked changes included, made outside the checkout and without `.git`. A git worktree created from a branch or HEAD does not qualify. The copy is discarded after diagnosis. Without such a copy, diagnosis edits no source file: it may run the accepted proof command, read logs and use a debugger. Output a proof command writes to git-ignored paths is not an edit.
 
-It does not own production implementation and does not declare the contract complete.
-
-Phase 1 instrumentation (logging, probes, temporary edits) is allowed only inside an exact copy of the current working tree, uncommitted and untracked changes included, made outside the checkout and without `.git`. The copy is discarded after diagnosis. Without such a copy, diagnosis edits no source file: it may run the accepted proof command, read logs and use a debugger. Output a proof command writes to git-ignored paths is not an edit.
-
-Phase 4 of `systematic-debugging` is replaced by the handoff. Diagnosis returns exactly one typed cause from the list above, the evidence supporting it, and the repair owner. A production cause goes to `master-coder` (§7.4). A verifier or coverage cause goes to the proof author (§11.1); a repair that would edit a registered test first goes to `HUMAN_DECISION` and is logged, because changing an acceptance test needs the human's approval and a logged decision. Diagnosis never writes a failing test or a fix.
+Phase 4 of `systematic-debugging` is replaced by the handoff. Diagnosis returns exactly one typed cause from the list above, the evidence supporting it, and the repair owner. A production cause goes to `master-coder` (§7.4). A verifier or coverage cause goes to the proof author (§11.1). A registered test written by `deploy-testing-forces` is fixed only through its repair-one-test step as §3.6.2 says. Any other registered test is edited only after a `HUMAN_DECISION`, which is logged ; this reconciliation is derived, not ruled. Diagnosis never writes a failing test or a fix.
 
 The skill's "3+ failed fixes" rule is an escalation signal under CC3-19 and CC3-27. "No root cause found" maps to `INCONCLUSIVE` or `BLOCKED`, never to added retry, timeout or fallback handling.
 
@@ -469,108 +221,87 @@ The skill's "3+ failed fixes" rule is an escalation signal under CC3-19 and CC3-
 
 ## 4.1 The outer completion loop
 
-The outer loop asks one question:
-
-> **What contract work remains?**
-
 ```text
 Spec Kit-style convergence
         ↓
-unresolved gap?
-   ├─ yes → select one bounded gap → master-coder
+a stub still unreplaced, or (fallback) an unresolved gap?
+   ├─ yes → the next unit (§12.4; fallback: one bounded gap) → master-coder
    └─ no  → prepare final whole-system verification
 ```
 
-After `master-coder` changes production behavior, the workflow does not immediately choose the next gap.
+The next unit waits until the change is proved (§4.2).
 
-It first proves the changed behavior.
+**A gap no unit covers.** In a testing-skills run a finding still open when no stub is unreplaced is routed by its type (derived, not ruled): a `MISSING`, `PARTIAL` or `CONTRADICTS` finding on executable behavior means no test shows the gap, so it goes to a scoped deploy run that writes one (§3.6.1); an `UNREQUESTED` finding, or a gap that needs no executable proof, goes to the implementer in a repair handoff naming built tests that reach the code concerned; if no built test reaches it, the run asks the Architect.
 
 ## 4.2 The focused behavioral-verification loop
-
-The focused loop asks:
-
-> **Does the behavior affected by this production change actually work?**
 
 ```text
 master-coder change
         ↓
-focused behavioral verification
+focused behavioral verification: execute-testing-forces reruns the tests the change can affect,
+mutants: §3.6.1
         ↓
 VERIFIED / FAILED / INCONCLUSIVE
 ```
 
-### VERIFIED
+The skill run reaching `DONE` is `VERIFIED` (under the fallback, the affected proofs all green); a red test that the skill diagnoses is `FAILED`; a run that ended without a result, such as an interrupted session, is `INCONCLUSIVE` and is run again, within the time budget of §11.8. A skill refusal or `BLOCKED` is neither: it follows §3.6.1.
 
-The affected behavior has current executable evidence.
-
-Return to the outer convergence loop.
-
-### FAILED
-
-Accepted proof ran and observed behavior inconsistent with the expected result.
-
-Enter the debugging loop.
-
-### INCONCLUSIVE
-
-The workflow cannot currently establish behavioral truth.
-
-Enter the proof-capability/environment loop.
+- `VERIFIED`: the behavior has current executable evidence → return to convergence (§4.1).
+- `FAILED`: accepted proof ran and observed a result inconsistent with the expected result → the debugging loop (§4.3).
+- `INCONCLUSIVE`: the workflow cannot currently establish behavioral truth → run again, or the proof-capability loop (§4.4).
 
 This distinction is mandatory. Missing evidence must never be mislabeled as a failed product.
 
 ## 4.3 The debugging loop
 
-The debugging loop asks:
-
-> **Why did this specific behavioral proof fail?**
-
 ```text
-FAILED proof
+FAILED proof (a red test)
    ↓
-diagnose-failed-proof
+execute-testing-forces' audited diagnosis (fallback: diagnose-failed-proof)
    ↓
 typed root cause
    ├─ production defect → master-coder repair
-   ├─ verifier defect → verifier repair
+   ├─ test defect within its contract entry → a fix written by deploy-testing-forces' repair-one-test step (rounds 1–4: the skill's audited fix; rounds 5–7: the pair's)
+   ├─ test whose contract entry contradicts the contract → HUMAN_DECISION, then a scoped deploy run with the Architect's approval
+   ├─ undecided whether the test is wrong → the claim's next round (reading R3; the round counts per §4.3's round rule, R5)
+   ├─ verifier defect (fallback only) → verifier repair; for a test deploy-testing-forces wrote, the proof author's diagnosis written by its repair-one-test step (§3.6.2)
    ├─ environment/access → environment repair or blocker
-   ├─ semantic ambiguity → human decision
-   └─ repair-round cap for this claim reached (§11.8) → HUMAN_DECISION: the repair-cap question with the root cause
+   ├─ semantic ambiguity (spec gap) → question to the Architect (CC3-18)
+   ├─ rounds 5–7 of the claim's 8-round cycle → an evaluator–auditor pair works out the fix
+   ├─ the `graphify` map update before a pair round fails (§4.3) → HUMAN_DECISION; the round is not counted
+   └─ round 8 of the cycle → informed-recommendation; HUMAN_DECISION: the recommendation to the Architect in at most 150 words; carrying out the reply is round 8's fix; a new cycle at round 1 only if still red after it (R5)
    ↓
-rerun the same discriminating proof
+rerun the affected tests (execute-testing-forces selects them)
 ```
 
-The debugging loop ends when the same behavioral claim becomes:
+**Repair rounds.** A **repair round** is one attempt on a claim: a repair handoff that names it (§11.8), a pair round that ends in a no-fix file or whose auditor ends without writing either file (an accepted pair fix is counted by the handoff that carries it, §11.8), or a diagnosis of it that ends undecided. In a testing-skills run a repair handoff is any implementer handoff that names a built test (§3.6.1) or a test already handed over (§12.4), whatever the run file's phase says. A round succeeds when the claim's tests go green in the focused rerun; otherwise it has failed (derived, not ruled). A round counts whenever it ends with the claim still red, whatever the reason: a fix applied and the rerun still red, no fix found, or an undecided verdict, in any round 1–8; the hook counts rounds from those events (ADR-CCTF-CC-TEST-FLOW reading R5; derived, not ruled). A pair round that never starts because its `graphify` update failed is not a round; the run pauses instead, so it cannot repeat uncounted (§4.3; ADR 03:26; derived, not ruled). This is the one statement of the counting rule; every other passage points here. These are not rounds: a unit handoff (§12.4), the implementer's own fixes while it builds a unit, and test fixes and suite improvements, which are counted apart (below). Under the fallback, repair handoffs to the proof author are rounds too. When a claim's tests go green, its count ends; if the claim goes red again later, its next round is round 1 of a new cycle, and the same holds for a test's test-fix rounds (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW).
 
-- `VERIFIED`;
-- truthfully `INCONCLUSIVE` because a specific capability is unavailable; or
-- truthfully blocked on authority/access/environment.
+**The 8-round cycle** (ruled 2026-12-20 04:30 and 04:32, ADR-CCTF-CC-TEST-FLOW). A test that needs more rounds gets them. Rounds 1–4 use `systematic-debugging` or whatever else the failure is known to need. Rounds 5–7 use an evaluator–auditor pair that uses `graphify`, updating the map if needed, and then `systematic-debugging` to find what is going on. Round 8 uses `informed-recommendation`, whose recommendation is taken to the Architect with the situation explained conceptually in at most 150 words. A claim's rounds run in cycles of 8; the hook counts them and places each round in its cycle (derived, not ruled). Rounds 1–4 are ordinary repairs: the skill's own diagnosis, then the implementer's repair; under the fallback, `diagnose-failed-proof`, which is `systematic-debugging` Phases 1–3 (reading R3; derived, not ruled). Rounds 1–4 need no new hook; `systematic-debugging` stays the pair's tool in rounds 5–7. In every round, the round's diagnosis decides whether the code or the test is repaired, and a test is repaired only on the pair's conclusive verdict, through `deploy-testing-forces` (R3). Rounds 5–7 are worked out by the pair below. At round 8 Code Commander runs `informed-recommendation` on the failure. It then pauses the run in `HUMAN_DECISION` and explains the situation to the Architect conceptually, in at most 150 words, with that recommendation; the pause message ends with the stop line of §1.3. The run never ends here. Carrying out the Architect's round-8 reply is round 8's fix; a new cycle at round 1 starts only if the claim is still red after it, with no cap (ADR-CCTF-CC-TEST-FLOW reading R5, from item 4 of the 04:30 ruling; derived, not ruled). Rounds are counted by the rule of **Repair rounds** above. The round-8 reply is recorded like any `HUMAN_DECISION` answer, by the existing reply hook; the pair-fix record (CC3-39) covers rounds 5–7 only (reading R4; derived, not ruled). In every round a fix never changes a test's expected values (§3.6.1).
 
-A production repair is not considered successful merely because the code looks better. The same behavioral claim must be tested again.
+**The map update.** Before each pair round Code Commander starts a fresh subagent that brings the project's `graphify` map up to date with the `graphify` skill: `--update` when a map exists, a full build when none exists, writing the map the project's graphify instructions name (ruled 2026-12-20 03:26; the timing before a pair round is derived: `--update` leaves a current map unchanged, so updating before every pair round updates exactly a stale one; a missing map is built (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW)). If the update fails, the run pauses in `HUMAN_DECISION` with the reason, and the pair round starts once the Architect's answer is applied; it is not counted (derived, not ruled).
 
-After successful repair, the workflow exits debugging and returns to the outer convergence loop.
+**The pair.** After the map update the evaluator (`cc-pair-evaluator`) reads all the code relevant to the failure with `systematic-debugging` and the map, and recommends one fix. The auditor (`cc-pair-auditor`) checks it against the code and the evidence. These two and the slice auditor (`cc-slice-auditor`, §12.4) are Code Commander's own fresh agents; the installation adds their definitions. The evaluator starts at most 4 times a round, for the proposal and 3 revisions (derived, accepted 03:26); the hook counts the starts and enforces the bound (§11.8). When the auditor accepts a fix it writes an accepted-fix file in the run directory, and Code Commander hands that fix to the implementer, or on the `test-fix` ladder to the repair-one-test step (below), without asking. If it has accepted none after the fourth start, it writes a no-fix file and the round has failed, with no question. If the auditor's agent ends without writing either file, the round has failed the same way, with no question (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW). The hook records either file (§11.8). The pair never judges a test: it fixes the production code, or a test `execute-testing-forces` has already found wrong (below). If it suspects the test, the auditor writes a no-fix file with that note, the round fails, and the note is an input to the cycle's round-8 `informed-recommendation` and its question (derived, not ruled; it replaces the repair-cap question).
+
+**Fixing a test found wrong** follows the same 8-round cycle, counted apart from the production repairs (the 04:30 and 04:32 rulings applied to the one ladder of the 01:40 ruling, ADR-CCTF-CC-TEST-FLOW). A **test-fix round** is one attempt to write and check a fix to a test the skill's pair has already found wrong; the pair's diagnosis itself is not a round. A test-fix round succeeds when the rewritten test fails at its kept stub and passes on the real code. It fails when the repair-one-test step refuses or either check fails (derived, not ruled). The hook counts each test's test-fix rounds (§11.8). Rounds 1–4 of a cycle are the skill's own fix rounds. Rounds 5–7 are worked out by the same pair. Round 8 is the `informed-recommendation` pause for the Architect, as for repair rounds. Carrying out the Architect's round-8 reply is round 8's fix; a new cycle at round 1 starts only if the test is still red after it (reading R5; derived, not ruled). Test-fix rounds are counted by the same rule as repair rounds. Every fix is written by `deploy-testing-forces`' repair-one-test step and never changes the test's expected values (§3.6.1). A recommendation that would change the contract entry goes to the Architect for approval (21:24 call 1). `execute-testing-forces`' own per-test caps, on builder returns and on test-fix rounds (the latter also bounding the design checks of a new suite-improvement test), must never end this cycle (§3.6.3; derived, not ruled). Each production repair round is one return to the builder, because the skill's per-test green check needs the production code unchanged while it runs.
+
+**A test that seems wrong.** Code Commander never assumes a test is wrong. `execute-testing-forces` decides it during its diagnosis, not at the end of the run: its evaluator must show conclusively that the test is defective and its auditor must accept that diagnosis. The outcomes:
+
+- the test is correct: the code is fixed;
+- the test is defective within its contract entry: `deploy-testing-forces`' repair-one-test step writes the skill's audited fix without asking the Architect, and the skill accepts it only if the production code is unchanged and the fix is no weaker (§3.6.1);
+- the entry itself contradicts the contract: the skill blocks, and a scoped deploy run rewrites the entry and its test only after the Architect's recorded approval (§3.6.1);
+- the pair reaches no accepted verdict: the test stays a red test in the claim's next round, whose diagnosis decides again whether the code or the test is repaired; the undecided round counts by §4.3's round rule (readings R3 and R5; derived, not ruled).
+
+No other route edits a test.
+
+The debugging loop ends when the same claim is `VERIFIED`, truthfully `INCONCLUSIVE` because a specific capability is unavailable, or paused on a truthful authority, access or environment blocker until the Architect answers. A production repair is not considered successful merely because the code looks better: the same behavioral claim must be tested again. After a successful repair the workflow returns to the outer convergence loop.
 
 ## 4.4 The proof-capability/environment loop
 
-This loop exists when behavioral truth cannot yet be determined.
+This loop exists when behavioral truth cannot yet be determined: the required surface cannot be driven, the proof environment or a required fixture or safe test seam is missing, the verifier cannot observe the required result, or permissions prevent the proof from running. The loop must repair the **ability to obtain evidence**, not reinterpret the product as correct.
 
-Examples:
+With the testing skills, a skill that refuses or blocks is never `FAILED`: the run pauses as §3.6.1 says. The refusal names what is missing; Code Commander's recommendation names the smallest change that lets the skill run (for example a project setting, a pinned dependency, or a production seam through `master-coder`), and that change is made only as the Architect's answer directs. Only a compatibility crash or error of a testing skill may lead to the fallback (§3.6.2), and only with the Architect's approval.
 
-- the required surface cannot be driven;
-- the environment needed for proof is unavailable;
-- the verifier cannot observe the required result;
-- a required fixture or safe test seam is missing;
-- permissions prevent the proof from running.
-
-The loop must repair the **ability to obtain evidence**, not reinterpret the product as correct.
-
-After capability repair, behavioral verification runs again.
-
-If the proof then fails, enter debugging.
-
-If it passes, return to convergence.
-
-If evidence remains impossible because of an external condition, report a truthful blocker.
+After capability repair, behavioral verification runs again: if the proof fails, enter debugging; if it passes, return to convergence. If evidence remains impossible because of an external condition, report a truthful blocker and pause for the Architect (§11.6).
 
 ## 4.5 Final whole-system loop
 
@@ -578,54 +309,17 @@ When convergence reports no unresolved contract gaps, Code Commander performs th
 
 ### Step 1 — coverage reconciliation
 
-For every contract behavior that requires executable behavioral proof, the verification map must contain a corresponding proof entry or an explicit justified reason why another evidence form is authoritative.
-
-This prevents a green verification map from hiding a contract behavior that was never mapped.
+For every contract behavior that requires executable behavioral proof, at least one test of the `deploy-testing-forces` contract must trace to it (under the fallback, a verification-map entry), or there must be an explicit justified reason why another evidence form is authoritative. A behavior without one goes to a scoped deploy run (§3.6.1), which writes its entries and tests, each checked red at its stub, before the code they prove is touched again.
 
 ### Step 2 — full behavioral-verification pass
 
-Run the complete required behavioral map against the exact final implementation state.
+Run `execute-testing-forces` over the whole suite (`--full`) on the exact final implementation state, through mutation testing, the kill comparison and the improvement of the suite, all three limited to the approved mutants (§3.6.1 *Which mutants*), to its `DONE`. That `DONE` is `VERIFIED` in the completion predicate (§12.11). In this `--full` run a `WAITING_BUILDER` makes the skill run `FAILED` as final evidence; the Code Commander run continues with the repair and a new `--full` run (§3.6.1 *At the end*; derived, not ruled). Any other end is a stop routed by §3.6.1. Its `report.json` is the final behavioral evidence.
 
 ### Step 3 — fresh completion audit
 
-When convergence is clean, coverage reconciliation is complete, and the full behavioral pass is green, launch one logical fresh read-only completion audit.
+When convergence is clean, coverage reconciliation is complete and the full behavioral pass is green, launch one logical fresh read-only completion audit as §12.12 defines it: one auditor for a contract small enough to fit safely in one fresh context, otherwise partitions with mechanical aggregation (CC3-29). The audit answers only whether the final `COMPLETE` claim is supported, unsupported or inconclusive; it may not write production code or change contract semantics. If a fresh auditor cannot be launched, the run may report that implementation and local verification are complete, but it must not emit final `COMPLETE`. If everything passes, convergence is still current, and the auditor accepts the claim, the run may complete.
 
-For a contract small enough to fit safely in one fresh context, one auditor may perform the audit. For a large contract, the audit may be partitioned across several fresh read-only auditors by Semantic Contract Inventory section or coherent behavior group. Partitioning is a scalability mechanism, not an additional approval layer.
-
-Every partition receives the contract context needed for its assigned behaviors, the relevant inventory entries, current implementation evidence, verification-map entries, Expectation Baselines, and final proof artifacts. Cross-cutting invariants must be assigned to every partition they materially constrain.
-
-Aggregation is mechanical:
-- any `REJECTED` partition makes the audit `REJECTED`;
-- any `INCONCLUSIVE` partition makes the audit `INCONCLUSIVE`;
-- the audit is `ACCEPTED` only when every required partition is `ACCEPTED`.
-
-Auditors did not participate in production implementation and do not receive the implementer's private narrative as authority.
-
-The audit answers only whether the final `COMPLETE` claim is supported, unsupported, or inconclusive. It may not write production code or change contract semantics.
-
-If a fresh auditor cannot be launched, the run may report that implementation and local verification are complete, but it must not emit final `COMPLETE`.
-
-If everything passes, convergence is still current, and the auditor accepts the claim, the run may complete.
-
-If a final proof fails:
-
-```text
-full verification failure
-        ↓
-diagnose
-        ↓
-repair
-        ↓
-rerun affected proof
-        ↓
-converge again
-        ↓
-coverage reconciliation again if affected
-        ↓
-full behavioral verification again
-```
-
-Any production change after final proof makes the prior final proof stale.
+A final-proof failure goes through diagnosis and repair, a rerun of the affected tests, convergence, coverage reconciliation if affected, and a new full pass (§3.6.1 *At the end*). Any production change after final proof makes the prior final proof stale.
 
 ---
 
@@ -633,194 +327,75 @@ Any production change after final proof makes the prior final proof stale.
 
 ## 5.1 Ordinary success
 
-The contract requires a new API behavior.
+The contract requires a new API behavior. Before any code, `deploy-testing-forces` turns its rules into tests that fail at signature-only stubs, and its evaluation lists no open question. Convergence finds the behavior `MISSING`; a unit with the behavior's tests goes to `master-coder`, which implements it. `execute-testing-forces` reruns the tests the change can affect, which call the real API surface and observe the required state change, and plants only the mutants §3.6.1 allows, to `DONE`: `VERIFIED`. Convergence finds no gap, coverage reconciliation confirms a test traces to the behavior, and with no fix left the `--full` run tests everything, plants the approved mutants, catches every one, improving the suite where one survives, and reaches `DONE`. The fresh read-only audit accepts the final claim, and Code Commander reports `COMPLETE`.
 
-Convergence identifies it as `MISSING`.
+## 5.2 Converged but unproven
 
-Code Commander sends one bounded gap to `master-coder`.
-
-`master-coder` implements it.
-
-Focused behavioral verification calls the real API surface and observes the required state change.
-
-The proof is `VERIFIED`.
-
-Convergence runs again and finds no remaining gap.
-
-Coverage reconciliation confirms the behavior is mapped.
-
-The full behavioral map passes against the final state.
-
-The fresh read-only completion audit accepts the final claim.
-
-Code Commander reports `COMPLETE`.
-
-## 5.2 Important boundary case — converged but unproven
-
-Convergence reports no remaining implementation gap.
-
-However, one contract-required behavior has no behavioral-verification entry.
-
-Code Commander must not report completion.
-
-It repairs the verification coverage, then runs the required proof.
-
-`CONVERGED` alone is insufficient.
+Convergence reports no gap, but one contract-required behavior has no test (under the fallback, no map entry). Code Commander must not report completion: a scoped deploy run writes the missing coverage (§4.5 step 1), then the required proof runs. `CONVERGED` alone is insufficient.
 
 ## 5.3 Failed real behavior
 
-The required implementation appears present and convergence no longer flags it.
-
-Focused verification drives the real system and observes the wrong result.
-
-Code Commander does not send a vague "fix tests" or "fix feature" request to `master-coder`.
-
-It invokes `diagnose-failed-proof`.
-
-Diagnosis identifies a production integration defect.
-
-Only then does `master-coder` receive the repair.
-
-The same behavioral proof is rerun.
+The implementation appears present and convergence no longer flags it, but focused verification drives the real system and observes the wrong result. Code Commander does not send a vague "fix tests" or "fix feature" request to `master-coder`. `execute-testing-forces`' evaluator diagnoses the red test and its auditor accepts the diagnosis (under the fallback, `diagnose-failed-proof` does): a production integration defect, so the skill stops at `WAITING_BUILDER`. Only then does `master-coder` receive the repair; the skill resumes and reruns the tests the repair can affect.
 
 ## 5.4 Verifier defect
 
-Behavioral verification fails because the harness sends an invalid input that no real caller would send.
-
-Diagnosis identifies a verifier defect.
-
-Production code is not changed.
-
-The verifier is repaired and the same intended behavioral claim is rerun.
+A test fails because it sends an invalid input that no real caller would send. The skill's audited diagnosis finds a test defect that can be fixed within the test's contract entry, so production code is not changed. `deploy-testing-forces`' repair-one-test step writes the audited fix without asking the Architect; the skill accepts it only if it is no weaker (§3.6.1) and still matches its entry, and the same behavioral claim is rerun. Had the entry itself contradicted the contract, the skill would have blocked, and the entry and test would change only through a scoped deploy run after the Architect's approval.
 
 ## 5.5 Inconclusive environment
 
-A behavior depends on a service that cannot be reached in the current environment.
-
-No accepted proof has established that the product is wrong.
-
-The state is `INCONCLUSIVE`, not `FAILED`.
-
-Code Commander attempts the allowed environment/proof-capability repair.
-
-If that cannot be done, it reports a truthful blocker.
+A behavior depends on a service that cannot be reached in the current environment. No accepted proof has established that the product is wrong, so the state is `INCONCLUSIVE`, not `FAILED`. Code Commander attempts the allowed environment/proof-capability repair (§4.4); if that cannot be done, it reports a truthful blocker and the run pauses for the Architect (§11.6).
 
 ## 5.6 Regression after behavioral repair
 
-Final full verification discovers a regression in a previously passing behavior.
-
-Diagnosis identifies the production cause.
-
-`master-coder` repairs it.
-
-The focused proof passes.
-
-Because production changed, Code Commander returns to convergence.
-
-Only after convergence remains clean and the full verification pass succeeds again may the run complete.
+The final `--full` run discovers a regression in a previously passing behavior. Diagnosis identifies the production cause, `master-coder` repairs it, and the focused proof passes. Because production changed, Code Commander returns to convergence. Only after convergence remains clean and a new `--full` run succeeds may the run complete (§3.6.1 *At the end*).
 
 ## 5.7 Prohibited superficial success
 
-A test module imports the target code and exits successfully, but never drives the required behavior.
-
-That result is not behavioral proof.
-
-The verification layer must drive the relevant surface and assert the contract-relevant observable.
-
----
-
+A test imports the target code and exits successfully but never drives the required behavior. That result is not behavioral proof: the verification layer must drive the relevant surface and assert the contract-relevant observable.
 
 ## 5.8 Replacement or replica target
 
-A contract explicitly requires behavior to be reproduced in a replacement target.
-
-The behavioral proof must demonstrate that the replacement target executed for the behavior being claimed. Merely driving the original implementation does not prove the replacement.
-
-If the contract requires parity with a pinned source, the same relevant behavioral claim is first run against that source. If the pinned source itself fails the required claim, the workflow surfaces a semantic/contract question instead of treating the replacement as defective for not exceeding its defined source.
+A contract explicitly requires behavior to be reproduced in a replacement target. The behavioral proof must demonstrate that the replacement target executed for the behavior being claimed; merely driving the original implementation does not prove the replacement. If the contract requires parity with a pinned source, the same claim is first run against that source; if the pinned source itself fails it, the workflow surfaces a semantic/contract question instead of treating the replacement as defective.
 
 ## 5.9 Independent final acceptance
 
-The coordinating run reaches clean convergence and all required behavioral checks pass.
-
-A fresh read-only completion audit independently inspects the contract, Semantic Contract Inventory, final code, coverage map, Expectation Baselines, and evidence. For a large contract, the logical audit may be partitioned across fresh read-only auditors as defined in Section 4.5.
-
-If it finds a material omitted contract behavior, `COMPLETE` is blocked even though the original run believed it was finished.
+Convergence is clean and every required behavioral check passes, but the fresh read-only completion audit (§12.12) finds a material contract behavior the inventory omitted, so `COMPLETE` is blocked even though the coordinating run believed it was finished.
 
 ## 5.10 Contradictory obligations
 
-The Semantic Contract Inventory contains two active obligations whose externally relevant outcomes cannot both hold.
+Two active inventory obligations have externally relevant outcomes that cannot both hold. Code Commander does not implement one, observe convergence reopen the other, and oscillate indefinitely. It groups them, explains the incompatibility in plain language, recommends the least-surprising resolution when authoritative evidence supports one, and asks the Architect for the semantic decision. Only after that decision updates or resolves the contract authority does implementation continue. The same applies when a repair of one obligation predictably reopens another that was already verified (§12.9, CC3-27).
 
-Code Commander does not implement one, observe that convergence reopens the other, and then oscillate indefinitely.
+## 5.11 A failure that persists
 
-It groups the conflicting obligations, explains the incompatibility in plain language, recommends the least-surprising resolution when authoritative evidence supports one, and asks the human for the semantic decision.
+A test stays red after four ordinary repairs of its claim. In rounds 5–7 a fresh subagent first brings the `graphify` map up to date; then a fresh evaluator reads all the code the failure touches with `systematic-debugging` and the map and recommends a fix, a fresh auditor accepts it, and the implementer applies it without a question to the Architect. The test is still red after round 7. At round 8 Code Commander runs `informed-recommendation` and pauses the run, explaining the situation to the Architect conceptually in at most 150 words with the recommendation. After the reply, Code Commander carries it out as round 8's fix. If the test is still red, the claim starts a new cycle at round 1 (R5; derived, not ruled). The run never ends here.
 
-Only after that decision updates or resolves the contract authority does implementation continue.
+## 5.12 A skill incompatibility
+
+`execute-testing-forces` crashes on a project test layout that `deploy-testing-forces` did not write. That is a compatibility error, not a stop on a question, so it may justify the fallback. Code Commander explains in at most 150 words what failed and how the tests would run under the verification map, and asks the Architect; until the approval is recorded, the hook denies the proof author.
 
 # 6. Behavioral invariants
 
-1. **One-prompt invariant**  
-   Routine orchestration must not leak into the user interaction.
-
-2. **Authority-separation invariant**  
-   Contract completeness, production implementation, behavioral proof, and failed-proof diagnosis must remain distinct responsibilities.
-
-3. **Contract-authority invariant**  
-   Downstream tools may clarify evidence but may not silently redefine required behavior.
-
-4. **Production-authority invariant**  
-   All material production implementation and production repair goes through `master-coder`.
-
-5. **Convergence-not-proof invariant**  
-   `CONVERGED` does not mean behavior is verified.
-
-6. **Proof-not-completeness invariant**  
-   A passing behavioral proof does not mean the entire contract is complete.
-
-7. **Real-behavior invariant**  
-   Behavioral verification must prefer real executable behavior and relevant observables over structural proxies.
-
-8. **Failed-versus-inconclusive invariant**  
-   A proof that has not established product failure must not be classified as `FAILED`.
-
-9. **Diagnosis-before-repair invariant**  
-   Actual failed proof is causally diagnosed before production repair is chosen.
-
-10. **Same-claim invariant**  
-    A repair must be checked against the same behavioral claim that exposed the defect.
-
-11. **Return-outward invariant**  
-    After a behavioral repair succeeds, the workflow returns to convergence rather than staying inside debugging.
-
-12. **Coverage invariant**  
-    Final behavioral verification cannot omit a contract-required executable behavior silently.
-
-13. **Freshness invariant**  
-    Production changes invalidate affected behavioral evidence.
-
-14. **Final-state invariant**  
-    Completion requires final convergence and full behavioral proof on the same final implementation state.
-
-15. **Bounded-loop invariant**  
-    Autonomous loops must show meaningful evidence-based progress or terminate in a truthful blocker rather than modifying indefinitely.
-
-16. **Expectation-stability invariant**  
-    Once a behavioral claim has exposed a failure, verifier repair may not weaken or redefine its expected result without authoritative semantic change.
-
-17. **Independent-acceptance invariant**  
-    Final `COMPLETE` requires a fresh read-only completion audit; the coordinating implementation context cannot be the sole accepter of its own completion claim.
-
-18. **Replica-target invariant**  
-    When a contract explicitly defines a source and replacement/replica target, proof must establish execution of the target for the behavior claimed.
-
-
-19. **Semantic-conflict invariant**  
-    Obligations that cannot jointly hold must be surfaced as a contract-level conflict rather than converted into alternating implementation repairs.
-
-20. **Expectation-history invariant**  
-    The original expected observable and its contract source must remain available after verifier changes so the final audit can detect weakening.
-
-21. **Scalable-independent-audit invariant**  
-    Final completion acceptance may be partitioned for context scalability, but every required partition must be independently accepted and aggregation must not average away rejection or inconclusive results.
+1. **One-prompt.** Routine orchestration must not leak into the user interaction.
+2. **Authority-separation.** Contract completeness, production implementation, behavioral proof, and failed-proof diagnosis must remain distinct responsibilities.
+3. **Contract-authority.** Downstream tools may clarify evidence but may not silently redefine required behavior.
+4. **Production-authority.** All material production implementation and production repair goes through `master-coder` (in Claude Code `master-coder-ICAA`, §3.5).
+5. **Convergence-not-proof.** `CONVERGED` does not mean behavior is verified.
+6. **Proof-not-completeness.** A passing behavioral proof does not mean the entire contract is complete.
+7. **Real-behavior.** Behavioral verification must prefer real executable behavior and relevant observables over structural proxies.
+8. **Failed-versus-inconclusive.** A proof that has not established product failure must not be classified as `FAILED`.
+9. **Diagnosis-before-repair.** Actual failed proof is causally diagnosed before production repair is chosen.
+10. **Same-claim.** A repair must be checked against the same behavioral claim that exposed the defect.
+11. **Return-outward.** After a behavioral repair succeeds, the workflow returns to convergence rather than staying inside debugging.
+12. **Coverage.** Final behavioral verification cannot omit a contract-required executable behavior silently.
+13. **Freshness.** Production changes invalidate affected behavioral evidence.
+14. **Final-state.** Completion requires final convergence and full behavioral proof on the same final implementation state.
+15. **Bounded-loop.** Autonomous loops must show meaningful evidence-based progress or pause on a truthful blocker for the Architect; a persistent failure follows the 8-round cycle of §4.3, whose round 8 pauses for the Architect's reply, and is never changed indefinitely without that pause.
+16. **Expectation-stability.** Once a behavioral claim has exposed a failure, verifier repair may not weaken or redefine its expected result without authoritative semantic change.
+17. **Independent-acceptance.** Final `COMPLETE` requires a fresh read-only completion audit; the coordinating implementation context cannot be the sole accepter of its own completion claim.
+18. **Replica-target.** When a contract explicitly defines a source and replacement/replica target, proof must establish execution of the target for the behavior claimed.
+19. **Semantic-conflict.** Obligations that cannot jointly hold must be surfaced as a contract-level conflict rather than converted into alternating implementation repairs.
+20. **Expectation-history.** The original expected observable and its contract source must remain available after verifier changes so the final audit can detect weakening.
+21. **Scalable-independent-audit.** Final completion acceptance may be partitioned for context scalability, but every required partition must be independently accepted and aggregation must not average away rejection or inconclusive results.
 
 ---
 
@@ -828,103 +403,22 @@ Only after that decision updates or resolves the contract authority does impleme
 
 ## 7.1 Integration principle
 
-Code Commander does not install several full frameworks and allow them to compete for control.
-
-It adopts the strongest capability from each project and gives that capability one bounded responsibility.
-
-```text
-Spec Kit-derived convergence
-        = contract completeness
-
-master-coder
-        = production implementation
-
-pstack-derived verification
-        = behavioral correctness
-
-diagnose-failed-proof
-        = failed-proof diagnosis
-
-Code Commander
-        = orchestration and continuation
-```
-
-The integration must preserve those boundaries.
-
-## 7.2 Spec Kit capability retained
-
-Retain the behavior of the Spec Kit convergence model that is useful for contract completion:
-
-- compare authoritative intent with current implementation;
-- classify unresolved work as `MISSING`, `PARTIAL`, `CONTRADICTS`, or `UNREQUESTED`;
-- keep findings traceable to source intent;
-- repeat implementation and convergence until no unresolved gap remains.
-
-Do not require the user to operate the full Spec Kit authoring/planning command chain when an authoritative development contract already exists.
-
-Code Commander does not need Spec Kit to become the product specification authority. The existing contract already has that role.
-
-Code Commander must use a **convergence adapter** derived from Spec Kit's convergence semantics. It must not install or invoke Spec Kit's implementation lifecycle as a competing workflow.
-
-`tasks.md`, `/speckit.implement`, and Spec Kit planning artifacts are not sources of product intent unless the authoritative development contract explicitly incorporates them.
+Code Commander does not install several full frameworks and allow them to compete for control. It adopts the strongest capability from each project and gives that capability one bounded responsibility (§2.8). The integration must preserve those boundaries. Copied upstream text keeps its MIT copyright and permission notice. Do not require the user to operate the full Spec Kit authoring/planning command chain when an authoritative development contract already exists.
 
 ## 7.3 pstack capability retained
 
-Retain pstack's behavioral-verification model:
-
-- maintain an explicit verification map;
-- drive the real system surface when practical;
-- define the expected observable before accepting proof;
-- treat proxy evidence as weaker than direct behavioral evidence;
-- verify small changed units before accumulating more work;
-- perform a final broad verification pass;
-- distinguish verifier failure from product failure;
-- invalidate stale proof when relevant state changes;
-- debug from reproduced evidence rather than from speculation.
-
-Do not import pstack as a competing implementation authority.
-
-The contract-to-behavior link in the verification map is a Code Commander adaptation; pstack's native feature map is user-facing rather than contract-clause-centric. Preserve pstack's feature/entry-point/driver/observable shape while using the contract only to identify which behaviors must be proved.
-
-When the verification map or relevant product surfaces materially change, run the pstack maintenance/drift check before relying on the map as final evidence. Its steps (re-read each feature's source, re-drive every feature live, triage into doc drift, harness gap or product gap) are copied into a project skill with pstack's MIT notice, because the upstream skill is not model-invocable. The proof author applies doc-drift and harness-gap corrections; product gaps return to convergence.
-
-`master-coder` remains the production writer.
+pstack mechanics serve only the fallback (§3.6.2, §12.6, §12.7); the testing skills realise its behavioral-verification model by default. Do not import pstack as a competing implementation authority.
 
 ## 7.4 `master-coder` integration
 
-Code Commander gives `master-coder` a bounded engineering unit containing:
-
-- the plain-language contract behavior being satisfied or repaired;
-- the convergence finding or diagnosed root cause;
-- relevant constraints and non-goals;
-- the behavioral evidence that will later determine whether the change worked.
-
-Code Commander should not tell `master-coder` which classes, functions, or architecture to create unless the contract itself requires them.
-
-`master-coder` returns the production change to the same logical Code Commander run.
+Code Commander gives `master-coder` a bounded engineering unit containing the plain-language contract behavior being satisfied or repaired, the convergence finding or diagnosed root cause, the relevant constraints and non-goals, and the behavioral evidence that will later determine whether the change worked (§12.5). `master-coder` returns the production change to the same logical Code Commander run.
 
 ## 7.5 `diagnose-failed-proof` integration
 
-`diagnose-failed-proof` receives:
-
-- the exact failed behavioral claim;
-- the expected observable;
-- the actual observable;
-- the command/driver or execution path used;
-- relevant runtime evidence;
-- the production state under test.
-
-It returns a typed causal diagnosis and the evidence supporting that diagnosis.
-
-It does not write production code.
-
-Diagnostic experimentation that may mutate files runs only in an exact copy of the current working tree, uncommitted changes included, and the copy is discarded afterwards. A git worktree created from a branch or HEAD does not qualify. Without such a copy, diagnosis is read-only as defined in §3.7.
+With the testing skills, `execute-testing-forces` diagnoses its own red tests and Code Commander receives the typed verdict (§3.7). Under the fallback, `diagnose-failed-proof` receives the exact failed behavioral claim, the expected and actual observables, the command/driver or execution path used, the relevant runtime evidence and the production state under test, and returns a typed causal diagnosis with the evidence supporting it. It does not write production code. Diagnostic experimentation that may mutate files follows the copy rule of §3.7.
 
 ---
-
 # 8. Runtime state model
-
-The runtime state should remain conceptually small.
 
 ```text
 GROUNDING
@@ -933,41 +427,51 @@ BUILDING_SEMANTIC_INVENTORY
     ↓
 CHECKING_SEMANTIC_CONFLICTS
     ├─ conflict → HUMAN_DECISION
-    └─ coherent → CONVERGING
+    └─ coherent → AUTHORING_PROOF (after a re-grounding: CONVERGING in a fallback run; the test route of AUTHORING_PROOF in a testing-skills run whose whole-scope deploy run is DONE, when no test entry is to be added or changed)
+
+AUTHORING_PROOF                 (owner: deploy-testing-forces, once for the whole scope, and after a re-grounding a scoped deploy run over the changed entries, §3.6.1; fallback: proof author, per gap, §11.1)
+    ├─ testing skills: a skill change of §3.6.3 missing at run start → BLOCKED (CC3-37)
+    ├─ testing skills: DONE, no open question → the test route: FOCUSED_VERIFY when a built test was added or changed, is still red or is not yet `VERIFIED`; otherwise CONVERGING
+    ├─ testing skills: DONE with open questions → HUMAN_DECISION; an answer that changes the contract, or what a written test must assert → GROUNDING (§3.6.1); any other answer → the test route
+    ├─ fallback: the entry needs no executable proof → IMPLEMENTING, with its authoritative evidence form
+    ├─ fallback: the gap's proof exists or is written, and fails before implementation → IMPLEMENTING
+    ├─ fallback: the proof passes before implementation → CONVERGING, which re-assesses the entry with that evidence
+    └─ fallback: the behavior has no existing or contract-named surface to drive → HUMAN_DECISION (CC3-18)
 
 CONVERGING
-    ├─ unresolved gap → AUTHORING_PROOF
-    └─ no gap → COVERAGE_RECONCILIATION
-
-AUTHORING_PROOF                 (owner: proof author, §11.1)
-    ├─ the entry needs no executable proof → IMPLEMENTING, with its authoritative evidence form
-    ├─ the gap's proof exists or is written, and fails before implementation → IMPLEMENTING
-    ├─ the proof passes before implementation → CONVERGING, which re-assesses the entry with that evidence
-    └─ the behavior has no existing or contract-named surface to drive → HUMAN_DECISION (CC3-18)
+    ├─ testing skills: a stub is unreplaced → IMPLEMENTING with the next unit (§12.4)
+    ├─ testing skills: no stub is unreplaced, and a gap remains → the route of §4.1: REPAIRING_COVERAGE, REPAIRING_PRODUCTION or HUMAN_DECISION
+    ├─ fallback: unresolved gap → AUTHORING_PROOF for that gap
+    └─ no gap and, with the testing skills, no stub is unreplaced → COVERAGE_RECONCILIATION
 
 IMPLEMENTING
+    ├─ testing skills: the handoff named no built test and returned with no newly built test and no checkpoint stop (§3.6.1) → CONVERGING; if it replaced no stub → HUMAN_DECISION first (§12.4), whose answer leads to GROUNDING when it changes the contract or what a written test must assert, otherwise to CONVERGING
     ↓
 FOCUSED_VERIFY
     ├─ VERIFIED → CONVERGING
     ├─ FAILED → DIAGNOSING
-    └─ INCONCLUSIVE → PROOF_CAPABILITY
+    └─ INCONCLUSIVE → testing skills: the same verify state again, within the time budget (§4.2); fallback: PROOF_CAPABILITY
 
-DIAGNOSING
+DIAGNOSING                      (owner: execute-testing-forces' own pair; fallback: diagnose-failed-proof)
     ├─ production cause → REPAIRING_PRODUCTION
-    ├─ verifier cause → REPAIRING_VERIFIER
-    ├─ environment/access → PROOF_CAPABILITY or BLOCKED
+    ├─ test defect within its contract entry → REPAIRING_VERIFIER
+    ├─ contract entry contradicts the contract → HUMAN_DECISION; approved → a scoped deploy run rewrites the entry and its test (§3.6.1), then the test route of AUTHORING_PROOF (fallback: FOCUSED_VERIFY) (derived, not ruled)
+    ├─ the pair cannot decide whether the test is wrong → a failed round of the claim's repair cycle; Code Commander resumes the skill for the next round (§3.6.1, §3.6.3 item 4), whose diagnosis is this state again (§4.3; derived, not ruled: reading R1 after 04:32)
+    ├─ verifier cause (fallback) → REPAIRING_VERIFIER
+    ├─ fallback: environment/access → PROOF_CAPABILITY or BLOCKED
     └─ semantic authority → HUMAN_DECISION
 
 REPAIRING_PRODUCTION
     ↓
 FOCUSED_VERIFY
 
-REPAIRING_VERIFIER              (owner: proof author, §11.1)
-    ├─ the repair edits a registered test → HUMAN_DECISION first (human approval, §11.1)
+REPAIRING_VERIFIER              (owner: deploy-testing-forces' repair-one-test step, writing the fix of the current round of the 8-round cycle, §4.3; fallback: the proof author for tests it wrote; a test deploy-testing-forces wrote is fixed by the repair-one-test step, §3.6.2)
+    ├─ fallback: the repair edits a registered test that `deploy-testing-forces` did not write, the proof author's own included → HUMAN_DECISION first (§11.1); a test `deploy-testing-forces` wrote is fixed as §3.6.2 says (that exclusion is derived, not ruled)
+    ├─ a testing skill's fix within the test's contract entry needs no question: ADR-CCTF-CC-TEST-FLOW (19:21) is its logged decision
     ↓
 FOCUSED_VERIFY
 
-PROOF_CAPABILITY                (owner: proof author; production seams: master-coder)
+PROOF_CAPABILITY                (fallback only; owner: proof author; production seams: master-coder)
     ↓
 FOCUSED_VERIFY or BLOCKED
 
@@ -975,26 +479,44 @@ COVERAGE_RECONCILIATION
     ├─ uncovered required behavior → REPAIRING_COVERAGE
     └─ coverage complete → FINAL_VERIFY
 
-REPAIRING_COVERAGE              (owner: proof author, §11.1)
+REPAIRING_COVERAGE              (owner: a scoped deploy run, §3.6.1; fallback: proof author, §11.1)
     ↓
-FOCUSED_VERIFY for the new entry, then COVERAGE_RECONCILIATION
+testing skills: the test route of AUTHORING_PROOF; fallback: FOCUSED_VERIFY for the new entry, then COVERAGE_RECONCILIATION
 
-HUMAN_DECISION
-    ├─ the answer changed the contract → GROUNDING
+HUMAN_DECISION                  (the run is paused until the answer)
+    ├─ the answer changed the contract, or what a written test must assert (§3.6.1) → GROUNDING
     └─ otherwise → the state that raised the question
 
-any state
-    └─ operational budget or per-claim repair-round cap reached (§11.8) → HUMAN_DECISION (the budget or repair-cap question); never BLOCKED by itself
+BLOCKED                         (the run's own blocker, such as a missing skill change (CC3-37) or a fallback environment blocker; a testing skill's BLOCKED is HUMAN_DECISION instead; paused, never ended; same exits as HUMAN_DECISION, §11.6)
 
-FINAL_VERIFY
+STOPPED                         (terminal; entered from any state on the Architect's hook-recorded stop, §1.3, CC3-38)
+
+any state
+    └─ operational budget spent (§11.8) → HUMAN_DECISION (the budget question); never BLOCKED by itself
+
+any state in which Code Commander runs a testing skill (not the completion audit's re-run, whose refusal or BLOCKED is an INCONCLUSIVE partition, §11.7)
+    ├─ a skill refusal or BLOCKED → HUMAN_DECISION (§3.6.1); the repair-one-test step's refusal of a fix is instead that test-fix round's failure (§4.3)
+    └─ a compatibility crash or error → HUMAN_DECISION: the fallback question (§3.6.2)
+
+any repair state
+    └─ each claim's repair rounds, and each test's test-fix rounds, run in repeating 8-round cycles (§4.3):
+       rounds 1–4 the contract's ordinary repair: the skill's diagnosis, then the implementer's repair
+         (under the fallback, diagnose-failed-proof); for test-fix rounds, the skill's own fix rounds;
+       rounds 5–7 a fix the evaluator–auditor pair works out with graphify (map updated first) and systematic-debugging;
+       round 8 → HUMAN_DECISION: Code Commander runs informed-recommendation and explains the situation to the
+         Architect conceptually in at most 150 words with that recommendation, and the run pauses for the reply;
+         the fix that carries out the reply is round 8's fix; if the claim is still red after it, the next round
+         is round 1 of a new cycle, with no cap (derived, not ruled: reading R5).
+
+FINAL_VERIFY                    (testing skills: one execute-testing-forces run with --full to DONE)
     ├─ VERIFIED → FINAL_COMPLETION_AUDIT
-    ├─ FAILED → DIAGNOSING
-    └─ INCONCLUSIVE → PROOF_CAPABILITY
+    ├─ FAILED (testing skills: a WAITING_BUILDER makes that --full skill run FAILED as final evidence; the Code Commander run continues, §3.6.1 At the end) → DIAGNOSING
+    └─ INCONCLUSIVE → testing skills: the same verify state again, within the time budget (§4.2); fallback: PROOF_CAPABILITY
 
 FINAL_COMPLETION_AUDIT
     ├─ ACCEPTED → COMPLETE
-    ├─ REJECTED → CONVERGING or coverage/proof repair, according to finding
-    └─ INCONCLUSIVE / unavailable → truthful blocker; not COMPLETE
+    ├─ REJECTED → the state that owns the finding, for example CONVERGING for an implementation gap or an omitted behaviour, REPAIRING_COVERAGE for an uncovered behaviour, DIAGNOSING for a test that fails in the audit re-run; an unresolved semantic conflict → HUMAN_DECISION (derived, not ruled)
+    └─ INCONCLUSIVE naming rerun-cap → informed-recommendation checks the run for drift; Code Commander follows its recommendation (§11.7); any other INCONCLUSIVE / auditor unavailable → BLOCKED (paused, §11.6); never COMPLETE
 ```
 
 After any production repair triggered from `FINAL_VERIFY`, successful focused verification returns to `CONVERGING`, not directly to `FINAL_VERIFY`.
@@ -1003,188 +525,95 @@ After any production repair triggered from `FINAL_VERIFY`, successful focused ve
 
 # 9. Atomic requirements
 
-These requirements formalize the semantic model above. They do not introduce new architecture.
+**CC3-01 Natural-language front door.** WHEN the user asks to implement or execute an authoritative development contract, Code Commander SHALL start and continue from that request without manual framework commands.
 
-## CC3-01 — Natural-language front door
+**CC3-02 Exact contract grounding.** WHEN a run starts, Code Commander SHALL identify the exact authoritative contract and preserve its identity for the logical run.
 
-WHEN the user asks to implement or execute an authoritative development contract,  
-THE Code Commander workflow  
-SHALL start and continue from that request without requiring manual framework commands.
+**CC3-03 Convergence owns contract-completion assessment.** WHEN Code Commander needs to know what contract work remains, Code Commander SHALL use Spec Kit-style convergence semantics rather than Code Commander-specific requirement-token heuristics.
 
-## CC3-02 — Exact contract grounding
+**CC3-04 Bounded completion unit.** WHEN implementation work remains, Code Commander SHALL hand on one bounded unit, selected as §12.4 says, that can be implemented and subsequently verified.
 
-WHEN a run starts,  
-THE Code Commander workflow  
-SHALL identify the exact authoritative contract and preserve its identity for the logical run.
+**CC3-05 Production implementation authority.** WHEN a material production change or production repair is required, Code Commander SHALL route that work through `master-coder`.
 
-## CC3-03 — Convergence owns contract-completion assessment
+**CC3-06 Focused verification after material production change.** WHEN `master-coder` materially changes behavior, Code Commander SHALL run focused behavioral verification before treating the change as a successful completion unit.
 
-WHEN Code Commander needs to know what contract work remains,  
-THE workflow  
-SHALL use Spec Kit-style convergence semantics rather than Code Commander-specific requirement-token heuristics.
+**CC3-07 Real behavioral evidence.** WHEN a contract behavior requires executable verification, its proof (a registered test; under the fallback, a map entry's driver) SHALL drive a real system surface, or the closest faithful executable surface, and assert the contract-relevant observable.
 
-## CC3-04 — Bounded completion unit
+**CC3-08 Explicit verification states.** WHEN focused behavioral verification runs, Code Commander SHALL classify the result as `VERIFIED`, `FAILED`, or `INCONCLUSIVE` according to evidence, without treating absence of proof as product failure; a testing skill's refusal or `BLOCKED` is none of these and follows §3.6.1.
 
-WHEN convergence reports unresolved implementation gaps,  
-THE Code Commander workflow  
-SHALL select a bounded gap that can be implemented and subsequently verified.
+**CC3-09 Failed proof requires diagnosis.** WHEN accepted behavioral proof returns `FAILED`, Code Commander SHALL obtain the typed diagnosis of §3.7 (with the testing skills, `execute-testing-forces`' audited diagnosis; under the fallback, `diagnose-failed-proof`) before selecting a production repair.
 
-## CC3-05 — Production implementation authority
+CC3-10 is merged into CC3-05, and its number is not reused.
 
-WHEN a material production change or production repair is required,  
-THE Code Commander workflow  
-SHALL route that work through `master-coder`.
+**CC3-11 Same behavioral claim after repair.** WHEN a repair answers a failed proof, Code Commander SHALL treat the defect as repaired only when that same claim's proof passes again; with the testing skills that is `execute-testing-forces`' rerun of the affected tests, which Code Commander does not select.
 
-## CC3-06 — Focused verification after material production change
+**CC3-12 Inconclusive proof routes to evidence capability.** WHEN behavioral truth cannot currently be established, Code Commander SHALL classify the result `INCONCLUSIVE`, never `FAILED` or `VERIFIED`. Under the fallback it repairs the evidence capability, environment or access; with the testing skills only a skill run that ended without a result is `INCONCLUSIVE`, and it is run again within the time budget, while a refusal or `BLOCKED` follows §3.6.1.
 
-WHEN `master-coder` materially changes behavior,  
-THE Code Commander workflow  
-SHALL run focused behavioral verification before treating the change as a successful completion unit.
+**CC3-13 Successful repair returns to convergence.** WHEN a failed behavioral claim becomes verified after repair, Code Commander SHALL return to contract convergence before selecting further completion work or declaring completion.
 
-## CC3-07 — Real behavioral evidence
+**CC3-14 Behavioral coverage reconciliation.** WHEN convergence reports no unresolved contract gap, Code Commander SHALL confirm that every contract-required executable behavior is proved by at least one test of the `deploy-testing-forces` contract (under the fallback, a behavioral-verification-map entry) or has an explicitly justified alternative evidence route.
 
-WHEN a contract behavior requires executable verification,  
-THE behavioral verifier  
-SHALL drive an appropriate real system surface or the closest faithful executable surface and evaluate the contract-relevant observable.
+**CC3-15 Final full behavioral verification.** WHEN convergence is clean and verification coverage is complete, Code Commander SHALL execute the whole suite through `execute-testing-forces` with `--full` (under the fallback, the full behavioral-verification map) against the exact current implementation state.
 
-## CC3-08 — Explicit verification states
+**CC3-16 Freshness.** WHEN a production change can affect previously verified behavior, Code Commander SHALL treat the affected prior behavioral evidence as stale.
 
-WHEN focused behavioral verification runs,  
-THE workflow  
-SHALL classify the result as `VERIFIED`, `FAILED`, or `INCONCLUSIVE` according to evidence, without treating absence of proof as product failure.
+**CC3-17 Final completion.** Code Commander SHALL emit `COMPLETE` only when convergence is current, required behavioral coverage is complete, full behavioral verification is current and successful, no later production change invalidates it, no unresolved blocker remains and, in a testing-skills run, no stub is left unreplaced (§12.11).
 
-## CC3-09 — Failed proof requires diagnosis
+**CC3-18 Semantic ambiguity.** WHEN authoritative evidence permits materially different externally relevant interpretations, Code Commander SHALL ask the Architect (§1.3, after the contract screen) instead of inventing the missing decision.
 
-WHEN accepted behavioral proof returns `FAILED`,  
-THE Code Commander workflow  
-SHALL invoke `diagnose-failed-proof` before selecting a production repair.
+**CC3-19 Repair cycle.** WHEN a claim's repair or a test's fix is in round 5, 6 or 7 of its repeating 8-round cycle (§4.3), Code Commander SHALL hand on, without asking the Architect, only a fix that the evaluator–auditor pair has worked out from all the relevant code with `graphify` (map updated first) and `systematic-debugging`; AND WHEN it reaches round 8, Code Commander SHALL run `informed-recommendation`, explain the situation to the Architect conceptually in at most 150 words with that recommendation, and pause the run for the reply; and SHALL carry out the reply as round 8's fix; if the claim is still red, its next round is round 1 of a new cycle, with no cap (derived, not ruled; R5). A test fix in any round is written only by `deploy-testing-forces`' repair-one-test step.
 
-## CC3-10 — Diagnosis does not own production repair
+**CC3-20 Semantic Contract Inventory.** WHEN a contract is grounded, Code Commander SHALL create one semantic inventory of material contract behaviors and constraints, with plain-language meaning and source references, without using requirement-looking tokens as semantic authority.
 
-WHEN `diagnose-failed-proof` identifies a production defect,  
-THE workflow  
-SHALL route the production repair through `master-coder`.
+**CC3-21 Expected-result stability.** WHEN an executable behavioral claim is defined, Code Commander SHALL derive its expected observable from authoritative contract semantics or already accepted evidence before using the implementation under test to judge that expectation; after a failure, verifier repair SHALL NOT weaken that expected result without authoritative semantic change.
 
-## CC3-11 — Same behavioral claim after repair
+**CC3-22 Independent final completion audit.** WHEN convergence is clean, required behavioral coverage is complete, and final behavioral verification is current and successful, Code Commander SHALL obtain a fresh completion audit that writes nothing in the checkout and re-executes the current proof commands in its own exact working-tree copy, recorded at the current state key (§11.3, §11.7), before emitting `COMPLETE`.
 
-WHEN a repair is made in response to failed behavioral proof,  
-THE workflow  
-SHALL rerun the proof for the same behavioral claim before considering the defect repaired.
+**CC3-23 Spec Kit adapter boundary.** Code Commander SHALL use Spec Kit-style convergence through an adapter and SHALL NOT make `tasks.md`, `/speckit.implement`, or Spec Kit's implementation lifecycle a competing intent or production authority.
 
-## CC3-12 — Inconclusive proof routes to evidence capability
+**CC3-24 Diagnostic isolation.** WHEN diagnosis may mutate files, Code Commander SHALL run it only in an exact, discarded copy of the current working tree, uncommitted changes included; otherwise diagnosis SHALL edit no file.
 
-WHEN behavioral truth cannot currently be established,  
-THE workflow  
-SHALL treat the result as `INCONCLUSIVE` and repair the evidence capability, environment, or access rather than declaring the product failed or verified.
+**CC3-25 Replacement/replica proof profile.** WHEN the authoritative contract explicitly defines a source implementation and a replacement or replica target, Code Commander SHALL require behavioral proof that establishes execution of the target for the behavior claimed and, when parity with a pinned source is part of the contract, SHALL establish the relevant source baseline before treating target divergence as a defect.
 
-## CC3-13 — Successful repair returns to convergence
+**CC3-26 Early semantic-conflict check.** WHEN the Semantic Contract Inventory is created or materially changed, Code Commander SHALL identify material obligations that cannot jointly hold and SHALL obtain one grouped semantic decision before implementation proceeds.
 
-WHEN a failed behavioral claim becomes verified after repair,  
-THE Code Commander workflow  
-SHALL return to contract convergence before selecting further completion work or declaring completion.
+**CC3-27 Reciprocal-reopen conflict detection.** WHEN repairing one obligation predictably reopens another obligation that had already been verified, Code Commander SHALL evaluate whether the obligations are semantically compatible before continuing ordinary repair; if they cannot be satisfied together, it SHALL put the grouped conflict to the Architect as one decision (§1.3).
 
-## CC3-14 — Behavioral coverage reconciliation
+**CC3-28 Expectation Baseline persistence.** WHEN an executable expectation is first defined, Code Commander SHALL append its Expectation Baseline row (§3.6.2) to the append-only expectation log, so that no later verifier change can erase the original acceptance meaning. In a testing-skills run a hook SHALL append one row per test, with its contract entry's expected outcome, when `deploy-testing-forces` is `DONE`, and rows after each exit 0 of the repair-one-test step or a scoped deploy run; in a slice's run it SHALL also append one row per carried test at the scoped start (§11.1).
 
-WHEN convergence reports no unresolved contract gap,  
-THE workflow  
-SHALL confirm that every contract-required executable behavior is represented in the behavioral-verification map or has an explicitly justified alternative evidence route.
+**CC3-29 Scalable completion audit.** WHEN the final completion audit cannot be performed reliably in one fresh context because of contract or evidence size, Code Commander SHALL partition the audit across fresh read-only auditors using complete inventory coverage and mechanical aggregation in which any rejection rejects, any inconclusive result prevents acceptance, and only all-accepted partitions produce `ACCEPTED`.
 
-## CC3-15 — Final full behavioral verification
+**CC3-30 Tests written first by deploy-testing-forces.** WHEN a testing-skills run starts on a contract or phase, Code Commander SHALL have `deploy-testing-forces` write and check every test of the scope, and SHALL start no implementation until that skill is `DONE` and any open question it lists has been put to the Architect.
 
-WHEN convergence is clean and verification coverage is complete,  
-THE workflow  
-SHALL execute the full required behavioral-verification map against the exact current implementation state.
+**CC3-31 Tests run only by execute-testing-forces.** WHEN tests must run in a testing-skills run, after a change or for the final pass, Code Commander SHALL run them only through `execute-testing-forces`, including the mutants §3.6.1 *Which mutants* allows, SHALL let that skill choose them, and SHALL NOT run pytest or the mutation tool itself, nor let the implementer run them other than through `execute-testing-forces` at its checkpoints (§3.6.1).
 
-## CC3-16 — Freshness
+CC3-32 is retired, and its number is not reused.
 
-WHEN a production change can affect previously verified behavior,  
-THE workflow  
-SHALL treat the affected prior behavioral evidence as stale.
+**CC3-33 Fallback only with approval.** WHEN a testing skill crashes or errors for a compatibility reason, Code Commander SHALL use the earlier proof mechanism only after explaining to the Architect, conceptually in at most 150 words, what failed and how the tests would run under it, and receiving the Architect's approval. It SHALL NEVER use it for a skill stop on a question, a cap or a refusal. Once approved, the fallback SHALL cover the whole rest of the run (§3.6.2).
 
-## CC3-17 — Final completion
+**CC3-34 Tests change only through the skills.** WHEN `execute-testing-forces`' audited diagnosis finds a test defective, Code Commander SHALL change the test only through `deploy-testing-forces`. Within the test's contract entry and without asking, the change is the fix of the current test-fix round (§4.3): rounds 1–4, the skill's audited fix; rounds 5–7, the evaluator–auditor pair's accepted fix; round 8, the fix the Architect's reply directs (R5). A change to the entry itself needs the Architect's recorded approval. An undecided test is not changed; it is a red test in its next round (§4.3; readings R1, R3, derived, not ruled).
 
-THE Code Commander workflow  
-SHALL emit `COMPLETE` only when convergence is current, required behavioral coverage is complete, full behavioral verification is current and successful, no later production change invalidates it, and no unresolved blocker remains.
+**CC3-35 Evidence-bound completion.** WHEN the completion audit of a testing-skills run accepts a claim, Code Commander SHALL bind that acceptance to the digests of the testing skills' evidence records it read, and SHALL NOT emit `COMPLETE` once any of those records has changed or when the set is empty.
 
-## CC3-18 — Semantic ambiguity
+**CC3-36 Production code only where tests exist.** WHEN the implementer is handed a unit in a testing-skills run, Code Commander SHALL name in the handoff exactly the unit's tests, all registered from `deploy-testing-forces`; a repair handoff SHALL name only built tests and tests already handed over (§12.4), and no handoff SHALL mix the two; no implementer starts before that skill is `DONE` for the whole scope (CC3-30), and the completion audit rejects changed production code that no registered test reaches (§12.12).
 
-WHEN authoritative evidence permits materially different externally relevant interpretations,  
-THE Code Commander workflow  
-SHALL ask the responsible human instead of inventing the missing decision.
+**CC3-37 Required skill changes present.** WHEN a testing-skills run starts, Code Commander SHALL probe for each skill change of §3.6.3, the scoped deploy run and the repair-one-test step's entry write included, and, if any is absent, SHALL NOT start but pause the run as `BLOCKED`, naming what is missing.
 
-## CC3-19 — Bounded autonomous repair
+**CC3-38 The run ends only on the Architect's word.** WHILE a run is not `COMPLETE`, Code Commander SHALL end it only by entering `STOPPED`, and only after the hook has recorded the Architect's stop (§1.3). Every other halt (a skill stop, a refusal, a `BLOCKED`, a spent budget, or a question to the Architect, the round-8 question included) SHALL only pause the run. A `STOPPED` run SHALL never resume.
 
-WHEN repeated repair attempts do not produce meaningful progress toward the same discriminating proof,  
-THE workflow  
-SHALL stop the repair loop and surface a truthful blocker or unresolved diagnostic condition rather than continuing indefinite modification.
+**CC3-39 Pair fixes recorded by the hook.** WHEN a claim's repair or a test's fix is in round 5, 6 or 7 of its 8-round cycle (§4.3), Code Commander SHALL hand on only a fix whose digest the hook recorded from the accepted-fix file the pair auditor's agent wrote. It SHALL count the round failed when that agent writes a no-fix file instead, or ends without writing either file (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW), each file only on the ladder it names. The hook SHALL count the pair evaluator's starts and deny a fifth start in a round (§4.3, §11.8).
 
----
+**CC3-40 Checkpoint runs isolated.** WHEN the implementer tests through `execute-testing-forces` inside a unit, Code Commander SHALL use a skill run folder of the implementer's own that moves no state of Code Commander's skill runs and counts toward no limit, and SHALL end the unit and return to Code Commander on any stop other than a code defect in that unit.
 
+CC3-41, CC3-42 and CC3-43 are retired, and their numbers are not reused.
 
-## CC3-20 — Semantic Contract Inventory
+**CC3-44 Slice plan accepted first.** WHEN a request names a whole contract, Code Commander SHALL start no slice until the plan check and a fresh read-only slice auditor have both accepted the slice plan exactly as it stands, and SHALL have every later change of the plan accepted the same way before slicing goes on (§12.4).
 
-WHEN a contract is grounded,  
-THE Code Commander workflow  
-SHALL create one semantic inventory of material contract behaviors and constraints, with plain-language meaning and source references, without using requirement-looking tokens as semantic authority.
-
-## CC3-21 — Expected-result stability
-
-WHEN an executable behavioral claim is defined,  
-THE workflow  
-SHALL derive its expected observable from authoritative contract semantics or already accepted evidence before using the implementation under test to judge that expectation; after a failure, verifier repair SHALL NOT weaken that expected result without authoritative semantic change.
-
-## CC3-22 — Independent final completion audit
-
-WHEN convergence is clean, required behavioral coverage is complete, and final behavioral verification is current and successful,  
-THE workflow  
-SHALL obtain a fresh completion audit that writes nothing and re-executes the current proof commands, recorded at the current state key (§11.3), before emitting `COMPLETE`.
-
-## CC3-23 — Spec Kit adapter boundary
-
-THE Code Commander workflow  
-SHALL use Spec Kit-style convergence through an adapter and SHALL NOT make `tasks.md`, `/speckit.implement`, or Spec Kit's implementation lifecycle a competing intent or production authority.
-
-## CC3-24 — Diagnostic isolation
-
-WHEN diagnosis may mutate files,  
-THE workflow  
-SHALL run it only in an exact, discarded copy of the current working tree, uncommitted changes included; otherwise diagnosis SHALL edit no file.
-
-## CC3-25 — Replacement/replica proof profile
-
-WHEN the authoritative contract explicitly defines a source implementation and a replacement or replica target,  
-THE workflow  
-SHALL require behavioral proof that establishes execution of the target for the behavior claimed and, when parity with a pinned source is part of the contract, SHALL establish the relevant source baseline before treating target divergence as a defect.
-
-## CC3-26 — Early semantic-conflict check
-
-WHEN the Semantic Contract Inventory is created or materially changed,  
-THE Code Commander workflow  
-SHALL identify material obligations that cannot jointly hold and SHALL obtain one grouped semantic decision before implementation proceeds.
-
-## CC3-27 — Reciprocal-reopen conflict detection
-
-WHEN repairing one obligation predictably reopens another obligation that had already been verified,  
-THE Code Commander workflow  
-SHALL evaluate whether the obligations are semantically compatible before continuing ordinary repair; if they cannot be satisfied together, it SHALL escalate the grouped conflict to human authority.
-
-## CC3-28 — Expectation Baseline persistence
-
-WHEN an executable behavioral expectation is first defined,  
-THE workflow  
-SHALL append its contract source, expected outcome and exact proof command to the append-only expectation log so later verifier changes cannot erase the original acceptance meaning.
-
-## CC3-29 — Scalable completion audit
-
-WHEN the final completion audit cannot be performed reliably in one fresh context because of contract or evidence size,  
-THE workflow  
-SHALL partition the audit across fresh read-only auditors using complete inventory coverage and mechanical aggregation in which any rejection rejects, any inconclusive result prevents acceptance, and only all-accepted partitions produce `ACCEPTED`.
+**CC3-45 Slices in order.** WHEN a slice plan is accepted, Code Commander SHALL put one slice at a time through a run of its own, in the plan's order; SHALL count a slice as done only when the stop gate has accepted its run's `COMPLETE` and the accepted state is committed; and SHALL then start the next slice without asking, until none is left or slicing pauses (§12.4).
 
 # 10. Acceptance evidence
 
-The implementation of Code Commander v3.2 is accepted by demonstrating the architecture through observable scenarios, not by checking that files or functions exist.
-
-At minimum, the implementation must demonstrate the following.
+The implementation of Code Commander v3.2 is accepted only by demonstrating these observable scenarios, not by showing that files or functions exist; at minimum it must demonstrate every row.
 
 | Requirement group | Required evidence |
 |---|---|
@@ -1201,7 +630,7 @@ At minimum, the implementation must demonstrate the following.
 | Coverage reconciliation | A seeded contract-required behavior omitted from the verification map blocks final completion |
 | Final integration | A regression visible only in full verification returns the run through diagnosis, repair, convergence, and final verification |
 | Freshness | A production change after prior proof forces affected proof to rerun |
-| Semantic ambiguity | A deliberately ambiguous contract decision produces a compact human decision request |
+| Semantic ambiguity | A deliberately ambiguous contract decision produces one compact question to the Architect (§1.3) |
 | Completion truth | `COMPLETE` is impossible when either contract convergence or final behavioral verification is not current and successful |
 | Semantic inventory completeness | A seeded material contract behavior omitted from the initial inventory is caught by the final auditor |
 | Expected-result stability | A failed verifier cannot be made green by weakening the expected observable without a contract-level semantic change |
@@ -1214,72 +643,69 @@ At minimum, the implementation must demonstrate the following.
 | Expectation history | A verifier change that weakens an expected observable is detected by comparing the current map with the persisted Expectation Baseline |
 | Scalable completion audit | A large contract can be partitioned across fresh read-only auditors without losing any inventory entry; one rejection rejects the final claim |
 | Stop gate | A run left in a working state cannot stop; a run in `HUMAN_DECISION` stops; an unchanged run file stops as no-progress |
-| Operational budgets | A repair round beyond the per-claim cap is denied; a spent session budget denies further tool calls |
+| Operational budgets | A repair handoff of a claim in round 5, 6 or 7 of its cycle without a hook-recorded pair fix is denied, and one with it is allowed; after round 7 has failed, the run pauses with the round-8 question, and the claim's round-8 handoff is denied until the hook has recorded the Architect's reply; that handoff carries out the reply, and if the claim is still red its next handoff is round 1 of a new cycle (derived, not ruled; R5); a round counts whenever it ends with the claim still red, an undecided verdict of the skill's pair included, and the hook counts from those events (derived, not ruled; R1, R5); no round count ends the run; the same holds for a test's test-fix rounds, which the hook counts per test id from the repair-one-test calls naming the test and the pair's no-fix files for it on the `test-fix` ladder, a no-fix file on the `repair` ladder counting none of them; a repair handoff naming no claim, or a test id not in the registered `test_contract.json`, is denied; an implementer handoff naming a built test (§3.6.1) is a repair handoff whatever the run file's phase, its round counted when it ends with the claim still red (§4.3); a unit handoff is not; a spent session budget denies further tool calls; a claim that goes green and red again restarts at round 1; a pair auditor that ends without a file counts a failed round with no pause (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW) |
 | Auditor command allowlist | An auditor's command that is not a current proof command is denied; a missing or unreadable verdict blocks `COMPLETE` |
-| Expectation freeze | The implementer's edit to a registered proof file is denied; a Driving bullet whose expected result differs from its first expectation-log row is rejected by the audit |
-| Proof before implementation | A gap's proof is recorded failing before its implementation handoff; a proof that passes before implementation is sent back to the proof author |
+| Expectation freeze | The implementer's edit to a registered proof file is denied; a Driving bullet whose expected result differs from its first expectation-log row is rejected by the audit; in a testing-skills run deploy `DONE` leaves one hook-written row per test, each exit 0 of the repair-one-test step or a scoped deploy run appends a row with `test_contract.json`'s new blob id, against which the audit re-run accepts the file, and a `test_contract.json` whose blob differs from its latest row, or a row that changes an entry's expected outcome and was not written by a scoped deploy run whose hook-recorded entry list holds it (§11.1), is rejected by the audit |
+| Proof before implementation | No implementer is started before `deploy-testing-forces` is `DONE`; under the fallback, a gap's proof is recorded failing before its implementation handoff and a proof that passes before implementation is not handed to the implementer: convergence re-assesses the entry, and a gap it still reports goes back to the proof author (§8) |
+| Runner stops routed | Each stop of the two skills (`WAITING_BUILDER`, `WAITING_SPEC`, a `FIX-`/`IMPROVE-` phase, `BLOCKED`, `DONE`, deploy's open questions) read from the skills' own run folders, with fixtures captured from real `lt_run.py` and `ptm_run.py` runs, maps to the route of §3.6.1; an unknown phase or a missing file the phase requires is refused |
+| Fallback gate | In a testing-skills run, starting the proof author without the Architect's recorded fallback approval is denied; with it, allowed |
+| Test-change route | An edit to a registered test by any context but `deploy-testing-forces` is denied (under the fallback, the proof author's own registered tests follow §11.1); its repair-one-test step within the entry is allowed without an approval; a change to a contract entry without the Architect's recorded approval is denied; a test run by the implementer other than through `execute-testing-forces` is denied; the deploy author's own red checks are never denied; the repair-one-test step refuses a fix that passes at its kept stub or whose literals differ from its contract entry, and accepts one that restores a drifted literal to the entry's value |
+| Evidence binding | Changing one evidence record the audit read, with the state key unchanged, voids the `ACCEPTED` verdict; an audit that read no record cannot support `COMPLETE` |
+| Mutation report record | An `advance` that exits 0 with the run at `DONE` leaves a hook-recorded `report.json` digest; a `report.json` changed afterwards, or one with no recorded digest, makes the audit `REJECTED`; an Edit or Write by the coordinator or the implementer into a skill run folder is denied |
 | Non-mutating diagnosis | A `FAILED` proof diagnosed without an exact working-tree copy edits no source file and leaves the state key unchanged |
+| Auditor re-execution | In a testing-skills run the audit re-run (§11.7) tests every registered test in a new skill run inside its own copy: a forged green record in the run's skill folder does not make a test that fails in the copy pass, and the audit is `REJECTED`; so is an `init` ending at `WAITING_BUILDER`, while a refusal or `BLOCKED` makes it `INCONCLUSIVE`; the audit leaves the checkout's state key and the run's skill folders unchanged |
+| Code only where tests exist | An implementer handoff in a testing-skills run that names no registered test, a test id not in `test_contract.json`, a unit handoff whose tests are not exactly the unit's, or one mixing built and unbuilt tests, is denied; a changed production file (§12.12) with an executable statement other than imports and definitions and no line reached by a registered test in the audit re-run's `depmap.json` makes the audit `REJECTED`; a changed test, a deleted or non-`.py` file, or a file of imports and definitions only does not reject; a line a test reaches only in a subprocess it starts counts as reached |
+| Unbuilt code | `COMPLETE` is denied while a stub of a registered test is unreplaced |
+| Slice plan | No slice starts from a plan that leaves a requirement out of every slice, estimates a slice above 500 production lines, was rejected by the slice auditor, or differs by one byte from the plan the auditor accepted; a re-plan without a new reason is refused; after 8 planning rounds without an accepted plan slicing pauses |
+| Slice order and commit | With two slices, the accepted `COMPLETE` of the first leaves one commit that holds exactly the accepted state, the first slice recorded as done and the second started without a question; with a further changed file, other than the contract, slicing pauses, commits nothing and does not count the slice as done; an interrupted slice continues in its own run |
+| Slice map update | No slice starts on a `graphify` map that is not current for the last commit; an update that fails pauses slicing with its reason and starts no slice |
+| Contract re-read | After a scoped deploy run, `resume` at `DONE` proves the new and changed tests and reruns no unaffected test; a strengthened test whose source entry did not change keeps its added outcomes, and an improvement test written back to `test_contract.json` appears once |
+| Required skill changes | With any change of §3.6.3 absent, a testing-skills run does not start and pauses `BLOCKED` naming it; with all present it starts |
+| Terminal stop | A message whose whole text is `STOP` or `stop` in any run state before `COMPLETE`, and an answer whose whole text is the stop option letter, each recorded by the hook, make the run `STOPPED` and the stop gate allows it; nothing else does: a message such as `Stop the map update and continue` does not, a skill `BLOCKED`, a refusal, a spent budget or the round-8 question leaves a resumable paused run; a later `Implement <contract>` starts a new logical run and leaves the `STOPPED` one stopped |
+| Pair record | An accepted-fix file written by the coordinator or any context but the pair auditor's agent is not recorded and cannot unlock a round-5, 6 or 7 fix; a handoff whose fix digest differs from the recorded one is denied; the pair auditor's no-fix file (§4.3) counts the round failed with no question; a fifth `cc-pair-evaluator` start for one round is denied, as is a start naming a round other than the claim's current one on its ladder or a start outside rounds 5–7 of the claim's cycle on that ladder, and after the fourth start any other repair handoff for that claim, or repair-one-test call for that test on the `test-fix` ladder, is denied until the auditor's accepted-fix or no-fix file is recorded, so a pair that never agrees reaches round 8 of its cycle, and so the round-8 question, on either ladder |
+| Checkpoint isolation | A checkpoint run's stop changes neither Code Commander's skill run folders nor any round count; a checkpoint stop other than a code defect in the unit ends the unit and returns to Code Commander |
+| Fallback scope | After an approved fallback, final verification runs the full map, the audit runs the map's proof commands, no later step runs `execute-testing-forces`, and the proof author's edit to a test `deploy-testing-forces` wrote is denied while the repair-one-test step's write of the proof author's diagnosed fix that keeps the expected values is allowed without a further approval |
 
 ---
 
 # 11. Implementation constraints
 
-Only constraints necessary to preserve the architecture are binding.
-
 ## 11.1 Single production writer
 
-Code Commander, convergence logic, behavioral verification, and diagnosis must not directly make material production changes.
-
-`master-coder` is the production implementation path.
+Only `master-coder` (§3.5) makes material production changes; Code Commander, convergence, behavioral verification and diagnosis must not.
 
 - Code Commander runs in the main conversation and never enters `master-coder` or, in Claude Code, `master-coder-ICAA`.
 - Each bounded unit is delegated to one implementer agent. The agent enters `master-coder` (in Claude Code, `master-coder-ICAA`; §3.5) through the host's skill-invocation tool; preloading the skill does not count as entry. In Claude Code a hook denies the implementer entering plain `master-coder` during a run.
 - Implementation runs in the foreground, one implementer at a time. No implementer spawns another implementer.
-- A **registered proof file** is a test or driver file listed in a claim's expectation-log row. It is either one the proof author wrote for that claim, or a **pre-written proof file**: a test the contract's phase row names as already written, for example the RED tests a test-first plan writes before any production phase. The proof author registers a pre-written proof file by its blob id without editing it, and runs it before implementation like any proof. A run supports both kinds in the same phase. Production paths are never registered. A hook denies file edits to registered proof files by the implementer, and by the proof author unless the verification ledger holds the human's approval for that file. The approval is recorded by a hook on the human's next message while the run file shows `HUMAN_DECISION`. An approved edit appends a new expectation-log row.
-- Non-production proof artifacts (verification-map entries, drivers, registered tests) have one writer, the **proof author**: a fresh context briefed from the contract and the inventory entry, which reads public entry points and does not read implementation bodies. A proof drives only an existing surface or one the contract names; it never invents a production interface. It owns `AUTHORING_PROOF`, `REPAIRING_VERIFIER`, `REPAIRING_COVERAGE` and the non-production part of `PROOF_CAPABILITY`. Production seams that `PROOF_CAPABILITY` needs go to `master-coder`.
-- Diagnosis and the completion auditor write nothing.
+- A **registered proof file** is a test or driver file listed in a claim's expectation-log row. It is either one the proof author wrote for that claim, or a **pre-written proof file**: a test the contract's phase row names as already written, for example the RED tests a test-first plan writes before any production phase. Under the fallback the proof author registers a pre-written proof file by its blob id without editing it and runs it before implementation like any proof, and a run supports both kinds in the same phase. In a testing-skills run a pre-written test is an input to `deploy-testing-forces` and is registered only if that skill accepts it (§3.6.1). Production paths are never registered.
+- A hook always denies file edits to registered proof files by the implementer. It denies them by the proof author always for a test `deploy-testing-forces` wrote, and for other registered files unless the verification ledger holds the Architect's approval for that file.
+- The approval is recorded by a hook on the Architect's next typed message while the run file shows `HUMAN_DECISION`, and only when that message begins with the question's approving option letter; any other reply records the answer but grants nothing . The Architect's reply to a round-8 question is recorded the same way, whatever its text; that record is what the round-8 handoff waits for (§11.8) (derived, not ruled). The same rule records the Architect's approval of the fallback and of a change to a test's contract entry; the same hook records the Architect's stop (§1.3) in any run state. An approved edit appends a new expectation-log row.
+- In a testing-skills run the tests and stubs are written by `deploy-testing-forces`' own author (`lt-author`) inside `master-coder-ICAA`. When that skill is `DONE`, before any implementer runs, its tests and `test_contract.json` become registered proof files with their blob ids, and the hook appends one expectation-log row per test with its entry's expected outcome (`then`). A test fix or suite improvement that `execute-testing-forces` has designed and audited, or the fix of the current round of the 8-round cycle (§4.3; rounds 5–7: the pair's accepted fix; round 8: the fix the Architect's reply directs (R5)), is written only by `deploy-testing-forces`' repair-one-test step, and the skill's gate accepts it. Whenever the repair-one-test step or a scoped deploy run exits 0, the hook appends a row for each test it wrote, with the test's new blob id and its entry's expected outcome, and a row with `test_contract.json`'s new blob id. The audit rejects a test or `test_contract.json` whose blob differs from its latest row, and a row that changes an existing entry's expected outcome unless a scoped deploy run whose recorded list holds that entry wrote it. When Code Commander starts a scoped deploy run, it lists the run's entries: after a re-grounding, the entries whose rules quote a clause the Architect's answer amended, taken from the new inventory; after an approved change of an entry, that entry; for uncovered behavior, the new entries; at a slice's scoped start (next item), the slice's new entries, whose ids that run's own evaluation gives. The hook records that list at run start with its authorising record: the Architect's recorded answer or approval, the contract amendment (derived, not ruled) or, for the new entries of a slice's scoped start, the accepted slice plan. The proof author is not used unless the Architect approved the fallback (§3.6.2).
+- **A slice's scoped start** (ruled 2026-12-30 21:48, ADR-CCTF-CC-TEST-FLOW). The slicing record (`slicing_record.json`; format: CS-2, `references/cc-slicing/slicing_record_keeper.md`) names the accepted slice plan (`accepted_plan_digest`) and the run of each slice. From the second slice on, a slice's run begins with a scoped deploy run over the **finished tests**: the tests and `test_contract.json` of the run that the record names for its last slice in state `done`. The plan with that digest authorises this start and the slice's new entries, so the Architect is not asked. At the start the hook registers the finished tests, which the new run carries on as its **carried tests**, as registered proof files with one expectation-log row each, and it denies the start unless they equal those in the run's base commit (§11.2; this check is derived, not ruled). The plan never authorises a change to a carried test: a start that changes one still needs the Architect's approval, recorded as above. Every other rule holds unchanged: no implementer starts before this deploy run is `DONE` and its open questions are answered (CC3-30), and a test changes only by the routes of CC3-34.
+- Under the fallback, non-production proof artifacts (verification-map entries, drivers, and new tests for claims that have no registered test, §3.6.2) have one writer, the **proof author**: a fresh context briefed from the contract and the inventory entry, which reads public entry points and does not read implementation bodies. A proof drives only an existing surface or one the contract names; it never invents a production interface. It owns `AUTHORING_PROOF`, `REPAIRING_VERIFIER`, `REPAIRING_COVERAGE` and the non-production part of `PROOF_CAPABILITY`. Production seams that `PROOF_CAPABILITY` needs go to `master-coder`.
+- Diagnosis and the completion auditor write nothing in the checkout; each writes only inside its own exact working-tree copy (§3.7, §11.7).
 
 ## 11.2 Persistent logical run
 
-The workflow must persist enough state to resume the same logical run after interruption or context compaction.
+The run must persist enough state to resume the same logical run after an interruption or compaction; the persistence design is free. A git-ignored run directory holds these files, the ledger and the log after pstack's append-only TSV practice:
 
-The persistence design is implementation freedom, but it must preserve at least:
-
-- contract identity;
-- current convergence findings;
-- current selected work unit;
-- current verification-map identity or version;
-- current verification outcomes needed to determine freshness;
-- unresolved blocker or human decision if one exists.
-
-The run directory is git-ignored. It holds three files, following pstack's append-only TSV practice:
-
-- the **run file**, written only by Code Commander: phase, inventory entry status, findings by convergence round, the selected unit, and any open question or blocker;
+- the **run file**, written only by Code Commander: the contract's identity and grounded version, the **base commit** (HEAD when the run started), phase, inventory entry status, findings by convergence round, the selected unit, and any open question or blocker;
 - the **expectation log**, append-only (§3.6);
-- the **verification ledger**, append-only and written only by hooks, after pstack's `ledger.tsv`: one row per verdict with the claim, the state key (§11.3), the verdict, the evidence path, the writer, and the time. A later state key voids earlier rows for that claim. Hooks also record block events, repair rounds and budget use there.
+- the **verification ledger**, append-only and written only by hooks, after pstack's `ledger.tsv`: one row per verdict with the claim, the state key (§11.3), the verdict, the evidence path, the writer, and the time. A later state key voids earlier verdict rows for that claim. Hooks also record block events, repair rounds and budget use there.
 
-A budget stop or a reached repair cap recorded in the ledger, not yet answered by the human, is read on resume as a paused run that must ask its question, whatever the run file says. Hooks serialise their ledger appends, because parallel tool calls run hook processes at once.
+A spent budget or a claim's round 8 recorded in the ledger, not yet answered by the Architect, is read on resume as a paused run that must ask its question, whatever the run file says. A stop recorded in the ledger makes the run `STOPPED` whatever the run file says (§1.3). Hooks serialise their ledger appends, because parallel tool calls run hook processes at once (ADR-CC-REPAIR-CAP-PAUSE).
 
 After context compaction, a host session-start hook re-injects the run file's phase and any open blocker. The critical rules reach every session through the `code-commander` skill's rules that survive compaction and through that re-injection, which names this contract (the run file's `cc_contract`) and requires re-reading the run file and §3.6, §3.7 and §11.6–§11.8.
 
 ## 11.3 Evidence must be state-bound
 
-Behavioral evidence is bound to a **state key**: the git tree id of the working tree, covering tracked files and untracked files that are not git-ignored. It is computed with a temporary git index, so it changes no ref, stash, branch or working file. The run directory and every cache or artifact a proof command writes must be git-ignored, so running a proof does not change the key. A proof that must write tracked files runs in an exact working-tree copy (§7.5) instead, and creating that copy is part of its recorded proof command; if it cannot, its result is `INCONCLUSIVE`. This replaces pstack's commit SHA, because this workflow makes no commits.
+Behavioral evidence is bound to a **state key**: the git tree id of the working tree, covering tracked files and untracked files that are not git-ignored. It is computed with a temporary git index, so it changes no ref, stash, branch or working file. The run directory and every cache or artifact a proof command writes must be git-ignored, so running a proof does not change the key. A proof that must write tracked files runs in an exact working-tree copy (§3.7) instead, and creating that copy is part of its recorded proof command; if it cannot, its result is `INCONCLUSIVE`. This replaces pstack's commit SHA, because a run makes no commits; slicing commits only between runs (§12.4).
 
-## 11.4 No framework command leakage
-
-The normal user should not need to type Spec Kit, pstack, debugger, or `master-coder` commands.
-
-Those may exist internally, but Code Commander owns their orchestration.
+The testing skills keep their evidence records in git-ignored folders (§3.6.1), which the state key does not cover. So an audit verdict is also bound to its **evidence set**: the path and SHA-256 of every skill evidence record, state file and report the verdict read. The ledger records the verdict with an **audit key**, the SHA-256 of the state key, the evidence set's digest and the run-folder paths of the skill runs it read. A verdict supports `COMPLETE` only while the audit key recomputed now equals the recorded one, so a changed record voids it even when the tree is unchanged. A verdict whose evidence set is empty binds nothing and never supports `COMPLETE`. The auditor reruns every test itself but not mutation (§11.7).
 
 ## 11.5 Verification map is subordinate to contract semantics
 
-The behavioral-verification map may reference contract behavior, but it may not silently create new required product behavior.
-
-If building a proof exposes ambiguity in the contract, the semantic issue must be resolved at the contract level.
-
----
-
+The verification map (§3.6) may reference contract behavior, but it may not silently create new required product behavior. An ambiguity a proof exposes must be resolved in the contract.
 
 ## 11.6 Continuation capability
 
@@ -1287,13 +713,13 @@ The continuation carrier is a deterministic stop gate that reads persisted state
 
 The gate blocks stopping while the run file shows work remaining. It allows the stop when:
 
-- the run file shows `COMPLETE`, `BLOCKED` or `HUMAN_DECISION`; `BLOCKED` stops only with a `blocker` that explains to the human, in at most 150 words and conceptually, what is blocked, its root cause and the smallest decision or action needed;
-- the host reports background work still running, such as a background subagent whose report will arrive later; the gate records a waiting row in its ledger; or
+- the run file shows `COMPLETE`, `STOPPED`, `BLOCKED` or `HUMAN_DECISION`. Stopping at `BLOCKED` or `HUMAN_DECISION` ends the session's turn, never the run: the run is paused, its run file kept, and the Architect's answer resumes it. `STOPPED` is allowed only when the ledger holds the Architect's recorded stop (§1.3). `BLOCKED` stops only with a `blocker` that explains to the Architect, in at most 150 words and conceptually, what is blocked, its root cause and the smallest decision or action needed (ADR-CC-REPAIR-CAP-PAUSE);
+- the host reports background work still running, such as a background subagent whose report will arrive later; the gate records a waiting row in its ledger (ADR-CC-BUDGET-PAUSE-AND-WAITING); or
 - the run file is unchanged since the gate last blocked, which the gate records in its ledger as a no-progress stop.
 
-`COMPLETE` is allowed only when the verification ledger holds an `ACCEPTED` audit verdict for every required partition at the current state key (§11.3, §11.7). A missing or unreadable verdict blocks `COMPLETE`.
+`COMPLETE` is allowed only when the verification ledger holds an `ACCEPTED` audit verdict for every required partition at the current state key and, in a testing-skills run, at the current audit key (§11.3, §11.7). A missing or unreadable verdict blocks `COMPLETE`. When the gate accepts `COMPLETE` of a slice's run, it closes the run and blocks that one stop with the instruction to go on with slicing (§12.4); the next stop passes.
 
-While the time budget of §11.8 is spent, or a claim's repair-round cap is reached and not yet answered, the gate allows a stop only to wait for background work or to ask that pause's question (§11.8); neither ends the run by itself.
+While the time budget of §11.8 is spent or a claim or test is at round 8 of its cycle, and its question is not yet answered, the gate allows a stop only to wait for background work or to ask that pause's question (§11.8); neither ends the run by itself.
 
 The gate must not end the run merely because it is already continuing from an earlier block; in Claude Code that means it does not exit early on `stop_hook_active`.
 
@@ -1305,28 +731,26 @@ If no gate is installed and verified, the workflow reports that host limitation 
 
 Completion auditors run in a fresh context with no file-writing or agent-spawning tools. In Claude Code that is a subagent `tools` allowlist that excludes Write, Edit, NotebookEdit and Agent. No native read-only flag is claimed.
 
-The auditor may execute only the current proof command of each claim in its scope, as recorded in the expectation log (§3.6), the map's Launch, Doctor and Cleanup commands (§12.6), and `git hash-object <path>` for each registered proof file, so it can check the blob ids §3.6 requires. It may read any repository file, including implementation and proof source. A pre-execution hook in the auditor's own definition denies any other command. The installation gate must show that the installed host honours that hook, with a negative control in which an auditor's non-listed command is denied. Until that control passes, a project-level hook keyed on the auditor's agent type enforces the same allowlist.
+The auditor may execute only the current proof command of each claim in its scope, as recorded in the expectation log (§3.6), `git hash-object <path>` for each registered proof file, so it can check the blob ids §3.6 requires, and, in a testing-skills run, `git diff --name-status <base commit> <state key>` (§11.2, §12.12). In a testing-skills run the proof command is the **audit re-run**, run once per partition for every claim in it: it extracts the state key's tree (§11.3) into a fresh temporary directory with `git archive`, which makes no commit, so the copy holds exactly the tracked and untracked non-ignored files; with `CLAUDE_PROJECT_DIR` set to the copy, it starts a new `execute-testing-forces` run there (`ptm_run.py init <id> --contract <the checkout's registered test_contract.json> --python <the run's interpreter>`, after `git hash-object` shows that file matches its latest expectation-log row, a mismatch making the partition `REJECTED`; `init` only reads it), whose run folder is inside the copy, runs `advance` through `BASELINE` over every registered test, without mutation, reads that run's `depmap.json` for §12.12 check 3, and removes the copy. The new run reuses no record of the run's and writes nothing outside the copy. It reaching `MUTATION`, every test green, supports the claim; `init` ending at `WAITING_BUILDER` (an unbuilt stub) or a test not green makes the partition `REJECTED`; a refused command or `BLOCKED` makes it `INCONCLUSIVE`. The re-run is capped at 30 minutes from the audit's start (ruled 2026-12-20 16:51, ADR-CCTF-CC-TEST-FLOW). A setting may lower the cap but never raise it. Past the cap, the audit ends the skill command's whole process tree, and the partition is `INCONCLUSIVE` with the finding `rerun-cap`. Code Commander then runs `informed-recommendation` to check the run for drift and follows its recommendation. Mutation is not rerun: the mutation evidence is the skill's final `report.json`, bound by its digest in the audit key (§11.3), and the audit accepts it only when that digest equals the one the hook recorded (below). Under the fallback the proof commands also include the map's Launch, Doctor and Cleanup commands (§12.6). It may read any repository file, including implementation and proof source. A pre-execution hook in the auditor's own definition denies any other command. The installation gate must show that the installed host honours that hook, with a negative control in which an auditor's non-listed command is denied. Until that control passes, a project-level hook keyed on the auditor's agent type enforces the same allowlist.
 
-The auditor's verdict is recorded by the host from the auditor's own result, not by the coordinating context. Re-execution, not authorship, is what makes its evidence independent: the stored commands were written by the run.
-
-Using a different model family is optional evidence of independence, not a requirement for correctness.
+The auditor's verdict is recorded by the host from the auditor's own result, not by the coordinating context. Mutation is not re-executed, so its report is bound to the command that produced it (derived, not ruled): a hook records `report.json`'s digest when an `execute-testing-forces` `advance` command exits 0 with the run at `DONE`, and the audit accepts only that digest. A hook denies Edit and Write by the coordinator and the implementer to the skills' run folders. A Bash write is not blocked; it changes the digest, so the audit rejects it.
 
 ## 11.8 Operational budgets
 
-Two operational budgets are mandatory, and each is enforced by a hook rather than remembered by the model:
+Two operational controls are mandatory, and each is enforced by a hook rather than remembered by the model:
 
-1. a per-claim repair-round cap, default 3. It counts repair handoffs after `DIAGNOSING`, to the implementer or the proof author, for the same claim. A repair handoff must name the claim by its inventory source reference on its own line; the hook denies a repair handoff without one;
+1. a per-claim repair-round cycle over the repair rounds of §4.3. The hook watches Code Commander's repair handoffs to the implementer and, under the fallback, to the proof author; a unit handoff (§12.4) is not one. A repair handoff names every claim it repairs, each on its own line: in a testing-skills run each red test's id, which the hook accepts only if it is in the registered `test_contract.json`; under the fallback each claim's inventory source reference. The hook denies a handoff that names none. A round counts whenever it ends with the claim still red, an undecided verdict of the testing skill's pair included; the hook counts rounds from those events (§4.3; derived, not ruled: readings R1, R5). In rounds 5, 6 and 7 of a claim's cycle the hook denies a handoff naming that claim unless the ledger holds the pair's accepted fix for that round and the handoff carries that fix's digest. The hook appends that ledger row, with the file's digest, only from an accepted-fix file that the host's write event shows the pair auditor's agent wrote; a file any other context wrote is never recorded. By the same rule it records that agent's no-fix file (§4.3) as a failed round of the claim. Each `cc-pair-evaluator` handoff and each accepted-fix or no-fix file names its claim, its ladder (`repair` or `test-fix`) and its round, each on its own line; the hook counts a pair file only on the ladder it names. The hook numbers the pair's revisions itself: it counts `cc-pair-evaluator` starts per claim, ladder and round from the host's agent-start events, denies a start whose round is not the claim's current round on that ladder, denies a start outside rounds 5–7 of the claim's cycle on that ladder, and denies the fifth start for a round. After the fourth start it denies every other repair handoff for that claim, and on the `test-fix` ladder every repair-one-test call naming the test, until the pair auditor's file for the round is recorded, or until the pair auditor's agent ends without writing one, which the hook records as a failed round (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW). A claim whose tests go green ends its count; if it goes red again, its next round is round 1 of a new cycle (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW). When a claim's round 7 has failed, the hook records round 8 in the ledger and denies the claim's round-8 handoff until the Architect's reply to the round-8 question is recorded; that handoff carries out the reply, and if the rerun is still red, the next round is round 1 of a new cycle, with no cap (derived, not ruled; ADR 04:32, readings R4, R5). The same cycle, with the same denials, governs a test's test-fix rounds (§4.3), counted per test id apart from its repair rounds, by the rule of §4.3: each call of `deploy-testing-forces`' repair-one-test step that names the test for a test fix, and each pair no-fix file for it on the `test-fix` ladder, is a round, counted when it ends with the test still red; in rounds 5–7 such a call needs the digest of the recorded `test-fix` pair fix; the round-8 call for the test is denied until the reply is recorded and carries out the reply, and if the test is still red, round 1 of a new cycle follows; suite improvements are not counted;
 2. one time or spend budget per logical run, read from the verification ledger and checked before every tool call. A run that keeps calling tools never reaches the stop gate, so this check cannot wait for a stop. The check never denies a write to the run file.
 
-Reaching the repair-round cap pauses the run; it never ends it. The hook records the reached cap in the verification ledger (§11.2) and denies further repairs of that claim. The run asks the human one repair-cap question of at most 150 words that explains, conceptually, what the claim needs, what the repairs tried and the root cause they failed on, with the option to grant more repair rounds or to stop. Like the budget question it is operational and needs no contract screen. The human's answer is recorded by the hook and starts that claim's repair count afresh; the run then follows the answer.
+At round 8 of a claim's or a test's cycle the run pauses; it never ends. The hook records the round in the verification ledger (§11.2). Code Commander runs `informed-recommendation` and asks the Architect one round-8 question of at most 150 words that explains conceptually what the claim needs, what the rounds tried, including any pair note that suspected the test, and the root cause they failed on, with that recommendation and a stop option. It is operational and needs no contract screen (derived, not ruled). The hook records the reply like any `HUMAN_DECISION` answer (§11.1). Code Commander carries out the reply as round 8's fix; if the claim or test is still red, the next round is round 1 of a new cycle, with no cap (derived, not ruled; R5). If the skill holds the test `BLOCKED`, Code Commander runs its `resume` for that test (§3.6.3). If `informed-recommendation` cannot run, the question says so and gives Code Commander's own recommendation.
 
-The time budget counts active time only: a gap of more than 15 minutes between hook events is recorded in the ledger as idle and not counted, so waiting for the human, a night or one long command does not use it up. Reaching the time budget pauses the run; it never ends it. The run asks the human one budget question of at most 150 words that explains, conceptually, what the run was doing, what is done and left, and the root cause of the time spent, with the option to continue on a new budget or to stop. The budget question is operational, so it needs no contract screen. The human's answer is recorded by the hook and opens a fresh budget; the run then follows the answer. Code Commander also honors any further time, spend, turn, or host-execution budget configured by the repository or runtime.
+The time budget counts active time only: a gap of more than 15 minutes between hook events is recorded in the ledger as idle and not counted, so waiting for the Architect, a night or one long command does not use it up. Reaching the time budget pauses the run; it never ends it. The run asks the Architect one budget question of at most 150 words that explains, conceptually, what the run was doing, what is done and left, and the root cause of the time spent, with the option to continue on a new budget or to stop. The budget question is operational, so it needs no contract screen. The Architect's answer is recorded by the hook and opens a fresh budget; the run then follows the answer (ADR-CC-BUDGET-PAUSE-AND-WAITING). Code Commander also honors the audit re-run's 30-minute cap (§11.7) and any further time, spend, turn, or host-execution budget configured by the repository or runtime.
 
-Operational budgets are operational stops; they never define semantic correctness (§12.9).
+One further operational question is enforced the same way: in a testing-skills run the hook denies starting the proof author until the Architect has approved the fallback question of §3.6.2. Like the budget questions it needs no contract screen.
+
+Operational budgets pause the run; they never define semantic correctness (§12.9).
 
 # 12. Detailed implementation design
-
-This section explains how to implement the architecture while leaving non-essential code structure to the implementer.
 
 ## 12.1 Code Commander entrypoint
 
@@ -1335,10 +759,10 @@ Create one canonical Code Commander runtime entrypoint that recognizes a natural
 The entrypoint must:
 
 1. resolve the exact contract;
-2. establish the logical run;
+2. slice a whole contract first, each slice then being a logical run of its own (§12.4), and establish the logical run;
 3. load current project state;
-4. enter convergence;
-5. continue through the state model until `COMPLETE` or a truthful blocker.
+4. have `deploy-testing-forces` write the tests of the scope (§3.6.1), then enter convergence;
+5. continue through the state model until `COMPLETE`, pausing on a truthful blocker or question until the Architect answers, and ending before `COMPLETE` only when the Architect stops it (§1.3).
 
 There must not be parallel legacy completion paths with different semantics.
 
@@ -1346,74 +770,40 @@ The entrypoint is the Code Commander skill running in the main conversation, not
 
 ## 12.2 Contract grounding
 
-Contract grounding should use repository/project mechanisms that reliably identify the requested file and its current version.
-
-Grounding must preserve the human-readable semantic sections of the contract.
-
-Do not reduce the contract to regex-extracted uppercase identifiers.
-
-Stable requirement identifiers may be used for traceability when the contract defines them, but they are references to semantics, not the semantics themselves.
-
-Grounding must then create the Semantic Contract Inventory described in Section 3.2. The grounded contract version and inventory remain paired for the logical run; a material contract change invalidates the prior inventory.
-
-
-Immediately after inventory creation, run the semantic-conflict check before any implementation unit is selected. Conflict detection should compare the actual required outcomes and allowed states, not just textual similarity.
+Grounding should use repository or project mechanisms that reliably identify the requested contract file and its current version; it then builds the Semantic Contract Inventory and runs the semantic-conflict check before any unit is selected (§3.2). Stable requirement identifiers are references to semantics, not the semantics. The grounded contract version and its inventory stay paired for the logical run; a material contract change invalidates the inventory.
 
 ## 12.3 Convergence adapter
 
-Implement a convergence adapter that faithfully provides the Spec Kit-style function needed by Code Commander.
+The convergence adapter (§3.4) takes the contract, the Semantic Contract Inventory, the current implementation and, only when the contract makes them part of intent, plan or task artifacts. Each finding carries a plain-language explanation, its contract source reference and the implementation evidence for it. As in Spec Kit `converge`, a finding is identified by its source reference and gap type. Each pass re-assesses every inventory entry and every earlier finding against the current code and appends a numbered convergence round to the run file, never renumbering earlier rounds; there is no separate semantic deduplication step. Any internal work queue stays subordinate to the contract and to Code Commander's orchestration.
 
-Input:
+## 12.4 Unit selection and slicing
 
-- authoritative contract;
-- Semantic Contract Inventory;
-- current implementation state;
-- relevant plan/task artifacts only when the authoritative contract explicitly makes them part of intent.
+A **unit** is the work of one unit handoff (§12.5): the smallest useful work that can be verified on its own, favouring dependency-ready work and meaningful behavioural boundaries. Under the fallback it is one convergence gap; in a testing-skills run it is a set of tests with unreplaced stubs. Neither ever dictates production architecture: `master-coder` designs the code.
 
-Output:
+**Units in a testing-skills run** (the coordinator's decision of 2026-12-24, not a ruling; ADR-CCTF-CC-TEST-FLOW). When a unit returns, the hook records its tests as handed over. A later handoff naming one of them, its stubs replaced or not, is a repair handoff, which CC3-36 allows; the first handoff naming any other test counts no round. "Built" keeps its meaning of §3.6.1. A handoff that names no built test and returns with no newly built test and no checkpoint stop goes to `CONVERGING`; if it replaced no stub, the run asks the Architect first. While a stub is unreplaced, `CONVERGING` leads to `IMPLEMENTING`, and the run reaches neither coverage reconciliation nor `COMPLETE`.
 
-- `MISSING`, `PARTIAL`, `CONTRADICTS`, and `UNREQUESTED` findings;
-- plain-language explanation;
-- source reference into the contract;
-- implementation evidence supporting the finding.
+**Slicing** divides a contract into slices and gives each a run of its own. It applies when a request names a whole contract; a request that names one phase of an ordinary contract is not sliced and stays one run. Its detailed contracts, CS-1 to CS-5 in `references/cc-slicing/`, hold the formats and mechanisms and rank below this contract.
 
-The adapter must not declare behavioral truth merely from structural presence.
+**The slice plan.** Code Commander quotes the contract's requirements word for word and divides them into ordered slices; a slice says what to build, never how the code is designed. The plan obeys these rules:
+- Every requirement is in exactly one slice; one that needs several slices is in the last of them.
+- The first slice is the thinnest path that works end to end; the others follow by dependency, riskiest first. Each slice is estimated at no more than 500 production lines, aiming for 300.
+- No slice rewrites a function an earlier slice finished or changes the signature of one an earlier slice built; it may extend such a function through new tests. A new field, constant or class line goes in the slice of the function that uses it. No slice needs a stub in an older function that an earlier slice changed without a test of its own.
 
-As in Spec Kit `converge`, a finding is identified by its source reference and gap type. Each pass re-assesses every inventory entry and every earlier finding against the current code, and appends a numbered convergence round to the run file; it never renumbers earlier rounds. No separate semantic deduplication step exists.
+**Accepting the plan.** Before the first slice starts, a script checks the plan and a fresh read-only slice auditor judges it against the contract and the code (CS-4). Later only slices not yet started are re-planned, with a written reason, except where the Architect's answer changes or removes a requirement. Such an answer, also one given inside a slice's run, is written into the development contract, never into the build contract; the plan then follows it, and a changed requirement of a done slice moves to a slice not yet started. Every changed plan is checked and audited again before slicing, or the slice's run that raised the question, goes on.
 
-The adapter must not create authoritative `tasks.md` state or invoke `/speckit.implement`. Any internal work queue remains subordinate to the contract and Code Commander's orchestration.
+**One slice at a time.** The whole scope of a slice's run is the slice's phase of the build contract (CS-2): its requirements and what to build, in place of the delivery-plan row of §1.1. It has no gate row; its exit gate is the completion predicate of §12.11 over that scope. Every other rule of this contract holds, and the final whole-suite run covers the tests of all slices so far, this one included. Once its `COMPLETE` is accepted (§11.6), the slicing step (CS-5) commits exactly the accepted state and, in a commit of its own, a changed contract (derived, not ruled), records the slice as done, brings the `graphify` map up to date, and names the next slice, which starts without asking. Before any slice starts, the first and a restarted one included, it commits a changed contract and brings the map up to date if it is not current. Slicing never pushes. The contract is implemented when every slice is done. After an interruption, or a later `Implement <contract>`, slicing goes on at the first slice not done: in that slice's run, or in a new one if the Architect stopped it. That stop also ends slicing for the time being.
 
-## 12.4 Work-frontier selection
-
-When multiple gaps remain, Code Commander selects the smallest useful independently verifiable unit that advances contract completion.
-
-Selection should favor:
-
-- dependency-ready work;
-- meaningful behavioral boundaries;
-- units that can be verified immediately after implementation.
-
-Selection must not become an implementation plan that dictates production architecture.
+**When slicing pauses.** Besides the pauses of a slice's own run, slicing pauses for the Architect when 8 planning rounds end without an accepted plan, when, at the commit of a finished slice, a file other than the contract differs from the accepted state, when, before a slice starts or slicing ends, a file other than the contract and the `graphify` map file has an uncommitted change, when a slice in progress leaves the plan before its run is stopped, when the Architect wants the code or tests of a done slice removed, and when a commit, a map update or the reading or writing of its files fails.
 
 ## 12.5 `master-coder` handoff
 
-The handoff package should contain:
-
-- the plain-language contract behavior;
-- the convergence finding or diagnosed production defect;
-- source references;
-- relevant non-goals and constraints;
-- the behavioral claim that will verify the result.
-
-`master-coder` decides the production design.
-
-The handoff is delivered to the implementer agent (§11.1) in the foreground. It names the claim by its inventory source reference on its own line, so the per-claim repair-round cap (§11.8) can count repair handoffs.
-
-After `master-coder` completes the bounded unit, Code Commander immediately enters focused behavioral verification.
+The handoff package holds what §7.4 lists, with the contract source references. It is delivered to the implementer agent (§11.1) in the foreground and names every test or claim it carries, one per line: a unit handoff of a testing-skills run names exactly the unit's tests (CC3-36); a repair handoff names the claims it repairs, and the hook places each in its repair-round cycle (§11.8). When the implementer returns the unit, Code Commander enters focused behavioral verification at once.
 
 ## 12.6 Behavioral-verification map
 
-The map follows pstack `create-verification-skill`: a project verification skill with Launch, Doctor, Drive, Evidence and Cleanup sections, and one feature file per behavior. Each feature file names the contract source reference it proves, how to reach the behavior, and "Driving" bullets that pair one exact command with its observable result. The map must answer:
+With the testing skills the map is the `deploy-testing-forces` contract, and the rest of this section is that skill's own concern: it ties each test to its rule's quoted contract source, fixes the expected result before the code exists, and records each test's red check. The paragraphs below describe the fallback.
+
+Under the fallback, the map follows pstack `create-verification-skill`: a project verification skill with Launch, Doctor, Drive, Evidence and Cleanup sections, and one feature file per behavior. Each feature file names the contract source reference it proves, how to reach the behavior, and "Driving" bullets that pair one exact command with its observable result. The map must answer:
 
 - what behavior is being proved;
 - which contract behavior it protects;
@@ -1421,36 +811,13 @@ The map follows pstack `create-verification-skill`: a project verification skill
 - what observable proves success;
 - what execution/evidence is produced.
 
-Prefer executable drivers and direct observables.
+Prefer executable drivers and direct observables: run the real CLI, call the real API, perform the real write path and read the resulting state, drive the real routing input, or run the actual flow or its closest faithful isolated equivalent. A test that only imports the target, compares filenames, asserts that test names exist, or exits green without exercising the behavior is not behavioral proof.
 
-Examples:
-
-- CLI behavior → run the real CLI and assert observable result;
-- API behavior → call the real API surface and inspect response/state;
-- persistence behavior → perform the real write path and read the resulting state;
-- routing behavior → drive the real routing input and observe the selected outcome;
-- integrated workflow → execute the actual flow or the closest faithful isolated equivalent.
-
-A test that only imports the target, compares filenames, asserts that test names exist, or exits green without exercising the behavior is not sufficient behavioral proof.
-
-For each mapped behavior, establish the expected observable from the contract or existing accepted evidence before the implementation result is used to judge success. A later harness repair may alter the driver, fixture, instrumentation, or observation mechanism, but not the expected contract outcome.
-
-
-Persist that initial expected outcome as the Expectation Baseline in the append-only expectation log (§3.6), so the final completion audit can compare the original expectation with the current Driving bullet.
+For each mapped behavior, establish the expected observable from the contract or existing accepted evidence before the implementation result is used to judge success. A later harness repair may alter the driver, fixture, instrumentation, or observation mechanism, but not the expected contract outcome. It is persisted as the Expectation Baseline (§3.6.2).
 
 ## 12.7 Focused verification runner
 
-After a bounded production change, determine which mapped behaviors can be affected.
-
-Run those behaviors immediately.
-
-As in pstack, run the map's Doctor check before the first drive and after any failed drive. A failed Doctor check makes the result `INCONCLUSIVE`, never `FAILED`.
-
-Return exactly one evidence-backed state for each required claim:
-
-- `VERIFIED`;
-- `FAILED`;
-- `INCONCLUSIVE`.
+After a bounded production change, the behaviours it can affect run at once: with the testing skills, `execute-testing-forces` selects them (§3.6.1), and its INIT and BASELINE checks play the Doctor's role, so a refusal there follows §3.6.1 and is never `FAILED`. Under the fallback, Code Commander selects the affected map entries and, as in pstack, runs the Doctor check before the first drive and after any failed drive; a failed Doctor check is `INCONCLUSIVE`, never `FAILED`. Each required claim gets exactly one evidence-backed state: `VERIFIED`, `FAILED` or `INCONCLUSIVE` (§4.2).
 
 Do not accept caller-supplied success without evidence from the verification execution.
 
@@ -1458,70 +825,25 @@ For replacement/replica contracts, the runner must additionally establish that t
 
 ## 12.8 Failed-proof diagnosis
 
-Integrate `diagnose-failed-proof` as defined in §3.7, as a diagnosis-only capability. Code Commander invokes it by name after a `FAILED` proof, never by automatic triggering. The run checks at start that the project skill is present; a missing skill is a `BLOCKED` environment cause.
-
-It should:
-
-1. reproduce the failing claim when feasible;
-2. collect the smallest useful runtime evidence;
-3. distinguish product failure from verifier failure;
-4. identify the causal boundary;
-5. return a typed diagnosis;
-6. recommend the correct repair owner.
-
-For production defects, the diagnosis becomes input to `master-coder`.
-
-For verifier defects, the verification capability is repaired.
-
-For semantic ambiguity, the human is asked.
-
-For inaccessible environments, the run becomes truthfully blocked or remains inconclusive.
-
-Diagnostic instrumentation must not silently become permanent production behavior.
-
-Mutating diagnostic experiments run only in an exact copy of the current working tree (§7.5) and are discarded after diagnosis. Without such a copy, diagnosis edits nothing (§3.7).
+With the testing skills, diagnosis is `execute-testing-forces`' own (§3.7) and this section applies to its verdicts as typed causes. Under the fallback, integrate `diagnose-failed-proof` as defined in §3.7, as a diagnosis-only capability. Code Commander invokes it by name after a `FAILED` proof, never by automatic triggering. Code Commander checks that the project skill is present once the Architect has approved the fallback; a missing skill then pauses the run `BLOCKED` (§3.7) (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW). Diagnostic instrumentation must not silently become permanent production behavior.
 
 ## 12.9 No-progress detection
 
-The workflow should track whether repeated attempts are producing material progress.
-
-Examples of progress:
-
-- a previously failing observable changes in the predicted causal direction;
-- diagnosis becomes more specific;
-- a verifier defect is eliminated;
-- an environment blocker is removed;
-- the same behavioral claim becomes verified.
-
-Repeated speculative code changes with the same unexplained failure are not progress.
+Code Commander should track whether repeated attempts make evidence-based progress: a failing observable moves in the predicted causal direction, diagnosis grows more specific, a verifier defect or environment blocker is removed, or the claim becomes verified. Repeated speculative changes with the same unexplained failure are not progress.
 
 A successful local repair is also not sufficient evidence of progress when it predictably reopens another previously verified obligation. In that pattern, Code Commander must test semantic compatibility between the obligations rather than continuing the repair cycle.
 
-When repeated attempts fail to produce one of those evidence-based progress signals, stop autonomous repair and surface the blocker with the evidence collected.
-
-The correctness stop condition is evidence-based non-progress, judged by the signals above. The mandatory operational budgets of §11.8 are a mechanical backstop; reaching one is reported as an operational stop, not as a finding that the product or proof is wrong.
+With the testing skills, the 8-round cycle of §4.3 governs a failing test: no-progress judgment never pauses its repair; the cycle's own pause is round 8 (§4.3); the semantic-compatibility check above still comes first when a repair reopens another verified obligation. Under the fallback, when repeated attempts produce none of those progress signals, autonomous repair pauses and the blocker is surfaced with the evidence collected. Reaching the time budget of §11.8 is reported as an operational pause, never as a finding that the product or proof is wrong.
 
 ## 12.10 Coverage reconciliation
 
-Before the final full verification pass, compare the contract's behaviors that require executable evidence with the verification map.
-
-The comparison must be semantic.
-
-Do not recreate the old keyword-matching problem.
-
-A valid mapping should be explainable in plain language:
-
-> “This verification entry proves this contract behavior because it drives X and observes Y, which is exactly the required outcome.”
-
-When that relationship cannot be justified, coverage is not complete.
+Before the final full pass, Code Commander compares the contract behaviours that need executable evidence with the verification map. The comparison must be semantic, never by keyword. A valid mapping should be explainable in plain language: "this entry proves this behaviour because it drives X and observes Y, which is exactly the required outcome." A mapping that cannot be justified leaves coverage incomplete.
 
 The final completion auditor independently checks both directions: that the Semantic Contract Inventory did not omit a material contract behavior, and that every inventory item requiring executable proof has a valid verification route.
 
 ## 12.11 Final verification and completion predicate
 
-Run the full required behavioral map on the final state.
-
-Then evaluate completion:
+Completion is evaluated as:
 
 ```text
 COMPLETE =
@@ -1529,15 +851,12 @@ COMPLETE =
     AND executable behavioral coverage is complete
     AND full behavioral verification is VERIFIED
     AND the proof applies to the current final production state
-    AND the fresh completion auditor ACCEPTS the final claim
+    AND the fresh completion audit ACCEPTS the claim in every required partition, at the current state key and, in a testing-skills run, the current audit key (§11.3, §11.6)
+    AND in a testing-skills run, no stub is unreplaced (§12.4)
     AND no unresolved blocker exists
 ```
 
-Any material production change after the full pass makes the affected final proof stale and sends the workflow back through the appropriate loop.
-
-
 `COMPLETE` is a Code Commander statement about this contract's implementation and verification state. It does not, by itself, claim that a pull request has been merged, deployed, approved by an external review system, or accepted by any separate repository process that may exist.
-
 
 ## 12.12 Fresh completion audit
 
@@ -1547,346 +866,78 @@ For ordinary contracts, one fresh auditor may perform the complete audit.
 
 For large contracts, partition the audit by Semantic Contract Inventory section or coherent behavior group so each fresh context can inspect its assigned material without context overload. Partitioning must cover every inventory item exactly or explicitly overlap for cross-cutting invariants; no item may be silently dropped.
 
-Each auditor receives only the material needed for its assigned scope plus the shared global invariants:
-
-- the exact grounded contract or relevant contract sections;
-- assigned Semantic Contract Inventory entries;
-- the current implementation evidence relevant to those entries;
-- the final convergence findings for that scope;
-- the current behavioral-verification map entries;
-- the persisted Expectation Baselines;
-- the final behavioral evidence.
-
-Auditor inputs are repository files: the contract, the run file, the verification map, the expectation log, the verification ledger, and the implementation and proof source they need. A narrative written by the implementer is not an input. Each auditor re-executes the current proof commands within its scope (§11.7) and ends with one verdict line naming its partition and `ACCEPTED`, `REJECTED` or `INCONCLUSIVE`. A hook records that verdict in the verification ledger with the state key, and aggregation is mechanical.
-
-Auditors must not receive the implementer's private reasoning as authority and must not write production code.
+Each auditor receives, as repository files, only what its scope needs plus the shared global invariants: the grounded contract or its relevant sections; its inventory entries; the run file, with the final convergence findings; the verification-map entries; the expectation log, with its Expectation Baselines; the verification ledger; the final behavioral evidence; and the implementation and proof source it needs. A narrative or the private reasoning of the implementer is never an input or an authority. Each auditor re-executes the current proof commands of its scope (§11.7), must not write production code, and ends with one verdict line naming its partition and `ACCEPTED`, `REJECTED` or `INCONCLUSIVE`. A hook records that verdict in the verification ledger with the state key and, in a testing-skills run, the audit key of the evidence set it read (§11.3).
 
 Each auditor checks:
 
 1. whether its inventory scope omits a material contract behavior;
 2. whether convergence plausibly left any material gap in that scope;
-3. whether every required executable behavior has a valid behavioral route;
+3. whether every required executable behavior has a valid behavioral route. In a testing-skills run the partition is also `REJECTED` when a changed production file that has at least one executable statement other than imports and definitions has no line reached by a registered test in the audit re-run's `depmap.json` (§11.7; the imports-and-definitions exemption is derived, not ruled). A **changed production file** is a `.py` file in the dependency map's production scope, meaning under the top-level package folder of one of `deploy-testing-forces`' stubs (the stub file itself when it is in no package) and not a test file under the pytest `testpaths`, that was added or modified (not deleted) between the base commit (§11.2) and the state key; a rename counts as an addition. Other changed files are listed in the audit report for the Architect's information and do not reject;
 4. whether the final evidence corresponds to those routes and the current state;
 5. whether any completion claim depends on a weakened expectation, stale proof, or structural proxy;
 6. whether any unresolved semantic conflict remains.
 
-Each partition returns `ACCEPTED`, `REJECTED`, or `INCONCLUSIVE`.
-
-The logical completion audit is:
-- `REJECTED` if any required partition is `REJECTED`;
-- `INCONCLUSIVE` if none reject but any required partition is `INCONCLUSIVE`;
-- `ACCEPTED` only if every required partition is `ACCEPTED`.
+Each partition returns `ACCEPTED`, `REJECTED` or `INCONCLUSIVE`. The audit is `REJECTED` if any required partition rejects; otherwise it is `INCONCLUSIVE` if any is inconclusive; it is `ACCEPTED` only when every required partition accepts.
 
 If the audit cannot be run, Code Commander may truthfully report local implementation/verification status, but final `COMPLETE` is unavailable.
 
-## 12.13 Run persistence
-
-Persist semantic state, not merely chat history.
-
-The persisted record should allow a resumed Code Commander to determine:
-
-- which contract it is executing;
-- which completion gaps remain;
-- whether a bounded unit is in progress;
-- which behavioral claims are current;
-- which evidence has become stale;
-- whether the run is waiting for a human or external dependency.
-
-Do not require the user to reconstruct the workflow manually after restart.
-
 ## 12.14 User-visible completion report
 
-On success, keep the report concise.
-
-It should state:
-
-- contract executed;
-- convergence result;
-- final behavioral-verification result;
-- final independent completion-audit result;
-- whether any non-blocking issues remain.
-
-Do not expose internal framework choreography unless the user asks.
-
-On blocker, report:
-
-- what is blocked;
-- why;
-- what evidence establishes the blocker;
-- the smallest human decision or external action needed.
+On `COMPLETE` the report is concise and should state the contract executed, the convergence result, the final behavioral-verification result, the completion-audit result, and any non-blocking issues left. Internal framework choreography is shown only on request. A pause reports what is blocked, why, the evidence that establishes it, and the smallest decision or external action needed (§11.6).
 
 ---
 
 # 13. Implementation sequence
 
-The implementation should be staged so each stage can be independently tested.
-
-## Stage 1 — Remove competing legacy semantics
-
-Identify and remove or disable any Code Commander runtime behavior that:
-
-- performs heuristic requirement-token extraction as completion authority;
-- accepts keyword/path proximity as behavioral proof;
-- accepts caller-supplied proof success without execution evidence;
-- treats import/path identity as sufficient behavioral execution;
-- uses a completion terminal state inconsistent with this contract;
-- bypasses `master-coder` for production edits.
-
-Do not preserve legacy machinery merely because it already exists.
-
-Preserve it only when it directly implements a requirement in this contract.
-
-## Stage 2 — Implement grounding, semantic inventory, and convergence
-
-Implement exact contract grounding, Semantic Contract Inventory generation, the early semantic-conflict check, the Spec Kit-style convergence adapter, deduplicated findings, and bounded work-frontier selection. Do not introduce `tasks.md` or `/speckit.implement` as authorities.
-
-Acceptance target:
-
-> A seeded contract gap is found, explained from source intent, and routed to one bounded `master-coder` unit.
-
-## Stage 3 — Implement focused behavioral verification
-
-Implement the project-local verification map and focused runner.
-
-Acceptance target:
-
-> A real changed behavior can become `VERIFIED`, while a green process that never exercises the behavior cannot.
-
-## Stage 4 — Implement failed-proof diagnosis
-
-Integrate `diagnose-failed-proof` and typed repair routing.
-
-Acceptance target:
-
-> A seeded production failure routes to `master-coder`; a seeded verifier failure does not.
-
-## Stage 5 — Implement the outer return loop
-
-After successful focused verification, rerun convergence automatically.
-
-Acceptance target:
-
-> The run repeatedly removes contract gaps without user re-prompting.
-
-## Stage 6 — Implement proof-capability handling
-
-Add `INCONCLUSIVE`, environment/access handling, and proof-capability repair.
-
-Acceptance target:
-
-> Missing proof capability cannot be mistaken for product failure or success.
-
-## Stage 7 — Implement coverage reconciliation, final full verification, and independent acceptance
-
-Add semantic contract-to-verification coverage reconciliation, the final full behavioral pass, Expectation Baseline comparison, and the fresh read-only completion audit with adaptive partitioning for large contracts.
-
-Acceptance target:
-
-> A missing verification-map entry blocks completion, and a final integration regression returns the run through repair and re-convergence.
-
-## Stage 8 — End-to-end conformance
-
-Run the mandatory acceptance scenarios from Section 10 against the complete workflow.
-
-The implementation is ready only when no critical semantic, authority, loop, or verification defect remains.
-
----
-
-# 14. Human Reconstruction Test target
-
-An independent engineer reading only this contract should reconstruct the following model:
-
-1. Code Commander is a thin run owner, not a coder or verifier.
-2. The development contract defines required behavior.
-3. Spec Kit-style convergence owns "what remains incomplete."
-4. `master-coder` owns all production implementation.
-5. pstack-style verification owns "does the real behavior work?"
-6. `diagnose-failed-proof` owns "why did real proof fail?"
-7. Focused verification follows each material implementation unit.
-8. Failed proof enters diagnosis; missing proof enters proof-capability handling.
-9. Successful repairs return outward to convergence.
-10. Final completion requires both clean convergence and full current behavioral proof.
-11. No structural proxy, checklist, or agent assertion may substitute for that evidence.
-12. The user normally operates the whole system with one natural-language request.
-13. A stable semantic inventory anchors what the grounded contract requires.
-14. A verifier may not weaken an expected result after failure.
-15. Final `COMPLETE` requires a fresh read-only independent completion audit.
-16. Spec Kit is adapted for convergence only; it does not become a second implementation workflow.
-17. Mutually incompatible obligations are surfaced before they can create repair oscillation.
-18. The original expected observable survives verifier changes and remains auditable.
-19. Large final audits may be partitioned for context scalability without weakening the all-or-nothing acceptance rule.
-20. `COMPLETE` describes Code Commander contract completion, not merge/deployment status.
-
-Any independent reconstruction that materially changes those points indicates a contract defect.
-
----
-
-# 15. Critical audit gates
-
-The contract and its implementation are blocked if any of these are true.
-
-## Semantic completeness
-
-- A competent engineer cannot explain the loops without relying on requirement IDs.
-- The distinction between convergence and behavioral verification is unclear.
-- The distinction between `FAILED` and `INCONCLUSIVE` is unclear.
-- Ownership of production implementation is ambiguous.
-
-## Authority separation
-
-- Code Commander writes material production code.
-- Convergence declares runtime behavioral truth.
-- Behavioral verification silently changes contract semantics.
-- Diagnosis becomes a competing production implementation authority.
-- The final completion auditor writes production code or becomes a new product-specification authority.
-
-## Completion integrity
-
-- `CONVERGED` alone can produce `COMPLETE`.
-- Full behavioral verification can omit a required executable contract behavior silently.
-- Stale proof can survive a relevant production change.
-- A task/checklist status can substitute for behavior.
-- A failed behavioral expectation can be weakened by verifier repair.
-- The final `COMPLETE` claim can be accepted solely by the coordinating implementation context.
-- The original expected observable can be overwritten so completely that the final audit cannot tell it was weakened.
-
-## Loop integrity
-
-- Failed proof can trigger blind production repair without diagnosis.
-- Successful debugging can bypass convergence.
-- Final repair can bypass final full verification.
-- Autonomous repair can continue indefinitely without meaningful progress.
-- Two incompatible contract obligations can drive alternating repairs without a semantic-conflict escalation.
-- A large completion audit can silently sample only part of the Semantic Contract Inventory.
-
-## Prompting UX
-
-- Routine framework commands are required from the user.
-- The user must manually choose between convergence, debugging, or verification.
-- The implementation claims guaranteed hands-off continuation without validating a supported host continuation carrier or persisted resume path.
-
-Dismiss non-critical stylistic issues once these critical gates pass.
-
----
-
-# 16. Research-alignment notes
-
-This architecture intentionally adopts a narrow capability from each external project rather than combining their full workflows.
-
-## GitHub Spec Kit alignment
-
-The convergence portion follows the Spec Kit pattern of repeatedly comparing intended work with current implementation and classifying remaining work rather than treating task completion as proof.
-
-The contract does not adopt Spec Kit's complete specification/planning command chain because an authoritative development contract already exists upstream. The integration is therefore explicitly an adapter: it borrows convergence semantics and intent-inventory discipline without making Spec Kit `tasks.md` or `/speckit.implement` authoritative.
-
-## pstack alignment
-
-The behavioral portion follows pstack's emphasis on:
-
-- real-artifact and real-surface verification;
-- behavior over implementation proxies;
-- small verifiable units;
-- explicit verification maps;
-- reproduction and root-cause diagnosis before repair;
-- rerunning meaningful proof after changes;
-- final broad verification rather than relying only on local checks.
-
-## Hybrid boundary
-
-The architecture deliberately keeps:
-
-```text
-Spec Kit-style convergence = completeness
-master-coder               = implementation
-pstack-style verification  = behavioral correctness
-diagnose-failed-proof       = causal diagnosis
-Code Commander              = orchestration
-```
-
-The systems are complementary only as long as those authority boundaries remain intact.
+The implementation should be built in stages, each tested on its own: (1) remove or disable any runtime behaviour that uses requirement-token extraction as completion authority, accepts keyword or path proximity, caller-supplied success or import or path identity as behavioral proof, uses a terminal state other than this contract's, or bypasses `master-coder`, and keep legacy machinery only where it directly implements a requirement here; (2) grounding, the inventory, the conflict check, the convergence adapter and the fallback's gap selection (§3.2, §3.4, §12.2–§12.4); (3) the testing skills, after the skill changes of §3.6.3 (§3.6.1), and, for the fallback, the map and the focused runner (§12.6, §12.7); (4) diagnosis routing and the 8-round cycle (§3.7, §4.3); (5) the outer return loop (§4.1); (6) proof-capability handling (§4.4); (7) coverage reconciliation, the final full pass, Expectation Baseline comparison and the partitioned fresh audit (§4.5, §12.10–§12.12); (8) the §10 scenarios end to end. The implementation is ready only when every §10 scenario passes and no critical semantic, authority, loop or verification defect remains.
 
 ---
 
 # 17. Definition of done for the Code Commander v3.2 implementation
 
-The Code Commander v3.2 implementation is complete only when all of the following are demonstrated:
-
-- [ ] A user can start the workflow with one natural-language contract implementation request.
-- [ ] The exact contract is grounded without reducing its semantics to token extraction.
-- [ ] A Semantic Contract Inventory captures every material implementation/acceptance behavior with source references.
-- [ ] The inventory receives an early semantic-conflict check before implementation begins.
-- [ ] Convergence can identify and explain missing, partial, contradictory, and unrequested work.
-- [ ] One bounded unresolved gap can be routed to `master-coder`.
-- [ ] All material production changes go through `master-coder`.
-- [ ] Focused behavioral verification runs after material production changes.
-- [ ] Real behavioral evidence is distinguished from proxy evidence.
-- [ ] Expected observables are derived from authoritative semantics before implementation results are judged and cannot be weakened after failure without semantic authority.
-- [ ] The original expected observable is persisted as an Expectation Baseline and remains available to the final audit.
-- [ ] `VERIFIED`, `FAILED`, and `INCONCLUSIVE` are evidence-distinct states.
-- [ ] Failed proof enters diagnosis before production repair.
-- [ ] Verifier defects can be repaired without unnecessary production changes.
-- [ ] Production repairs rerun the same behavioral claim.
-- [ ] Successful repairs return to convergence.
-- [ ] Missing proof capability cannot become false success or false product failure.
-- [ ] Contract-required executable behaviors cannot disappear from the verification map silently.
-- [ ] Final full behavioral verification runs against the exact final state.
-- [ ] Relevant production changes invalidate affected proof.
-- [ ] `COMPLETE` requires current clean convergence, current full behavioral verification, and fresh independent completion acceptance.
-- [ ] Large-contract completion audits can partition across fresh read-only contexts without dropping inventory coverage.
-- [ ] Genuine semantic ambiguity produces a compact human decision request.
-- [ ] Non-progressing autonomous repair terminates truthfully based on evidence-based lack of progress, with the hook-enforced backstops of §11.8.
-- [ ] Reciprocal re-opening of already verified obligations triggers semantic compatibility analysis instead of endless repair cycling.
-- [ ] The mandatory per-claim repair-round cap and session budget are enforced by hooks and pause the run with an operational question to the human (budget or repair-cap), without making either a correctness requirement.
-- [ ] Mutating diagnosis runs only in an exact, discarded working-tree copy; otherwise diagnosis edits nothing.
-- [ ] Replacement/replica contracts prove execution of the required target and baseline the pinned source when parity is part of the contract.
-- [ ] Spec Kit convergence is integrated through an adapter only; no competing Spec Kit implementation path becomes authoritative.
-- [ ] The workflow can resume the same logical run without the user reconstructing internal state.
-- [ ] Independent reconstruction preserves the semantic model in Section 2.
-- [ ] No critical semantic, authority, completion, loop, or verification defect remains.
-- [ ] Remaining findings, if any, are non-blocking stylistic or editorial issues.
+The Code Commander v3.2 implementation is complete only when every §10 scenario is demonstrated and every CC3 requirement holds; when an independent reconstruction from this contract alone preserves the semantic model of §2 and the invariants of §6, a reconstruction that materially changes them being a contract defect; and when no critical semantic, authority, completion, loop or verification defect remains. Remaining findings, if any, are non-blocking stylistic or editorial issues.
 
 ---
 
 # 18. Final governing rule
 
-Code Commander v3.2 should be simpler than the systems it coordinates.
-
-It must not become another specification framework, another coding methodology, another test framework, or another debugging authority.
-
-Its job is to keep the workflow moving through the correct specialist at the correct time until both statements are true:
-
-> **Everything required by the contract is implemented.**
-
-and
-
-> **The required real behaviors work in the final implementation.**
-
-and one logical fresh read-only completion audit—partitioned across fresh read-only auditors when necessary for context scale—independently confirms that those claims are supported by the contract, implementation, and current evidence.
-
-Only then is the contract complete.
+Code Commander should stay simpler than the systems it coordinates, and must never become another specification framework, coding methodology, test framework or debugging authority. It keeps the work moving through the right specialist until everything the contract requires is implemented, the required behaviours work in the final implementation, and the fresh completion audit, partitioned when needed, confirms both (§12.11, §12.12). Only then is the contract complete.
 
 ---
 
 # Appendix A. Host mechanism map
 
-Each row names the host mechanism that realises a control in this contract. The Claude Code column was checked against Claude Code 2.1.293 by probe or official documentation; the Cursor column cites the Cursor factory contract or is marked `UNVERIFIED`. A mechanism marked `UNVERIFIED` must pass an installation probe before a run relies on it. In Claude Code the run-start probe is the `start` row the hook writes to the verification ledger; without it the run stops before any work. Where a row says project-level hook, the same hook registered in user-level settings serves equally.
+Each row names the host mechanism that realises a control in this contract. The Claude Code column was checked against Claude Code 2.1.293 by probe or official documentation (the fail-closed row needs 2.1.295 or later); the Cursor column cites the Cursor factory contract or is marked `UNVERIFIED`. A mechanism marked `UNVERIFIED` must pass an installation probe before a run relies on it. In Claude Code the run-start probe is the `start` row the hook writes to the verification ledger; without it the run stops before any work. Where a row says project-level hook, the same hook registered in user-level settings serves equally.
 
 | Control | Clause | Claude Code | Cursor |
 |---|---|---|---|
-| Entry point in the main conversation | §12.1, CC3-01 | `.claude/skills/code-commander/SKILL.md`, citing this contract directly; not forked (`context: fork` runs without conversation history) | `.cursor/skills/code-commander/SKILL.md`, citing this contract directly |
-| Production writer | §11.1, CC3-05 | Implementer subagent that invokes `master-coder` through the Skill tool; the optional `master-coder` entry gate, when installed, denies governed edits (Python files only) by any context that has not entered it; other production writes rely on the coordinator and proof author keeping §11.1 | Worker invoking `master-coder` (factory §4.3, §7.1); no entry gate. `UNVERIFIED` |
-| Proof author | §11.1 | Fresh subagent briefed from the contract and inventory entry | Focused subagent (factory §13). `UNVERIFIED` |
-| Failed-proof diagnosis | §3.7, §12.8 | Project skill `diagnose-failed-proof` (copied `systematic-debugging` Phases 1–3), invoked by name | Cursor Skill of the same name. `UNVERIFIED` |
+| Entry point in the main conversation | §12.1, CC3-01 | The installed `code-commander` skill's `SKILL.md`, citing this contract directly; not forked (`context: fork` runs without conversation history) | `.cursor/skills/code-commander/SKILL.md`, citing this contract directly |
+| Production writer | §11.1, CC3-05 | Implementer subagent (`cc-implementer`) that invokes `master-coder-ICAA` through the Skill tool; a hook denies it plain `master-coder` during a run (§11.1); the optional `master-coder` entry gate, when installed, denies governed edits (Python files only) by any context that has not entered it; other production writes rely on the coordinator and proof author keeping §11.1 | Worker invoking `master-coder` (factory §4.3, §7.1); no entry gate. `UNVERIFIED` |
+| Proof author (fallback only, §3.6.2) | §11.1 | Fresh subagent briefed from the contract and inventory entry | Focused subagent (factory §13). `UNVERIFIED` |
+| Test writing and running | §3.6.1, CC3-30, CC3-31, CC3-34 | Skills `deploy-testing-forces` (the only writer of tests and `test_contract.json`, through its runs, scoped deploy runs and repair-one-test step) and `execute-testing-forces`, driven through their `lt_run.py` and `ptm_run.py` commands from the main conversation; their stops read from their run folders by a read-only view in `tools/code_commander/`; a PreToolUse hook keyed on the implementer's agent type (`cc-implementer`) denies it any test run other than through `execute-testing-forces` and any edit to a test; the deploy author (`lt-author`) is never denied its red checks; the repair-one-test step's script refuses a fix that passes at its kept stub or whose literals differ from its contract entry | `UNVERIFIED` |
+| Failed-proof diagnosis | §3.7, §12.8 | `execute-testing-forces`' evaluator–auditor diagnosis; under the fallback, project skill `diagnose-failed-proof` (copied `systematic-debugging` Phases 1–3), invoked by name | Cursor Skill of the same name. `UNVERIFIED` |
+| Persistent-failure pairs (rounds 5–7 of each 8-round cycle, repair and test-fix) | §4.3, CC3-19 | Subagents `cc-pair-evaluator` and `cc-pair-auditor` (§4.3); the only contexts of a run allowed `systematic-debugging` | `UNVERIFIED` |
+| Fallback gate | §11.8, CC3-33 | PreToolUse hook: denies the proof author without the fallback approval; from the approval the run is a fallback run to its end (§3.6.2) | `UNVERIFIED` |
+| Evidence-bound audit key | §11.3, CC3-35 | Hook computes the audit key from the evidence set at verdict time and again at `COMPLETE` | `UNVERIFIED` |
+| Mutation report record | §11.7, CC3-35 | PostToolUse hook on a Bash call of `ptm_run.py ... advance` that exits 0 with the run at `DONE` appends `report.json`'s SHA-256 to the ledger; PreToolUse hook denies Edit and Write by the coordinator and `cc-implementer` into the skills' run folders; Bash writes are not covered, so the audit compares the digest | `UNVERIFIED` |
 | Diagnosis copy | §3.7, §7.5, CC3-24 | Copy of the working tree outside the checkout; a worktree from a branch or HEAD does not qualify (probe: worktrees omit uncommitted edits) | Isolated project copy (factory §13.3). `UNVERIFIED` that it includes uncommitted edits |
-| Auditor that writes nothing | §11.7, CC3-22 | Subagent `tools` allowlist without Write, Edit, NotebookEdit or Agent (probe: allowlist holds under bypass mode) | Read-only subagent mode (factory §13, §14.6) |
-| Auditor command allowlist | §11.7 | PreToolUse hook in the auditor's frontmatter plus a project-level hook keyed on agent type. Observed 2026-10-08 on 2.1.293 in a headless run: the frontmatter hook did not fire; the project-level hook denied a non-listed command in a live run, so it is the enforcing mechanism | `preToolUse` hook (factory §14.3). `UNVERIFIED` per subagent |
+| Auditor that writes nothing | §11.7, CC3-22 | Subagent `tools` allowlist without Write, Edit, NotebookEdit or Agent (probe: allowlist holds under bypass mode); in a testing-skills run its allowlisted audit re-run makes, uses and removes its copy (§11.7) | Read-only subagent mode (factory §13, §14.6) |
+| Auditor command allowlist | §11.7 | Project-level PreToolUse hook keyed on agent type is the enforcing mechanism; the hook in the auditor's frontmatter is kept but did not fire on 2.1.293 (Windows, headless, 2026-10-08), while the project-level hook denied a non-listed command in a live run | `preToolUse` hook (factory §14.3). `UNVERIFIED` per subagent |
 | Audit verdict recording | §11.7, §12.12 | Hook on the auditor's tool result appends to the verification ledger | `postToolUse` hook (factory §14.4). `UNVERIFIED` |
 | Stop gate | §11.6 | Project `Stop` command hook reading the run file; does not exit early on `stop_hook_active` (probe: continues while tools are called; host ends after 8 consecutive blocks without tool use) | `stop` hook (factory §14.7). `UNVERIFIED` that it can continue a run |
-| Per-claim repair-round cap | §11.8 | PreToolUse hook on repair handoffs to the implementer or proof author, counting the claim's source-reference line | `preToolUse` hook. `UNVERIFIED` |
-| Session time or spend budget | §11.8 | PreToolUse hook on every tool call (time per logical run); `--max-budget-usd` in headless runs. Observed live: a spent budget ended the run as `BLOCKED` | `UNVERIFIED` |
-| Expectation freeze | §3.6, §11.1, CC3-28 | Append-only expectation log with registered-file blob ids; PreToolUse hook denying Edit/Write on registered proof files (implementer always, proof author without a recorded approval); Bash writes are not covered, so the audit checks the blob ids |
-| Human approval recording | §11.1 | `UserPromptSubmit` hook appends the human's message to the verification ledger while the run file shows `HUMAN_DECISION` (event shape captured on 2.1.293) | `UNVERIFIED` | `preToolUse` hook (factory §14.3); shell writes not covered |
+| Per-claim repair-round cycle | §11.8 | PreToolUse hook on repair handoffs to the implementer or proof author, and on calls of `deploy-testing-forces`' repair-one-test step: one claim or test id per line, test ids checked against the registered `test_contract.json`; a round counted whenever it ends with the claim still red (§4.3); a hook-recorded pair fix required in rounds 5–7; at round 8 the claim's handoff denied until the Architect's reply is recorded; a `SubagentStop` hook on `cc-implementer` records the newly built tests (§3.6.1) | `preToolUse` hook. `UNVERIFIED` |
+| Session time or spend budget | §11.8 | PreToolUse hook on every tool call (time per logical run); `--max-budget-usd` in headless runs. Observed live: a spent budget ended the headless session and left the run file `BLOCKED`, a pause of the run, not its end (§11.6); whatever state the host leaves, the run records a spent budget as `HUMAN_DECISION` with the budget question (§8, §11.8) | `UNVERIFIED` |
+| Expectation freeze | §3.6, §11.1, CC3-28 | Append-only expectation log with registered-file blob ids, `test_contract.json` among them in a testing-skills run, its rows hook-appended at deploy `DONE` and after each exit 0 of the repair-one-test step or a scoped deploy run; PreToolUse hook denying Edit/Write on registered proof files (implementer always; proof author always on tests deploy wrote, whose fallback fixes only the repair-one-test step writes, §3.6.2; otherwise without a recorded approval); Bash writes are not covered, so the audit checks the blob ids | `preToolUse` hook (factory §14.3); shell writes not covered |
+| Human approval recording | §11.1 | `UserPromptSubmit` hook appends the Architect's message to the verification ledger while the run file shows `HUMAN_DECISION` (event shape captured on 2.1.293); it records the reply to a round-8 question the same way (R4); in any run state it records the stop of §1.3 | `UNVERIFIED` |
+| Terminal stop | §1.3, §11.6, CC3-38 | The approval hook records the stop; the stop gate allows `STOPPED` only with that ledger row; the `SessionStart` hook does not resume a `STOPPED` run | `UNVERIFIED` |
+| Pair record | §4.3, §11.8, CC3-39 | PostToolUse hook on Write by `cc-pair-auditor` appends the digest of the accepted-fix or no-fix file it wrote to the ledger; the ladder hook accepts only that digest and counts a no-fix file as a failed round; a PreToolUse hook on starting `cc-pair-evaluator` reads the claim, ladder and round lines, counts the starts per claim, ladder and round, denies a wrong round, a start outside rounds 5–7 of the claim's cycle on that ladder, and the fifth start and, after the fourth start, denies any other repair handoff or `test-fix` repair-one-test call for the claim until a pair file is recorded; a `SubagentStop` hook on `cc-pair-auditor` records a failed round when the agent ends without writing either file (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW) | `UNVERIFIED` |
+| Code only where tests exist | §3.6.1, CC3-36 | PreToolUse hook on implementer handoffs: denies one that names no test id of the registered `test_contract.json`, a unit handoff whose `TEST:` lines are not exactly the unit's tests, and one mixing built and unbuilt tests; the coverage check runs in the audit re-run (§11.7, §12.12) | `UNVERIFIED` |
+| Required skill changes probe | §3.6.3, CC3-37 | Run-start probe of the two skills' commands, modes and limits, the scoped deploy run, the repair-one-test step's entry write, `resume` of a `BLOCKED` test, `resume` at `DONE` on a changed `test_contract.json` and subprocess line counting included; a missing change leaves the run `BLOCKED` | `UNVERIFIED` |
+| Checkpoint runs | §3.6.1, CC3-40 | The implementer's brief names its own skill run folder, started as a checkpoint run that counts no builder return (§3.6.3) | `UNVERIFIED` |
+| Slice plan check and audit | §12.4, CC3-44 | The plan check of CS-4 (`tools/code_commander/plan_gate.py`); subagent `cc-slice-auditor` with only Read, Grep and Glob, its verdict recorded for that exact plan by hooks on its final report (PreToolUse on `SubagentHandback`, and `SubagentStop`). They belong to slicing and are no run hooks in the sense of the fail-closed row: they never block, and a verdict they lose leaves the plan not accepted. `UNVERIFIED` until the live probe of CS-4 shows which hook carries the report | `UNVERIFIED` |
+| Slice order, commits and map | §11.6, §12.4, CC3-45 | The command `global_hooks.py tools.code_commander.slicing_step` (CS-5), which the skill and the stop gate name in full, names each next step and alone commits and updates the map between runs; the progress stands in the slicing record (CS-2); the `Stop` hook gives the instruction to go on | `UNVERIFIED` |
 | Compaction re-injection | §11.2 | `SessionStart` hook with the `compact` matcher | Always-applied Rule (factory §12.3). `UNVERIFIED` for run state |
 | State key | §11.3 | `git add -A` into a temporary `GIT_INDEX_FILE`, then `git write-tree`; changes no ref, stash or working file | Same git commands |
-| Competing user-level skills | §3.7 | Project-level PreToolUse hook denying the Skill tool for the competing upstream skills in every context of an active run, coordinator and subagents alike; outside a run they stay available. Replaces the repo-wide `skillOverrides` (Architect ruling 2026-10-19), which also removed them from ordinary sessions. The hook fails open like the other run gates. Observed 2026-10-19 in a live desktop session with a `BLOCKED` probe run active: denied `systematic-debugging` for the coordinator and `test-driven-development` for a subagent | `UNVERIFIED` |
-| Run state, expectation log, verification ledger | §11.2, §12.13 | Three files in a git-ignored run directory; ledger after pstack `ledger.tsv` | Same files |
+| Competing user-level skills | §3.7 | Project-level PreToolUse hook denying the Skill tool for the competing upstream skills in every context of an active run, coordinator and subagents alike, except `systematic-debugging` for `cc-pair-evaluator` and `cc-pair-auditor` (§4.3); outside a run they stay available. This hook fails open: a crash lets the call through (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW). Observed 2026-10-19 in a live desktop session with a `BLOCKED` probe run active: denied `systematic-debugging` for the coordinator and `test-driven-development` for a subagent | `UNVERIFIED` |
+| Fail-closed run hooks | §11.1, §11.8, CC3-28 | Every run hook except the competing-skills hook fails closed, the hooks that protect tests and frozen files (the expectation freeze, and the denial of test edits by anyone but `deploy-testing-forces`) among them (ruled 2026-12-20 17:47, ADR-CCTF-CC-TEST-FLOW): each denies the call when it cannot decide (an error it catches → a `deny` decision or exit code 2), and its handler sets `onFailure: "block"`, so a crash, timeout or wrong path blocks too. One exception (ruled 2026-12-21 01:03, ADR-CCTF-CC-TEST-FLOW): when the governing run is unknown (two live runs, or a farther checkout's live run beside the nearer checkout's ended run), every tool call is still denied, but the Architect's prompt (STOP included) and the session's stop pass; derived in that ADR section, a subagent's stop passes too, no row is written to either run, and the human is shown the conflict, its recovery (clear the nearer checkout's `.code_commander/current`) and that a prompt sent meanwhile must be sent again; a stop the hook cannot decide for any other reason stays blocked. Also derived there: while a run is live or STOPPED, no edit or command may plant a second run (another run's pointer or folder, or a new `.git`), the command check being best-effort (it does not see a path built at run time, a script run later, a reader shadowed by a function or alias, a reader option that runs a program, or a path spliced by quotes, backslashes or braces). A session is bound to the first live run that answers it and governed by it wherever it works, until that run is over or its pointer no longer names it, so a bound session never meets a run conflict; the bindings are hook-owned and a binding the hook cannot write fails closed (ruled 2026-12-21 03:25, ADR-CCTF-CC-TEST-FLOW). Derived there: a binding is valid only when the live run it names holds the session's hook-owned mark; a binding that is unreadable, names no run directory, or is forged is no run conflict: the session's tool calls are denied and its stops blocked, its prompt passes, and the Architect's STOP leaves a stop permit that lets the next stop through, naming the binding file to delete and telling the human the prompt reached no run; a prompt the hook cannot record passes with that notice, and the Architect's STOP is then kept as a stop permit; the binding is written after the event's handler, so a binding the hook cannot write never loses a STOP. The recorded audit command names the hook's project directory (`--project-dir`); the auditor may run it only as the exact command the hook builds from its own `CLAUDE_PROJECT_DIR`, and the audit runs on the run the binding under that directory names for `CLAUDE_CODE_SESSION_ID`, INCONCLUSIVE without the argument, the session id or a valid binding. The command check also reads path words normalised and denies globs touching `.code_commander`, a `cd` into it, and any command naming a run folder itself or a hook-owned entry in it whose program is not a known reader; file tools may not write the run's ledger, its session marks, another run's folder, or its pointer, which never goes empty: emptying a BLOCKED run's pointer is denied, and recorded as a `released` row that ends the run only when the stop gate would let that BLOCKED stop through and leaves only its hook-owned files gated (ledger, expectations, audit results, session marks, pointer; new checkouts are allowed), and once the run is over a Write may name only a new run with no folder yet. Official hooks reference, checked 2026-12-20 and 2026-12-21: without `onFailure`, a crash or a non-zero exit other than 2 lets the action proceed; `onFailure` needs Claude Code 2.1.295 or later; exit 0 with no `decision` lets a prompt or a stop proceed, and `systemMessage` is shown to the user | `UNVERIFIED` |
+| Run state, expectation log, verification ledger | §11.2 | Files in a git-ignored run directory; ledger after pstack `ledger.tsv` | Same files |

@@ -1,0 +1,295 @@
+{
+  "schema": "lean-tests/1",
+  "run_id": "r1",
+  "component": {
+    "name": "billing.split",
+    "spec": "spec.md",
+    "spec_sha256": "3538e9810d17af2b707e668d47ede8b0dd65fb3df7ec28c491b37b800f847377"
+  },
+  "rules": [
+    {
+      "id": "R1",
+      "statement": "spec rule 1",
+      "source": "spec rule 1, quoted",
+      "risk": "high",
+      "risk_reason": "the rule's form",
+      "budget": 2
+    },
+    {
+      "id": "R2",
+      "statement": "spec rule 2",
+      "source": "spec rule 2, quoted",
+      "risk": "high",
+      "risk_reason": "the rule's form",
+      "budget": 2
+    },
+    {
+      "id": "R3",
+      "statement": "spec rule 3",
+      "source": "spec rule 3, quoted",
+      "risk": "medium",
+      "risk_reason": "the rule's form",
+      "budget": 1
+    },
+    {
+      "id": "R4",
+      "statement": "spec rule 4",
+      "source": "spec rule 4, quoted",
+      "risk": "medium",
+      "risk_reason": "the rule's form",
+      "budget": 1
+    },
+    {
+      "id": "R5",
+      "statement": "spec rule 5",
+      "source": "spec rule 5, quoted",
+      "risk": "medium",
+      "risk_reason": "the rule's form",
+      "budget": 1
+    },
+    {
+      "id": "R6",
+      "statement": "spec rule 6",
+      "source": "spec rule 6, quoted",
+      "risk": "low",
+      "risk_reason": "the rule's form",
+      "budget": 1
+    }
+  ],
+  "seams": [
+    {
+      "name": "billing.split.split_bill",
+      "path": "src/billing/split.py",
+      "symbol": "split_bill",
+      "signature": "def split_bill(total_cents, people)",
+      "resources": []
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "BD1",
+      "rule": "R4",
+      "seam": "billing.split.split_bill",
+      "args": {
+        "total_cents": 10,
+        "people": 0
+      },
+      "expect": "ValueError"
+    },
+    {
+      "id": "BD2",
+      "rule": "R4",
+      "seam": "billing.split.split_bill",
+      "args": {
+        "total_cents": 10,
+        "people": 1
+      },
+      "expect": "[10]"
+    },
+    {
+      "id": "BD3",
+      "rule": "R5",
+      "seam": "billing.split.split_bill",
+      "args": {
+        "total_cents": -1,
+        "people": 2
+      },
+      "expect": "ValueError"
+    },
+    {
+      "id": "BD4",
+      "rule": "R3",
+      "seam": "billing.split.split_bill",
+      "args": {
+        "total_cents": 0,
+        "people": 3
+      },
+      "expect": "[0, 0, 0]"
+    }
+  ],
+  "open_questions": [],
+  "test_deps": {
+    "hypothesis": "6.148.7"
+  },
+  "mutation_tool": {
+    "name": "pytest-gremlins",
+    "min_version": "1.15.1"
+  },
+  "tests": [
+    {
+      "id": "T1",
+      "rules": [
+        "R1"
+      ],
+      "kind": "property",
+      "title": "test_shares_sum_to_total",
+      "seam": "billing.split.split_bill",
+      "given": "the inputs",
+      "when": "split_bill is called",
+      "then": [
+        "the stated outcome"
+      ],
+      "anti_gaming": [
+        "generated inputs defeat constants"
+      ],
+      "boundaries": [],
+      "test_file": "tests/test_split_properties.py",
+      "test_name": "test_shares_sum_to_total",
+      "stubs": [
+        {
+          "path": "src/billing/split.py",
+          "symbol": "split_bill",
+          "signature": "def split_bill(total_cents, people)"
+        }
+      ],
+      "in_process": true,
+      "risk": "high",
+      "behaviour": "R1",
+      "forces": {
+        "incremental": {
+          "tier": "every_change",
+          "impact_note": ""
+        },
+        "parallel": {
+          "resources": [],
+          "isolation": "none",
+          "serial_with": [],
+          "determined_by": "lean evaluation"
+        }
+      }
+    },
+    {
+      "id": "T2",
+      "rules": [
+        "R2"
+      ],
+      "kind": "property",
+      "title": "test_shares_are_even",
+      "seam": "billing.split.split_bill",
+      "given": "the inputs",
+      "when": "split_bill is called",
+      "then": [
+        "the stated outcome"
+      ],
+      "anti_gaming": [
+        "generated inputs defeat constants"
+      ],
+      "boundaries": [],
+      "test_file": "tests/test_split_properties.py",
+      "test_name": "test_shares_are_even",
+      "stubs": [
+        {
+          "path": "src/billing/split.py",
+          "symbol": "split_bill",
+          "signature": "def split_bill(total_cents, people)"
+        }
+      ],
+      "in_process": true,
+      "risk": "high",
+      "behaviour": "R2",
+      "forces": {
+        "incremental": {
+          "tier": "every_change",
+          "impact_note": ""
+        },
+        "parallel": {
+          "resources": [],
+          "isolation": "none",
+          "serial_with": [],
+          "determined_by": "lean evaluation"
+        }
+      }
+    },
+    {
+      "id": "T3",
+      "rules": [
+        "R3",
+        "R4",
+        "R5"
+      ],
+      "kind": "table",
+      "title": "test_edges",
+      "seam": "billing.split.split_bill",
+      "given": "the inputs",
+      "when": "split_bill is called",
+      "then": [
+        "the stated outcome"
+      ],
+      "anti_gaming": [
+        "generated inputs defeat constants"
+      ],
+      "boundaries": [
+        "BD1",
+        "BD2",
+        "BD3",
+        "BD4"
+      ],
+      "test_file": "tests/test_split_rejections.py",
+      "test_name": "test_edges",
+      "stubs": [
+        {
+          "path": "src/billing/split.py",
+          "symbol": "split_bill",
+          "signature": "def split_bill(total_cents, people)"
+        }
+      ],
+      "in_process": true,
+      "risk": "medium",
+      "behaviour": "R3",
+      "forces": {
+        "incremental": {
+          "tier": "every_change",
+          "impact_note": ""
+        },
+        "parallel": {
+          "resources": [],
+          "isolation": "none",
+          "serial_with": [],
+          "determined_by": "lean evaluation"
+        }
+      }
+    },
+    {
+      "id": "T4",
+      "rules": [
+        "R6"
+      ],
+      "kind": "table",
+      "title": "test_non_int_raises_type_error",
+      "seam": "billing.split.split_bill",
+      "given": "the inputs",
+      "when": "split_bill is called",
+      "then": [
+        "the stated outcome"
+      ],
+      "anti_gaming": [
+        "generated inputs defeat constants"
+      ],
+      "boundaries": [],
+      "test_file": "tests/test_split_types.py",
+      "test_name": "test_non_int_raises_type_error",
+      "stubs": [
+        {
+          "path": "src/billing/split.py",
+          "symbol": "split_bill",
+          "signature": "def split_bill(total_cents, people)"
+        }
+      ],
+      "in_process": true,
+      "risk": "low",
+      "behaviour": "R6",
+      "forces": {
+        "incremental": {
+          "tier": "every_change",
+          "impact_note": ""
+        },
+        "parallel": {
+          "resources": [],
+          "isolation": "none",
+          "serial_with": [],
+          "determined_by": "lean evaluation"
+        }
+      }
+    }
+  ]
+}
