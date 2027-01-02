@@ -13,7 +13,8 @@ OWNS: Inside a gremlin subprocess only (`ACTIVE_GREMLIN` set): lifting pytest's 
     by a `<PTM_KILL_LOG>/.prescan-*` marker each pre-scan process holds until all its tests ended.
 INPUTS: The environment variables `ACTIVE_GREMLIN` (set by Gremlins) and `PTM_KILL_LOG` (the
     group's kill-log store, set by ptm_gremlins.py); the pytest session.
-OUTPUTS: One JSON file per gremlin execution; a fresh execution overwrites the previous log.
+OUTPUTS: One JSON file per gremlin execution; a fresh execution empties the previous log before the
+    project's conftests load, so one that dies after that leaves no valid log.
 INVARIANTS: Outside a gremlin subprocess the plugin changes nothing but the heartbeat's mtime, the
     pre-scan markers and the two Gremlins functions it wraps in the parent, and only while
     `PTM_KILL_LOG` is set. Coverage of a pre-scan in which any process ended before all its tests
@@ -88,9 +89,21 @@ def _prescan_marker(config) -> Path | None:
 
 
 def pytest_load_initial_conftests(early_config) -> None:
-    """Open the marker before any project code can end the process."""
+    """Before the project's conftests can end the process: open a pre-scan's marker, void a mutant's old log."""
     if marker := _prescan_marker(early_config):
         marker.touch()
+    _void_old_log()
+
+
+def _void_old_log() -> None:
+    """Empty an earlier execution's log, so a process that dies before writing its own leaves no valid one.
+    Emptied, not deleted: the coordinator reads the logs' times while the session runs."""
+    if _active() and os.environ.get("PTM_KILL_LOG") and _log_path().is_file():
+        _log_path().write_text("", encoding="utf-8")
+
+
+def _log_path() -> Path:
+    return Path(os.environ["PTM_KILL_LOG"], f"{os.environ['ACTIVE_GREMLIN']}.json")
 
 
 def pytest_runtest_logfinish(nodeid) -> None:
@@ -164,7 +177,7 @@ def pytest_sessionfinish(session, exitstatus) -> None:
     store = os.environ.get("PTM_KILL_LOG")
     if store:
         log = {"selected": _selected, "test_files": _test_files, "failed": _failed}
-        Path(store, f"{os.environ['ACTIVE_GREMLIN']}.json").write_text(json.dumps(log), encoding="utf-8")
+        _log_path().write_text(json.dumps(log), encoding="utf-8")
     outside_call_only = _failed and all(f["phase"] != "call" for f in _failed)
     if outside_call_only and session.exitstatus == 1:
         session.exitstatus = ALL_FAILURES_OUTSIDE_CALL
