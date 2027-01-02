@@ -104,6 +104,20 @@ def test_a_fresh_row_is_never_judged_by_a_log_of_another_selection(limits, tmp_p
     assert out.rows == [] and len(out.errors) == len(report["results"])
 
 
+def test_a_mutant_whose_process_dies_early_is_never_judged_by_its_earlier_log(tmp_path):
+    """The same selection of unchanged test files, so only the log's age tells the two runs apart."""
+    project, store = make_project(tmp_path / "p", LIMITS), tmp_path / "killlog"
+    first = run_gremlins(project, list(GROUP_A.nodes), TARGETS, store, extra=("--gremlin-workers=4",))
+    assert any(r["class"] == "killed" for r in classify_session(first, store, project, GROUP_A).rows)
+    (project / "conftest.py").write_text(
+        "import os\n\nif os.environ.get('ACTIVE_GREMLIN'):\n    os._exit(1)\n", encoding="utf-8")
+    logs = sorted(store.glob("*.json"))
+    died = run_gremlins(project, list(GROUP_A.nodes), TARGETS, store, extra=("--gremlin-workers=4",))
+    out = classify_session(died, store, project, GROUP_A)
+    assert out.rows == [] and len(out.errors) == len(died["results"])
+    assert sorted(store.glob("*.json")) == logs  # none vanishes under the session's progress reading
+
+
 def test_a_log_whose_test_file_changed_is_not_valid(limits, tmp_path):
     project = tmp_path / "copy"
     shutil.copytree(limits["project"], project)
