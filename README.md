@@ -219,10 +219,36 @@ The hooks run from `code_army/hooks/` through one dispatcher, `global_hooks.py`.
 | Code Commander gates | code-commander (required) | During a run: records the ledger and verdicts, blocks a stop until the exit gate passes, caps questions, counts the 8 repair rounds, enforces the time budget and the auditor's command allowlist, keeps the implementer on master-coder-ICAA, holds the order of tests before code, and records the slice plan auditor's verdict. During a run they fail closed: a hook that cannot decide blocks the call. Outside a run they do nothing. |
 | master-coder gate | nothing (optional) | Denies edits to production Python until master-coder-ICAA is entered in that session, and reports lint results after each edit when `ruff` is installed. Test folders are exempt; add more non-production folders, one per line, in `.claude/master-coder-non-production.txt`. |
 
+## Traces
+
+`traces/cc_trace.py` shows where a Code Commander run goes wrong. It reads the records the runs
+already write (standard library only), so there is nothing to install and no hook is involved:
+
+```bash
+python -I traces/cc_trace.py <project> [<project> ...] --watch 60
+```
+
+It prints each run as a tree of spans and marks with `!!` what needs attention: silence, a run that
+stopped itself or waits for a person, test writing or proofs that go round or are left unfinished, an
+audit without an accepted verdict, and slicing that does not advance. With `--watch` it then prints
+only new warnings, each with the terminal bell. Without it, it looks once.
+
+The traces are in `<project>/.code_commander/traces/<run>.json` and hold no prompts, code or other
+free text. They need no viewer. To see one in a local [Phoenix](https://github.com/Arize-ai/phoenix),
+post the file once, after its run has closed:
+
+```bash
+curl -H "Content-Type: application/json" --data-binary @<run>.json http://localhost:6006/v1/projects/code-commander/spans
+```
+
+The slicing part has only been tested on made-up records, since no whole slicing run exists yet.
+Posting to Phoenix follows its source code and has not been tried on a running server.
+
 ## Tests
 
 ```bash
 cd hooks && python -m pytest tests -p no:cacheprovider
+python -m pytest traces -p no:cacheprovider
 python -m pytest skills/distilling-goals/tests
 python -m pytest skills/capturing-architecture-intent/tests -p no:cacheprovider
 python -m pytest skills/designing-c4-architecture/tests -p no:cacheprovider
