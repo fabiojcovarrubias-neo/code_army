@@ -1,0 +1,11 @@
+coverage==7.16.2
+hypothesis==6.148.7
+iniconfig==2.3.0
+packaging==26.2
+pluggy==1.6.0
+Pygments==2.20.0
+pytest==9.0.2
+pytest-gremlins==1.15.1
+pytest-randomly==5.0.0
+pytest-timeout==2.4.0
+sortedcontainers==2.4.0

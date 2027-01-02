@@ -1,0 +1,75 @@
+{
+  "system": {
+    "name": "Code Commander scaling",
+    "description": "Makes cc-testing's test and mutant runs as fast and cheap as possible, first by running the largest concurrent batches on the local computer, then by running them on a larger AWS machine when that pays off. cc-testing is Code Commander's finished testing flow; execute-testing-forces is the part of it that runs tests and mutants."
+  },
+  "goals": [
+    {
+      "id": "G1",
+      "text": "Run tests and mutants in the largest batches possible, one batch after another, with everything inside a batch running concurrently. The processors a run may use set the batch size. A busy computer or little free memory makes a batch smaller, never one test at a time, and the run says so. Only tests that truly conflict are kept apart; mutation tests that use a shared resource run in the full batches after an audit confirms it, and a finished contract is opened again for that confirmation alone.",
+      "source": "the owner, 14, 25 and 26 Dec (B01-B04); the memory notice, the processor setting and keeping true conflicts apart: added by threads (B06-B08)"
+    },
+    {
+      "id": "G2",
+      "text": "Run only what has to run. After a fix, only the tests relevant to it run again, and the whole suite runs last. After a stopped run, a test is reused only if its three copies all passed and its files have not changed, and each reuse is logged. A mutant whose saved result is still valid is not run again. --full reruns everything.",
+      "source": "the owner, 14, 19 and 22 Dec (B11-B14); mutants with valid results: added by a thread from the same rule (B15)"
+    },
+    {
+      "id": "G3",
+      "text": "Before each run, decide from recorded times where it runs. It goes to the larger AWS machine only when the time saved clearly beats the time to start it, on the size that minimizes time and cost for those tests, with no fixed ceiling on processors. Otherwise, or with no recorded times, it stays local and says so. The machine is up only for tests and mutants, never for coding, and does not go up and down in quick succession.",
+      "source": "the owner, 16, 25 and 26 Dec (B17-B20); staying local with no recorded times: added by a thread (B21)"
+    },
+    {
+      "id": "G4",
+      "text": "Scale up and down reliably, so nothing is lost. Each result is saved as it finishes, and a run that was cut off continues with only what is missing. Files sent and returned are checked to be complete and exact. If AWS has no machine or cannot be reached, the run is done locally and says so.",
+      "source": "the owner, 16 and 19 Dec (B26, B27); the file check: added by a thread (B35)"
+    },
+    {
+      "id": "G5",
+      "text": "Switch the AWS machine off as soon as the tests end and the results are saved. Independent layers switch it off even if the computer, the connection or the test command fails. A run uses at most 1 hour and $1, counting all its starts together; the aim is under 5 minutes and under $0.10.",
+      "source": "the owner, 16 and 26 Dec (B28, B30, B32, B34); counting all starts together: added by a thread (B33)"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "C1",
+      "text": "Scaling weakens no check, and a verdict never depends on batch size or machine. A test that fails only from overload passes if its whole file passes alone, with one repeat and every case reported. A mutant counts as killed only when a test really caught it, not when crowding, a cut coverage scan or a module that could not start made it look so.",
+      "source": "the owner, 14 and 23 Dec (B38, B39); what does not count as killed: added by threads (B40-B42)"
+    },
+    {
+      "id": "C2",
+      "text": "execute-testing-forces stays the only thing that runs tests and mutants, and only deploy-testing-forces writes or repairs tests. Scaling repeats nothing that cc-testing already does.",
+      "source": "the owner, 19 and 21 Dec (B45, B46)"
+    },
+    {
+      "id": "C3",
+      "text": "Secret files are never opened or sent; a test that needs one is reported. The AWS machine cannot start, resize or stop machines, and the AWS user can do only what a run needs.",
+      "source": "the owner's standing rule and AWS setup answers, 25 Dec (B47, B48)"
+    },
+    {
+      "id": "C4",
+      "text": "Scaling is the smallest change to cc-testing that delivers these goals.",
+      "source": "the owner's first rule, 31 Dec; title of this request"
+    }
+  ],
+  "choices": [
+    {
+      "id": "A1",
+      "text": "The larger machine is one separate AWS test machine, on-demand, kept stopped when idle and resized while stopped, with other sizes to try when AWS has none of the first.",
+      "kind": "hard",
+      "source": "the owner, 21 Dec (B24, B25)"
+    },
+    {
+      "id": "A2",
+      "text": "The runner is a part of execute-testing-forces, and Code Commander uses it through that skill.",
+      "kind": "hard",
+      "source": "the owner, 21 Dec (B45)"
+    },
+    {
+      "id": "A3",
+      "text": "Commands reach the AWS machine through AWS Systems Manager and files go through a private bucket, with no open inbound port.",
+      "kind": "soft",
+      "source": "a thread's design inside the AWS setup the owner approved, 25 Dec (B49)"
+    }
+  ]
+}

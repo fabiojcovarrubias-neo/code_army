@@ -1,0 +1,1091 @@
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_scale.py b/.claude/skills/execute-testing-forces/scripts/ptm_scale.py
+index 172a5e25..0f9f5277 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_scale.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_scale.py
+@@ -4,14 +4,16 @@ INTENT: Before a heavy test or mutant run, estimate from past run times how long
+     this machine and on each larger candidate machine, and pick a larger one only when it saves
+     more than its setup time plus a margin. Per-slice runs normally stay local; a large full run
+     may pay for a bigger test VM.
+ OWNS: `Machine` and `Plan`; the estimated makespan of a run on N workers
+     (parallel items placed longest first on the least-loaded worker, serial items one after
+-    another after them, as ptm_backend.LocalBackend runs them); the choice of machine.
++    another after them, as ptm_backend.LocalBackend runs them); the estimate of a whole pass from an
++    earlier one's run log; the choice of machine.
+ INPUTS: The items to run (ptm_backend.Item); past durations by item id (ptm_backend.durations);
+     this machine's worker count; candidate machines, each with its worker count and setup time;
+-    a margin in seconds; a default duration for items with no history.
++    a margin in seconds; a default duration for items with no history. For a whole pass: the lines of an
++    earlier pass's `evidence/runs.jsonl` (references/schema.md, D13 and D17), and the serial share.
+ OUTPUTS: A `Plan`: the chosen machine, its estimate (setup included), the local estimate and the
+-    time saved against local (zero when local is chosen).
++    time saved against local (zero when local is chosen). None for a pass with no earlier one to go by.
+ INVARIANTS: Local is chosen unless a candidate's setup plus estimate beats the local estimate by
+     more than the margin. Among candidates that pass, the one with the smallest total is chosen;
+     ties go to the earlier candidate in the caller's order. The decision depends only on its
+@@ -28,12 +30,17 @@ SOURCE_OF_TRUTH: burst-scaling design (the owner, 2026-12-21): scale when the parall
+ from __future__ import annotations
+ 
+ import heapq
++import math
+ from dataclasses import dataclass
++from datetime import datetime
+ 
+ from ptm_backend import Item, expected_durations
+ 
+ SETUP_S = 300.0  # the upper end of a test VM's 3-5 minute resize, start, sync and pull-back
+ MARGIN_S = 60.0
++# A guess on the careful side, no speed-up beyond 2x, until the first VM run measures it (cc-scaling plan, item 14).
++SERIAL_SHARE = 0.5
++REPEATS = 3  # copies of a test in a checkpoint, as ptm_baseline.REPEATS
+ 
+ 
+ @dataclass(frozen=True)
+@@ -62,15 +69,89 @@ def makespan(items: list[Item], seconds: list[float], workers: int) -> float:
+ def decide(items: list[Item], past: dict[str, float], local: Machine, candidates: list[Machine], *,
+            default_s: float, margin_s: float = MARGIN_S, stored: frozenset | set = frozenset()) -> Plan:
+     """The machine to run `items` on; `local`'s setup time is ignored, it is already running. Pass the
+     request the backend will get, so each item's expected duration is the one it orders by, and the
+     keys it will skip (`ptm_backend.stored_keys`): only the rest are estimated."""
+     every = expected_durations(items, past, default_s)
+     todo = [(item, s) for item, s in zip(items, every) if item.key() not in stored]
+     work, seconds = [item for item, _ in todo], [s for _, s in todo]
+-    local_s = makespan(work, seconds, local.workers)
++    totals = [(m, m.setup_s + makespan(work, seconds, m.workers)) for m in candidates]
++    return _best(local, makespan(work, seconds, local.workers), totals, margin_s)
++
++
++def _best(local: Machine, local_s: float, totals: list[tuple[Machine, float]], margin_s: float) -> Plan:
+     best = Plan(local, local_s, local_s, 0.0)
+-    for machine in candidates:
+-        total = machine.setup_s + makespan(work, seconds, machine.workers)
++    for machine, total in totals:
+         if local_s - total > margin_s and total < best.estimate_s:
+             best = Plan(machine, total, local_s, local_s - total)
+     return best
++
++
++# ---------------------------------------------------------------- a whole pass
++
++
++@dataclass(frozen=True)
++class _Step:
++    """One logged step: when it ran, the workers it had and the most it can use."""
++
++    start: float
++    end: float
++    workers: int
++    usable: float
++
++
++def _steps(log: list[dict]) -> list[_Step]:
++    """The steps that ran tests or mutants. A `prove` or `final-rows` line covers sessions with lines of their own."""
++    steps = []
++    for line in log:
++        if not line.get("ran") or line["kind"] not in ("checkpoint", "session", "green-check"):
++            continue
++        end = datetime.fromisoformat(line["ts"]).timestamp()
++        workers = line.get("workers", 1)  # a green check logs none
++        steps.append(_Step(end - line["seconds"], end, workers, max(workers, _usable(line))))
++    return steps
++
++
++def _usable(line: dict) -> float:
++    """The workers this step could use on any machine: a serial group's session always gets one
++    (ptm_mutation.workers_for), a checkpoint one for each of its runs."""
++    if line["kind"] == "session":
++        return math.inf if line["group"].startswith("safe") else 1
++    if line["kind"] == "checkpoint":  # a log older than concurrent suites has no batch count: it ran one
++        return line["tests"] * REPEATS + line.get("suite_batches", 1)
++    return 1
++
++
++def pass_seconds(log: list[dict], workers: int | None = None, *, serial_share: float = SERIAL_SHARE) -> float:
++    """The machine time of the pass `log` records: as it was, or on a machine with `workers`. Steps that overlap
++    count once and share the workers; the time between steps, when agents write, is left out."""
++    steps = _steps(log)
++    times = sorted({t for step in steps for t in (step.start, step.end)})
++    slices = [(end - start, [step for step in steps if step.start <= start and step.end >= end])
++              for start, end in zip(times, times[1:])]
++    if workers is None:
++        return sum(length for length, active in slices if active)
++    factor = {step: _factor(step, workers / _wave_workers(step, slices), serial_share) for step in steps}
++    return sum(length * max(factor[step] for step in active) for length, active in slices if active)
++
++
++def _wave_workers(step: _Step, slices: list[tuple[float, list[_Step]]]) -> int:
++    """The workers of the machine that `step` shared with the steps beside it: a session keeps its part when
++    another ends first (references/schema.md, D16). The log's whole seconds can make steps that follow each
++    other seem to overlap for a moment; that is no sharing."""
++    return max((sum(other.workers for other in active) for length, active in slices if step in active and length > 1.0),
++               default=step.workers)
++
++
++def _factor(step: _Step, growth: float, serial_share: float) -> float:
++    """How long `step` takes with `growth` times its workers, as a share of what it took."""
++    return serial_share + (1.0 - serial_share) * step.workers / min(step.usable, step.workers * growth)
++
++
++def decide_pass(log: list[dict], local: Machine, candidates: list[Machine], *, margin_s: float = MARGIN_S,
++                serial_share: float = SERIAL_SHARE) -> Plan | None:
++    """The machine for a whole pass like the one `log` records, which ran on `local`. None when it records no
++    work: the pass then stays local, and the caller says why."""
++    if not (local_s := pass_seconds(log)):
++        return None
++    totals = [(m, m.setup_s + pass_seconds(log, m.workers, serial_share=serial_share)) for m in candidates]
++    return _best(local, local_s, totals, margin_s)
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_vm.py b/.claude/skills/execute-testing-forces/scripts/ptm_vm.py
+new file mode 100644
+index 00000000..a751c683
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_vm.py
+@@ -0,0 +1,170 @@
++"""When the test VM starts, how a command on it is followed, and when it is stopped.
++
++INTENT: Run a pass on a bigger machine without ever leaving that machine on by accident, or waiting for a
++    command that is dead.
++OWNS: `Cloud`, the one interface to the provider; the order in which sizes are tried; following a detached
++    command by its status file; `Limits`, the rule that stops an idle or too old VM, and how long a start may
++    last before the run's money is spent.
++INPUTS: A `Cloud`; machine sizes and their prices; the run's earlier starts; a command's id; the limits, which
++    the human sets; times in seconds.
++OUTPUTS: The size that started; the command's exit code; the reason a VM must stop.
++INVARIANTS: A start that fails for anything but capacity, and a command past its limit or silent, stop the VM:
++    stopping it is the only sure way to end every process there. A stop that fails is always reported as a VM
++    that may still be on. A VM found on is never touched by `start`: another pass may be using it. A start is
++    given no more life than the run's money pays for, whatever happens to this computer afterwards.
++EXCLUDES: Provider calls (a `Cloud` of its own, not written yet); whether a VM is worth it (ptm_scale.py); files
++    and paths (ptm_vm_files.py); the record of the starts; disk and transfer costs; the VM's own timer, which
++    applies `stop_reason`'s rule when this computer is off.
++DEPENDS_ON: tf_loop.py (`GateError`) of the testing-forces skill; the standard library.
++SOURCE_OF_TRUTH: cc-scaling plan, step 4 items 9 to 11 and its money limit.
++"""
++
++from __future__ import annotations
++
++import time
++from collections.abc import Callable
++from dataclasses import dataclass
++from typing import Protocol
++
++from tf_loop import GateError
++
++POLL_S = 15.0
++
++
++class VmFailure(GateError):
++    """The VM or the command on it failed; the message says whether the VM may still be on."""
++
++
++class NoCapacity(GateError):
++    """The provider cannot start this size now."""
++
++
++class Cloud(Protocol):
++    """One VM at a provider. A lost connection raises ConnectionError."""
++
++    def state(self) -> str:
++        """`stopped`, `running`, or the provider's name for a state in between."""
++
++    def resize(self, size: str) -> None:
++        """Set the size of the stopped VM."""
++
++    def start(self, life_s: float) -> None:
++        """Start it, set its own timer to stop it after `life_s`, and return once it takes commands. NoCapacity
++        leaves it stopped."""
++
++    def stop(self) -> None:
++        """Stop it and return once the provider has accepted that."""
++
++    def status(self, command_id: str) -> dict | None:
++        """The command's status file, None before it exists: `{"state": "running", "beat": n}`, `beat` changing
++        at least once a minute, then `{"state": "done", "exit": code}`."""
++
++
++@dataclass(frozen=True)
++class Limits:
++    command_s: float  # one command, from when it is followed
++    silent_s: float  # without a new beat; well above a minute
++    idle_s: float  # no command running
++    life_s: float  # since the VM started, whatever it is doing
++    run_usd: float  # for every start of one run together
++
++
++@dataclass(frozen=True)
++class Start:
++    """An earlier start of the VM for the same run."""
++    usd_per_hour: float
++    seconds: float | None  # until it was seen stopped; None when that was never seen
++
++
++def start_sizes(planned: str, sizes: list[str], pinned: str | None = None) -> list[str]:
++    """The sizes to try, in order. `pinned` is the size a pass ran `init` on: its limits were measured there, so
++    no other will do. Before that, any size with the planned one's processor type (`c7i` of `c7i.4xlarge`)."""
++    if pinned is not None:
++        return [pinned]
++    processor = planned.partition(".")[0]
++    return [planned, *(size for size in sizes if size != planned and size.partition(".")[0] == processor)]
++
++
++def lifetimes(sizes: list[str], usd_per_hour: dict[str, float], earlier: list[Start],
++              limits: Limits) -> dict[str, float]:
++    """The seconds the VM may live at each of `sizes`, in their order, so that the run stays within its money. A size
++    it could not keep on for longer than the idle window is left out. GateError when none is left or has no price."""
++    if unpriced := [size for size in sizes if not usd_per_hour.get(size, 0) > 0]:
++        raise GateError(f"no price is known for {', '.join(unpriced)}")
++    spent = sum(s.usd_per_hour * (limits.life_s if s.seconds is None else s.seconds) for s in earlier) / 3600
++    left = limits.run_usd - spent
++    lives = {size: min(limits.life_s, left / usd_per_hour[size] * 3600) for size in sizes}
++    if not (kept := {size: life for size, life in lives.items() if life > limits.idle_s}):
++        raise GateError(f"${spent:.2f} of the run's ${limits.run_usd:.2f} is spent: too little is left for "
++                        f"any of {', '.join(sizes)}")
++    return kept
++
++
++def start(cloud: Cloud, lives: dict[str, float]) -> str:
++    """Start the stopped VM at the first size of `lives` that has capacity, to live no longer than given there
++    (`lifetimes`). NoCapacity when none has."""
++    if (state := cloud.state()) != "stopped":
++        raise VmFailure(f"the VM is {state}, not stopped: another pass may be using it")
++    for size, life_s in lives.items():
++        cloud.resize(size)
++        try:
++            cloud.start(life_s)
++        except NoCapacity:
++            continue
++        except BaseException as exc:
++            _stop(cloud, f"the start failed ({exc!r})")
++            raise
++        return size
++    raise NoCapacity(f"no capacity for any of {', '.join(lives)}")
++
++
++def wait(cloud: Cloud, command_id: str, limits: Limits, *, clock: Callable[[], float] = time.monotonic,
++         sleep: Callable[[float], None] = time.sleep) -> int:
++    """The exit code of a command already launched. It is detached, so a stopped wait can be started again.
++    VmFailure, with the VM stopped, when the command passes its limit or shows no sign of life."""
++    began = heard = clock()
++    beat = None
++    while True:
++        status = _status(cloud, command_id)
++        if status and status["state"] == "done":
++            return status["exit"]
++        now = clock()
++        if status and status["beat"] != beat:
++            beat, heard = status["beat"], now
++        if why := _overdue(now - began, now - heard, limits):
++            _stop(cloud, f"command {command_id} {why}")
++            raise VmFailure(f"command {command_id} {why}; the VM was stopped")
++        sleep(POLL_S)
++
++
++def _status(cloud: Cloud, command_id: str) -> dict | None:
++    """None also while the VM cannot be reached: the silence limit decides how long that may last."""
++    try:
++        return cloud.status(command_id)
++    except ConnectionError:
++        return None
++
++
++def _overdue(ran: float, silent: float, limits: Limits) -> str | None:
++    if ran > limits.command_s:
++        return f"passed its limit of {limits.command_s:.0f}s"
++    if silent > limits.silent_s:
++        return f"gave no sign of life for {limits.silent_s:.0f}s"
++    return None
++
++
++def _stop(cloud: Cloud, why: str) -> None:
++    try:
++        cloud.stop()
++    except Exception as exc:
++        raise VmFailure(f"{why}, and the VM may still be running: stopping it failed ({exc}). "
++                        "Stop it in the provider's console") from exc
++
++
++def stop_reason(now: float, *, started: float, last_end: float, running: bool, limits: Limits) -> str | None:
++    """Why the VM must stop now, or None. `last_end` is when its last command ended, or when it started."""
++    if now - started > limits.life_s:
++        return f"its lifetime of {limits.life_s:.0f}s is over"
++    if not running and now - last_end > limits.idle_s:
++        return f"it was idle for more than {limits.idle_s:.0f}s"
++    return None
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_vm_files.py b/.claude/skills/execute-testing-forces/scripts/ptm_vm_files.py
+new file mode 100644
+index 00000000..1032cb46
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_vm_files.py
+@@ -0,0 +1,210 @@
++"""What crosses between this computer and the test VM: files with their digests, and the paths in commands and text.
++
++INTENT: Let a pass run on another machine on exactly this project's files, bring its run folder back
++    exactly, and never send a secret file.
++OWNS: The names that mark a secret file (`is_secret`); which project files are sent; the archive and its list of
++    digests; replacing the run folder's copy here; which of its files may be written here; translating paths.
++INPUTS: The project folder, a git working tree; the run folder's copy here and the list it last came back with.
++OUTPUTS: File lists, a tar archive with `{name: sha256}`, the replaced copy, translated paths.
++INVARIANTS: Everything sent goes through `pack_to_send`, which refuses a secret file. A list's digests
++    are of the very bytes put in its archive. An archive is unpacked only when it holds exactly its list, and
++    leaves nothing behind otherwise. The VM's run folder is the authoritative one: here only an agent's round
++    file may be new or changed, and none the VM lacks is overwritten or dropped.
++EXCLUDES: A secret inside a file with an ordinary name: names are judged, contents never. Moving an archive and
++    starting anything (ptm_vm.py). Executable bits, which Windows does not record.
++DEPENDS_ON: git; ptm_concurrent.py (`extended`: a run folder's paths can pass Windows' limit); tf_loop.py
++    (`GateError`) of the testing-forces skill; the standard library.
++SOURCE_OF_TRUTH: cc-scaling plan, step 4 items 9, 10 and 13; references/schema.md, "Agent files".
++"""
++
++from __future__ import annotations
++
++import hashlib
++import io
++import re
++import shutil
++import subprocess
++import tarfile
++from dataclasses import dataclass
++from fnmatch import fnmatchcase
++from pathlib import Path, PurePosixPath, PureWindowsPath
++
++from ptm_concurrent import extended
++from tf_loop import GateError
++
++SECRET_KINDS = ("env", "pem", "key", "p8", "p12", "pfx", "jks", "keystore", "kdbx", "ppk", "tfvars", "tfstate")
++# Matched against every folder and file name of a path, in lower case.
++SECRETS = (".env*", *(f"*.{kind}" for kind in SECRET_KINDS), "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
++           ".aws", ".ssh", ".azure", ".gnupg", ".kube", ".docker", ".netrc", "_netrc", ".pgpass", ".pypirc", ".npmrc",
++           ".git-credentials", "*accesskeys*.csv", "rootkey*.csv")
++# A file or folder whose name says it holds a secret does, whatever its ending (`prod.env.bak`), unless the file is
++# Python source, which the tests may import. Wrongly withheld is reported; wrongly sent is not. `token` and `cred`
++# end their word: a tokenizer is no token, and `sacred` is no `cred`.
++SECRET_NAME = re.compile(r"credential|secret|passw|(tokens?|creds|(?<!\bsa)cred)([^a-z]|$)|(api|private)[-_]?key"
++                         rf"|service[-_]?account|kube[-_]?config|\.({'|'.join(SECRET_KINDS)})[^a-z0-9]")
++NEXT_WORD = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")  # where `accessTokenProd` starts a word
++SOURCE = {".py", ".pyi"}
++RUN_FOLDERS = ".proving_tests/"  # ptm_run.ROOT: they come back from the VM and are never sent as project files
++AGENT_FILE = re.compile(r"(diagnosis|bindings|triage|design|checks)/[^/]+/r\d+(\.audit)?\.json")
++
++
++def is_secret(name: str) -> bool:
++    path = PurePosixPath(name)
++    return (any(fnmatchcase(part.lower(), pattern) for part in path.parts for pattern in SECRETS)
++            or path.suffix.lower() not in SOURCE and any(map(_says_secret, path.parts)))
++
++
++def _says_secret(part: str) -> bool:
++    return any(SECRET_NAME.search(text.lower()) for text in (part, NEXT_WORD.sub("-", part)))
++
++
++# ---------------------------------------------------------------- the project's files
++
++
++def _git_files(project: Path, *which: str) -> list[str]:
++    done = subprocess.run(["git", "-C", str(project), "ls-files", "-z", *which], capture_output=True,
++                          stdin=subprocess.DEVNULL)
++    if done.returncode:
++        raise GateError(f"only a git working tree can be sent: {done.stderr.decode(errors='replace').strip()}")
++    return done.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]
++
++
++def project_files(project: Path) -> tuple[list[str], list[str]]:
++    """The files to send, run folders left out, and the secret ones that stay, ignored ones included: a test
++    that needs one fails there. Of an ignored folder only its own name is judged."""
++    listed = set(_git_files(project, "--cached", "--others", "--exclude-standard"))
++    ignored = _git_files(project, "--others", "--ignored", "--exclude-standard", "--directory")
++    listed = {name for name in listed if not name.startswith(RUN_FOLDERS)}
++    root = extended(project)
++    present = {name for name in listed if (root / name).exists() or (root / name).is_symlink()}
++    withheld = {name for name in (*present, *ignored) if is_secret(name)}
++    if odd := sorted(n for n in present - withheld if (root / n).is_symlink() or not (root / n).is_file()):
++        raise GateError(f"links and submodules cannot be sent: {', '.join(odd)}")
++    return sorted(present - withheld), sorted(withheld)
++
++
++# ---------------------------------------------------------------- archives
++
++
++def digests(root: Path) -> dict[str, str]:
++    """Every file under `root` with its digest."""
++    root = extended(root)
++    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
++            for path in sorted(root.rglob("*")) if path.is_file()}
++
++
++def pack_to_send(root: Path, names: list[str], archive: Path) -> dict[str, str]:
++    """`pack` for everything that leaves this computer: GateError, and no archive, when a name is secret. An
++    agent's round file is none: its folder is named after the source it is about (`triage/secrets_ab12_g001/`)."""
++    if secret := [name for name in names if is_secret(name) and not AGENT_FILE.fullmatch(name)]:
++        raise GateError(f"secret files are never sent: {', '.join(secret)}")
++    return pack(root, names, archive)
++
++
++def pack(root: Path, names: list[str], archive: Path) -> dict[str, str]:
++    """Write `names` to a new tar archive; the digest of each file's bytes as archived. Used as it is on the VM,
++    whose run folder names files after the source they are about (`secrets_ab12_g001.json`)."""
++    root, listing = extended(root), {}
++    with tarfile.open(archive, "w") as tar:
++        for name in names:
++            data = (root / name).read_bytes()
++            info = tarfile.TarInfo(name)
++            info.size, info.mtime = len(data), int((root / name).stat().st_mtime)
++            tar.addfile(info, io.BytesIO(data))
++            listing[name] = hashlib.sha256(data).hexdigest()
++    return listing
++
++
++def _stays_inside(name: str) -> bool:
++    path = PureWindowsPath(name)  # reads both kinds of separator, a drive and a root
++    return not path.anchor and ".." not in path.parts
++
++
++def unpack(archive: Path, listing: dict[str, str], target: Path) -> None:
++    """Unpack into the new folder `target`. GateError, and no folder, unless the archive is exactly its list."""
++    if unsafe := [name for name in listing if not _stays_inside(name)]:
++        raise GateError(f"the list names files outside its folder: {', '.join(unsafe)}")
++    target = extended(target)
++    target.mkdir(parents=True)
++    try:
++        with tarfile.open(archive) as tar:
++            _unpack_listed(tar, listing, target)
++    except (tarfile.TarError, OSError) as exc:
++        shutil.rmtree(target)
++        raise GateError(f"{archive.name} could not be unpacked: {exc}") from exc
++    except GateError:
++        shutil.rmtree(target)
++        raise
++
++
++def _unpack_listed(tar: tarfile.TarFile, listing: dict[str, str], target: Path) -> None:
++    missing = set(listing)
++    for member in tar:
++        if not member.isfile() or member.name not in missing:
++            raise GateError(f"{member.name} in the archive is not a listed file, or is there twice")
++        data = tar.extractfile(member).read()
++        if hashlib.sha256(data).hexdigest() != listing[member.name]:
++            raise GateError(f"{member.name} does not match its digest")
++        path = target / member.name
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(data)
++        missing.remove(member.name)
++    if missing:
++        raise GateError(f"the archive lacks {', '.join(sorted(missing))}")
++
++
++# ---------------------------------------------------------------- the run folder's copy here
++
++
++def agent_edits(folder: Path, last: dict[str, str]) -> list[str]:
++    """The agents' files to send: new or changed since the copy came back as `last`. GateError when any other
++    file was added, changed or deleted here: only the VM's scripts write those."""
++    now = digests(folder)
++    changed = sorted(name for name in now.keys() | last.keys() if now.get(name) != last.get(name))
++    if wrong := [name for name in changed if name not in now or not AGENT_FILE.fullmatch(name)]:
++        raise GateError(f"the VM's run folder is the authoritative one; changed here: {', '.join(wrong)}")
++    return changed
++
++
++def bring_back(archive: Path, listing: dict[str, str], folder: Path) -> None:
++    """Replace the copy here with the VM's. GateError, and the copy as it was, when the archive is not its list
++    or an agent's file here is not in it as it is now."""
++    folder = extended(folder)
++    new, old = folder.with_name(f"{folder.name}.new"), folder.with_name(f"{folder.name}.old")
++    if old.exists() and not folder.exists():  # stopped between the two moves below
++        old.rename(folder)
++    here = digests(folder) if folder.exists() else {}
++    if unsent := [n for n, sha in here.items() if AGENT_FILE.fullmatch(n) and listing.get(n) != sha]:
++        raise GateError(f"the VM does not have these agent files as they are here: {', '.join(unsent)}")
++    for leftover in (new, old):
++        shutil.rmtree(leftover, ignore_errors=True)
++    unpack(archive, listing, new)
++    if folder.exists():
++        folder.rename(old)
++    new.rename(folder)
++    shutil.rmtree(old, ignore_errors=True)
++
++
++# ---------------------------------------------------------------- paths
++
++
++@dataclass(frozen=True)
++class PathMap:
++    """Pairs of (folder here, its folder on the VM), both absolute and written with `/`."""
++
++    roots: tuple[tuple[str, str], ...]
++
++    def to_vm(self, argument: str) -> str:
++        """One command argument, `--option=path` included, whose path is in a mapped folder here."""
++        option, equals, value = argument.partition("=") if argument.startswith("--") else ("", "", argument)
++        path = value.replace("\\", "/")
++        for here, there in self.roots:
++            if f"{path}/".lower().startswith(f"{here}/".lower()):
++                return option + equals + there + path[len(here):]
++        return argument
++
++    def to_local(self, text: str) -> str:
++        """Printed text with every mapped VM folder named by its folder here."""
++        for here, there in self.roots:
++            text = re.sub(rf"(?<![\w./-]){re.escape(there)}(?![\w-])", lambda _match, here=here: here, text)
++        return text
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_mutation.py b/.claude/skills/execute-testing-forces/tests/test_ptm_mutation.py
+index 432a076a..9dc80fbe 100644
+--- a/.claude/skills/execute-testing-forces/tests/test_ptm_mutation.py
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_mutation.py
+@@ -18,14 +18,15 @@ from conftest import (
+     collected_order,
+     cut_launches,
+     edit_state,
+     flag,
+     kill_logs,
+     ptm_cli,
+     ptm_state,
+     runs_log,
+     session_processes,
+     set_case_seconds,
+ )
++from ptm_scale import pass_seconds
+ from test_ptm_run import ADULT, TOTAL, baseline, init, project_with, run_folder
+ 
+ SEED = {"src/calc/seed.py": "def seed():\n    return 1 + 1\n",
+@@ -444,15 +445,18 @@ SIX_TESTS = tuple({"file": "tests/test_six.py", "name": f"test_six_{n}", "stubs"
+ def test_mutation_records_one_seed_and_every_gremlin_runs_its_tests_in_that_order(tmp_path, monkeypatch):
+     project = mutation_run(tmp_path, monkeypatch, SIX, tests=SIX_TESTS)
+     code, out = ptm_cli("advance")
+     assert code == 0, out
+     order = ptm_state(project)["test_order"]
+     assert order["plugin"] == "randomly" and isinstance(order["seed"], int)
+     logs = [log for log in kill_logs(project).values() if len(log["selected"]) > 1]
+     assert logs
+     for log in logs:
+         assert log["selected"] == collected_order(project, log["selected"], order["seed"])
+     sessions = [line for line in runs_log(project) if line.get("kind") == "session"]
+     assert sessions[-1]["test_order"] == order
++    seconds = pass_seconds(sessions)  # the whole-pass estimate reads the lines this run wrote
++    assert seconds == pytest.approx(sum(line["seconds"] for line in sessions), abs=1.0)
++    assert pass_seconds(runs_log(project), 10_000) < pass_seconds(runs_log(project))
+ 
+ 
+ def test_without_pytest_randomly_the_session_disables_it_harmlessly(tmp_path, monkeypatch):
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_scale_pass.py b/.claude/skills/execute-testing-forces/tests/test_ptm_scale_pass.py
+new file mode 100644
+index 00000000..86ecdfa6
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_scale_pass.py
+@@ -0,0 +1,117 @@
++"""The whole-pass estimate, on lines of a real run's log with new times and workers; each result is worked out
++beside its test. test_ptm_mutation.py reads the estimate from a log its own run just wrote."""
++
++from __future__ import annotations
++
++import json
++
++import pytest
++from ptm_scale import Machine, decide_pass, pass_seconds
++
++LOCAL = Machine("local", 16, setup_s=0.0)
++
++
++# Copied from the runs.jsonl of a real run, 23 December 2026.
++REAL = {line["kind"]: line for line in map(json.loads, """
++{"ts": "2026-12-23T00:31:45", "kind": "checkpoint", "phase": "BASELINE", "item": "baseline", "ran": true, "tests": 2, \
++"selected": ["T1", "T2"], "reused": 0, "seconds": 36.609, "workers": 7, "memory_measured": true, "suite_batches": 2}
++{"ts": "2026-12-23T00:32:39", "kind": "session", "phase": "MUTATION", "group": "safe-in", "session": 1, "ran": true, \
++"workers": 16, "tests": 2, "targets": "src/calc/core.py", "targeted": false, "seconds": 48.593, "limit": 105, \
++"coverage_limit": 120, "idle_limit": 210, "limit_capped": false, "prescan": "used", \
++"test_order": {"plugin": "randomly", "seed": 2355791817}}
++{"ts": "2026-12-23T00:32:54", "kind": "green-check", "phase": "IMPROVEMENT", "item": "T3", "ran": true, \
++"why": "no record", "seconds": 14.047}
++{"ts": "2026-12-23T00:33:38", "kind": "prove", "phase": "IMPROVEMENT", "item": "core_ab6c_g003", "ran": true, \
++"why": "no record", "seconds": 44.437, "session": 2}
++""".strip().splitlines())}
++
++
++def line(kind: str, end: str, seconds: float, **fields) -> dict:
++    return REAL[kind] | {"ts": f"2026-12-23T10:{end}", "seconds": seconds} | fields
++
++
++def session(end: str, seconds: float, workers: int = 16, group: str = "safe-in") -> dict:
++    return line("session", end, seconds, workers=workers, group=group)
++
++
++def test_a_session_shrinks_by_its_parallel_part_only():
++    # 600 s on 16 workers, a quarter of it serial: 150 + 450 x 16/64 = 262.5.
++    assert pass_seconds([session("10:00", 600.0)], 64, serial_share=0.25) == pytest.approx(262.5)
++
++
++def test_time_between_steps_is_not_counted():
++    # 60 s ending 10:05 and 60 s ending 10:30: the 24 minutes between are an agent's, not the machine's.
++    assert pass_seconds([session("05:00", 60.0), session("30:00", 60.0)]) == 120.0
++
++
++def test_sessions_run_at_the_same_time_count_once_and_share_their_workers():
++    # Both span 10:00-10:10 with 8 workers each: 600 s on 16. On 32, wholly parallel: 300.
++    wave = [session("10:00", 600.0, workers=8), session("10:00", 600.0, workers=8)]
++    assert pass_seconds(wave) == 600.0
++    assert pass_seconds(wave, 32, serial_share=0.0) == pytest.approx(300.0)
++
++
++def test_a_session_does_not_take_over_the_workers_of_one_that_ended_first():
++    # 8 workers each from 10:00; one ends at 10:10, the other at 10:20 still on its 8. Twice the machine: half.
++    wave = [session("10:00", 600.0, workers=8), session("20:00", 1200.0, workers=8)]
++    assert pass_seconds(wave, 16, serial_share=0.0) == pytest.approx(1200.0)
++    assert pass_seconds(wave, 32, serial_share=0.0) == pytest.approx(600.0)
++
++
++def test_steps_that_touch_because_the_log_cuts_seconds_do_not_share():
++    # 60 s ending 10:05:00, then 60.6 s ending 10:06:00: each had all 16 workers, so 120 s becomes 30.
++    log = [session("05:00", 60.0), session("06:00", 60.6)]
++    assert pass_seconds(log, 64, serial_share=0.0) == pytest.approx(30.0, abs=0.5)
++
++
++def test_a_serial_group_keeps_its_one_worker_on_any_machine():
++    serial = session("10:00", 600.0, workers=1, group="serial-in")
++    assert pass_seconds([serial], 64, serial_share=0.0) == pytest.approx(600.0)
++    # Beside a safe group that would shrink fourfold, the serial one still takes its 600 s.
++    assert pass_seconds([serial, session("10:00", 600.0, workers=15)], 64, serial_share=0.0) == pytest.approx(600.0)
++
++
++def test_a_proof_line_does_not_count_its_session_twice():
++    proof = line("prove", "10:01", 62.0)
++    assert pass_seconds([session("10:00", 60.0), proof]) == 60.0
++
++
++def test_a_checkpoint_cannot_use_more_workers_than_it_has_runs():
++    # 2 tests x 3 copies + 2 suite batches = 8 runs, already on 8 workers: 64 change nothing.
++    small = line("checkpoint", "10:00", 100.0, workers=8, tests=2, suite_batches=2)
++    assert pass_seconds([small], 64, serial_share=0.0) == pytest.approx(100.0)
++    # 10 tests give 32 runs: 4 times the workers, a quarter of the time.
++    assert pass_seconds([small | {"tests": 10}], 64, serial_share=0.0) == pytest.approx(25.0)
++
++
++def test_a_log_from_before_concurrent_suites_is_still_read():
++    old = line("checkpoint", "10:00", 90.0, workers=7, tests=9)
++    del old["suite_batches"]
++    # 9 x 3 copies + 1 suite = 28 runs: 4 times the 7 workers.
++    assert pass_seconds([old], 64, serial_share=0.0) == pytest.approx(22.5)
++
++
++def test_a_green_check_and_a_reuse_gain_nothing():
++    green = line("green-check", "10:00", 30.0)
++    reused = line("green-check", "20:00", 30.0) | {"ran": False}
++    assert pass_seconds([green, reused], 64, serial_share=0.0) == pytest.approx(30.0)
++
++
++def test_a_smaller_machine_is_never_estimated_faster():
++    assert pass_seconds([session("10:00", 600.0)], 8, serial_share=0.0) == pytest.approx(1200.0)
++
++
++@pytest.mark.parametrize(("minutes", "chosen"), [(40, "big"), (9, "local")])
++def test_a_long_pass_scales_and_a_short_one_stays_local(minutes, chosen):
++    log = [session(f"{minutes:02}:00", minutes * 60.0)]
++    big = Machine("big", 64, setup_s=300.0)
++    # 40 min: 2400 against 300 + 2400/4 = 900. 9 min: 540 against 300 + 135 = 435, only 105 saved.
++    plan = decide_pass(log, LOCAL, [big], margin_s=200.0, serial_share=0.0)
++    assert (plan.machine.name, plan.local_s) == (chosen, minutes * 60.0)
++    assert plan.saved_s == (1500.0 if chosen == "big" else 0.0)
++
++
++def test_without_an_earlier_pass_there_is_no_plan():
++    """The caller then stays local and says why; zero seconds would read as a measured pass."""
++    assert decide_pass([], LOCAL, [Machine("big", 64)]) is None
++    assert decide_pass([line("green-check", "10:00", 9.0) | {"ran": False}], LOCAL, [Machine("big", 64)]) is None
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_vm.py b/.claude/skills/execute-testing-forces/tests/test_ptm_vm.py
+new file mode 100644
+index 00000000..1220c088
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_vm.py
+@@ -0,0 +1,172 @@
++"""The VM's lifecycle rules against a fake cloud that keeps its own state and a clock that moves only by sleeping."""
++
++from __future__ import annotations
++
++import pytest
++from ptm_vm import Limits, NoCapacity, Start, VmFailure, lifetimes, start, start_sizes, stop_reason, wait
++from tf_loop import GateError
++
++LIMITS = Limits(command_s=1000.0, silent_s=120.0, idle_s=600.0, life_s=7200.0, run_usd=8.0)
++
++
++class FakeCloud:
++    """A VM that is stopped, or running at one size; `full` sizes have no capacity."""
++
++    def __init__(self, *, full=(), state="stopped", statuses=None, stop_error=None, start_error=None):
++        self.full, self.power, self.size, self.tried = set(full), state, None, []
++        self.life_s = None
++        self.now, self.statuses = 0.0, statuses or (lambda _now: None)
++        self.stop_error, self.start_error = stop_error, start_error
++
++    def state(self):
++        return self.power
++
++    def resize(self, size):
++        assert self.power == "stopped", "EC2 resizes a stopped instance only"
++        self.size = size
++
++    def start(self, life_s):
++        self.tried.append(self.size)
++        if self.size in self.full:
++            raise NoCapacity(self.size)
++        self.power, self.life_s = "running", life_s
++        if self.start_error:
++            raise self.start_error
++
++    def stop(self):
++        if self.stop_error:
++            raise self.stop_error
++        self.power = "stopped"
++
++    def status(self, _command_id):
++        found = self.statuses(self.now)
++        if isinstance(found, Exception):
++            raise found
++        return found
++
++    def sleep(self, seconds):
++        self.now += seconds
++
++    def wait(self, limits=LIMITS):
++        return wait(self, "c1", limits, clock=lambda: self.now, sleep=self.sleep)
++
++
++SIZES = ["c7i.2xlarge", "c7i.8xlarge", "c7i.16xlarge", "m7i.16xlarge", "c7i.4xlarge"]
++
++
++def test_other_sizes_of_the_same_processor_are_tried_only_before_init():
++    assert start_sizes("c7i.8xlarge", SIZES) == ["c7i.8xlarge", "c7i.2xlarge", "c7i.16xlarge", "c7i.4xlarge"]
++    assert start_sizes("c7i.8xlarge", SIZES, pinned="c7i.4xlarge") == ["c7i.4xlarge"]
++
++
++def test_the_next_size_is_started_when_one_has_no_capacity():
++    cloud = FakeCloud(full=["a.1", "a.2"])
++    assert start(cloud, dict.fromkeys(["a.1", "a.2", "a.3", "a.4"], 7200.0)) == "a.3"
++    assert (cloud.power, cloud.size, cloud.tried) == ("running", "a.3", ["a.1", "a.2", "a.3"])
++
++
++def test_the_vm_gets_the_lifetime_of_the_size_that_started():
++    cloud = FakeCloud(full=["a.1"])
++    assert start(cloud, {"a.1": 900.0, "a.2": 1800.0}) == "a.2"
++    assert cloud.life_s == 1800.0
++
++
++RATES = {"a.1": 1.0, "a.4": 4.0, "a.8": 8.0}
++
++
++@pytest.mark.parametrize("earlier, expected", [
++    ([], {"a.8": 3600.0, "a.1": 7200.0, "a.4": 7200.0}),  # $8 is one hour of a.8; the others reach the lifetime
++    ([Start(4.0, 5400.0)], {"a.8": 900.0, "a.1": 7200.0, "a.4": 1800.0}),  # $6 of $8 is spent
++    ([Start(4.0, 3600.0), Start(1.0, 9000.0)], {"a.1": 5400.0, "a.4": 1350.0, "a.8": 675.0}),  # $1.50 is left
++    ([Start(4.0, 5400.0), Start(1.0, 3600.0)], {"a.1": 3600.0, "a.4": 900.0}),  # a.8 would get 450 s: under idle_s
++    ([Start(3.0, None)], {"a.1": 7200.0, "a.4": 1800.0, "a.8": 900.0}),  # never seen to stop: a whole lifetime, $6
++])
++def test_a_start_may_last_only_as_long_as_the_runs_money_allows(earlier, expected):
++    lives = lifetimes(["a.8", "a.1", "a.4"], RATES, earlier, LIMITS)
++    assert lives == pytest.approx(expected)
++    assert list(lives) == [size for size in ("a.8", "a.1", "a.4") if size in expected]
++    spent = sum(s.usd_per_hour * (7200.0 if s.seconds is None else s.seconds) / 3600 for s in earlier)
++    assert all(spent + RATES[size] * life / 3600 <= 8.0 + 1e-9 for size, life in lives.items())
++
++
++@pytest.mark.parametrize("earlier", [[Start(4.0, 7200.0)], [Start(8.0, 7200.0)], [Start(4.0, 7000.0)]])
++def test_no_start_is_left_when_the_runs_money_is_spent(earlier):
++    with pytest.raises(GateError, match=r"\$8\.00"):
++        lifetimes(["a.8", "a.4"], RATES, earlier, LIMITS)
++
++
++@pytest.mark.parametrize("rates", [{"a.1": 1.0}, {"a.1": 1.0, "a.4": 0.0}])
++def test_a_size_without_a_price_is_refused_not_free(rates):
++    with pytest.raises(GateError, match=r"a\.4"):
++        lifetimes(["a.1", "a.4"], rates, [], LIMITS)
++
++
++def test_no_capacity_at_all_says_which_sizes_were_tried():
++    cloud = FakeCloud(full=["a.1", "a.2"])
++    with pytest.raises(NoCapacity, match=r"a\.1, a\.2"):
++        start(cloud, dict.fromkeys(["a.1", "a.2"], 7200.0))
++    assert cloud.power == "stopped"
++
++
++@pytest.mark.parametrize("state", ["running", "stopping", "pending"])
++def test_a_vm_that_is_not_stopped_is_left_alone(state):
++    cloud = FakeCloud(state=state)
++    with pytest.raises(VmFailure, match=state):
++        start(cloud, dict.fromkeys(["a.1"], 7200.0))
++    assert (cloud.power, cloud.tried) == (state, [])
++
++
++@pytest.mark.parametrize("error", [RuntimeError("agent never answered"), KeyboardInterrupt()])
++def test_a_start_that_fails_after_power_on_is_stopped_again(error):
++    cloud = FakeCloud(start_error=error)
++    with pytest.raises(type(error)):
++        start(cloud, dict.fromkeys(["a.1", "a.2"], 7200.0))
++    assert (cloud.power, cloud.tried) == ("stopped", ["a.1"])
++
++
++def beating(until, **last):
++    return lambda now: {"state": "running", "beat": now // 60} if now < until else {"state": "done", **last}
++
++
++@pytest.mark.parametrize("code", [0, 1])
++def test_a_finished_command_gives_its_exit_code_and_leaves_the_vm_on(code):
++    cloud = FakeCloud(state="running", statuses=beating(300, exit=code))
++    assert cloud.wait() == code
++    assert cloud.power == "running" and 300 <= cloud.now < 330
++
++
++def test_a_command_past_its_limit_ends_with_the_vm():
++    cloud = FakeCloud(state="running", statuses=beating(10**9))
++    with pytest.raises(VmFailure, match="1000"):
++        cloud.wait()
++    assert cloud.power == "stopped" and 1000 < cloud.now < 1030
++
++
++@pytest.mark.parametrize("status", [None, {"state": "running", "beat": 7}, ConnectionError("offline")],
++                         ids=["never started", "frozen", "unreachable"])
++def test_a_silent_command_ends_with_the_vm(status):
++    cloud = FakeCloud(state="running", statuses=lambda _now: status)
++    with pytest.raises(VmFailure, match="no sign of life"):
++        cloud.wait()
++    assert cloud.power == "stopped" and 120 < cloud.now < 150
++
++
++def test_a_short_loss_of_contact_changes_nothing():
++    def flaky(now):
++        return ConnectionError("offline") if 60 <= now < 120 else beating(400, exit=0)(now)
++
++    assert FakeCloud(state="running", statuses=flaky).wait() == 0
++
++
++def test_a_vm_that_would_not_stop_is_reported_as_still_on():
++    cloud = FakeCloud(state="running", statuses=lambda _now: None, stop_error=RuntimeError("denied"))
++    with pytest.raises(VmFailure, match=r"may still be running.*denied"):
++        cloud.wait()
++
++
++@pytest.mark.parametrize(("now", "last_end", "running", "reason"), [
++    (700.0, 100.0, False, None), (701.0, 100.0, False, "idle"), (5000.0, 100.0, True, None),
++    (7200.0, 7000.0, False, None), (7201.0, 7000.0, False, "lifetime"), (7201.0, 7000.0, True, "lifetime")])
++def test_a_vm_is_stopped_when_idle_or_too_old_and_a_running_command_is_never_idle(now, last_end, running, reason):
++    found = stop_reason(now, started=0.0, last_end=last_end, running=running, limits=LIMITS)
++    assert found is None if reason is None else reason in found
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_vm_files.py b/.claude/skills/execute-testing-forces/tests/test_ptm_vm_files.py
+new file mode 100644
+index 00000000..0472a426
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_vm_files.py
+@@ -0,0 +1,218 @@
++"""What crosses between this computer and the test VM: exact files in, exact files out, no secret, right paths."""
++
++from __future__ import annotations
++
++import hashlib
++import io
++import subprocess
++import tarfile
++
++import pytest
++from ptm_concurrent import MAX_PATH, extended
++from ptm_vm_files import PathMap, agent_edits, bring_back, digests, is_secret, pack, pack_to_send, project_files, unpack
++from tf_loop import GateError
++
++
++def write(root, files: dict[str, str]):
++    for name, text in files.items():
++        path = root / name
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(text.encode())
++    return root
++
++
++@pytest.fixture
++def repo(tmp_path):
++    root = write(tmp_path / "p", {"src/a.py": "a = 1\r\n", "gone.py": "",
++                                  ".gitignore": ".env\nout/\nsecrets/\n/keys/*.pem\n"})
++    subprocess.run(["git", "init", "-q", str(root)], check=True)
++    subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
++    (root / "gone.py").unlink()
++    return write(root, {"src/new.py": "n = 1\n", "keys/only.pem": "not read", ".env": "not read",
++                        "out/x.txt": "x", "certs/Server.PEM": "not read", "secrets/prod": "not read",
++                        ".proving_tests/r1/state.json": "{}"})
++
++
++@pytest.mark.parametrize("name", [
++    ".env", ".env.local", ".envrc", "a/prod.env", ".ENV", "a/.env/x", "k/server.pem", "id_rsa", "id_ed25519.pub",
++    ".aws/config", ".ssh/known_hosts", "credentials.json", "client_secret_42.apps.x.com.json", "credentials.csv",
++    "Me_accessKeys.csv", "rootkey.csv", ".kube/config", "AuthKey.p8", ".docker/config.json",
++    "secrets/prod_password", "infra/prod.tfvars", "gcp/service-account.json", ".netrc", ".pypirc", "store.kdbx",
++    "secrets.toml", "secrets/", "home/credentials", "service_account.json", "aws_credentials.json", "token.json",
++    "application_default_credentials.json", "gmail_token.json", "terraform.tfstate", "terraform.tfstate.backup",
++    "passwords.txt", "config/password.json", ".htpasswd", "credentials.json.bak", "secrets.xml", "credentials.db",
++    "tokens.json", "api-token.txt", "token.pickle", "AccessToken.json", "credential/prod",
++    ".credentials/google.json", ".secrets/prod", "password/prod", "token/prod", "private_key.json", "apikey.txt",
++    "gcp/service_accounts/prod.json", "private_keys/prod", "api_keys/openai.txt", "creds.json", "gcp-creds.json",
++    "creds/prod.json", "my.secrets/prod", "gcpcreds.json", "sacreds.json",
++    "gcpsacred.json", "prod.env.local", "prod.env.bak", "server.pem.bak", "server.key.old", "accessTokenProd.json",
++    "credsProd.json", "myApiKey.txt", "kubeConfig"])
++def test_a_secret_name_is_recognised(name):
++    assert is_secret(name)
++
++
++@pytest.mark.parametrize("name", [
++    "src/environment.py", "tests/test_env.py", "src/credentials.py", "src/secrets.py", "secrets/__init__.py",
++    "src/credentials/store.py", "keys.py", "docs/keyboard.md", "tests/tokenizer.json", "tokens.py",
++    "src/password_reset.py", "typings/secrets.pyi", "tests/data/sacred.json",
++    "src/service_account.py", "src/service_accounts/store.py", "src/environment.json",
++    "src/accessTokenProd.py", "sacredTexts.json", "src/monkey.txt"])
++def test_ordinary_source_is_no_secret(name):
++    assert not is_secret(name)
++
++
++def test_the_working_tree_is_sent_and_every_withheld_secret_is_named(repo):
++    send, withheld = project_files(repo)
++    assert send == [".gitignore", "src/a.py", "src/new.py"]  # no deleted or ignored file, no run folder
++    assert withheld == [".env", "certs/Server.PEM", "keys/only.pem", "secrets/"]
++
++
++def test_a_folder_without_git_is_refused(tmp_path):
++    with pytest.raises(GateError, match="git"):
++        project_files(write(tmp_path / "plain", {"a.py": ""}))
++
++
++def test_the_archive_holds_the_exact_bytes_its_list_names(repo, tmp_path):
++    listing = pack_to_send(repo, ["src/a.py", "src/new.py"], tmp_path / "s.tar")
++    assert listing["src/a.py"] == hashlib.sha256(b"a = 1\r\n").hexdigest()
++    unpack(tmp_path / "s.tar", listing, tmp_path / "there")
++    assert digests(tmp_path / "there") == listing
++
++
++def test_a_secret_is_never_packed_to_send_whoever_asks(repo, tmp_path):
++    with pytest.raises(GateError, match=r"\.env"):
++        pack_to_send(repo, ["src/a.py", ".env"], tmp_path / "s.tar")
++    assert not (tmp_path / "s.tar").exists()
++
++
++def test_an_agents_file_about_a_module_named_after_secrets_is_sent(tmp_path):
++    name = "triage/secrets_ab12_g001/r1.json"
++    assert list(pack_to_send(write(tmp_path / "r1", {name: "{}"}), [name], tmp_path / "s.tar")) == [name]
++
++
++def tar_of(path, files: dict[str, bytes], kind: bytes = tarfile.REGTYPE):
++    with tarfile.open(path, "w") as tar:
++        for name, data in files.items():
++            info = tarfile.TarInfo(name)
++            info.type, info.size = kind, len(data) if kind == tarfile.REGTYPE else 0
++            info.linkname = "a" if kind != tarfile.REGTYPE else ""
++            tar.addfile(info, io.BytesIO(data))
++    return path
++
++
++GOOD = {"a": hashlib.sha256(b"1").hexdigest()}
++
++
++@pytest.mark.parametrize(("files", "listing"), [
++    ({"a": b"2"}, GOOD), ({}, GOOD), ({"a": b"1", "b": b"1"}, GOOD),
++    ({"../a": b"1"}, {"../a": GOOD["a"]}), ({"/a": b"1"}, {"/a": GOOD["a"]}), ({"C:/a": b"1"}, {"C:/a": GOOD["a"]})],
++    ids=["changed", "missing", "extra", "parent", "absolute", "drive"])
++def test_an_archive_that_is_not_its_list_leaves_nothing(tmp_path, files, listing):
++    with pytest.raises(GateError):
++        unpack(tar_of(tmp_path / "t.tar", files), listing, tmp_path / "in" / "there")
++    assert not (tmp_path / "in" / "there").exists() and not (tmp_path / "a").exists()
++
++
++def test_a_link_in_an_archive_is_refused(tmp_path):
++    with pytest.raises(GateError):
++        unpack(tar_of(tmp_path / "t.tar", {"a": b""}, tarfile.SYMTYPE), GOOD, tmp_path / "there")
++
++
++STATE = {"state.json": "{}", "triage/g1/r1.json": "old"}
++
++
++def test_only_agent_round_files_go_back_to_the_vm(tmp_path):
++    folder = write(tmp_path / "r1", STATE)
++    last = digests(folder)
++    assert agent_edits(folder, last) == []
++    write(folder, {"triage/g1/r1.audit.json": "new", "design/g1/r2.json": "new", "triage/g1/r1.json": "edited"})
++    assert agent_edits(folder, last) == ["design/g1/r2.json", "triage/g1/r1.audit.json", "triage/g1/r1.json"]
++
++
++@pytest.mark.parametrize("change", [{"state.json": "{1}"}, {"evidence/green/T1.json": "forged"},
++                                    {"triage/r1.json": "x"}])
++def test_a_local_change_to_the_scripts_own_files_is_refused(tmp_path, change):
++    folder = write(tmp_path / "r1", STATE)
++    last = digests(folder)
++    with pytest.raises(GateError, match=next(iter(change))):
++        agent_edits(write(folder, change), last)
++
++
++def test_a_file_deleted_here_is_refused(tmp_path):
++    folder = write(tmp_path / "r1", STATE)
++    last = digests(folder)
++    (folder / "state.json").unlink()
++    with pytest.raises(GateError, match=r"state\.json"):
++        agent_edits(folder, last)
++
++
++def came_back(tmp_path, files):
++    write(extended(tmp_path / "vm"), files)
++    return tmp_path / "back.tar", pack(tmp_path / "vm", sorted(files), tmp_path / "back.tar")
++
++
++def test_the_run_folder_that_came_back_replaces_the_copy_here(tmp_path):
++    folder = write(tmp_path / "p" / "r1", STATE | {"stale.json": "x"})
++    archive, listing = came_back(tmp_path, STATE | {
++        "report.json": "{}", "gremlins/killlog/safe-in/secrets_ab12_g001.json": "{}"})  # a mutant of src/secrets.py
++    bring_back(archive, listing, folder)
++    assert digests(folder) == listing
++    assert [p.name for p in folder.parent.iterdir()] == ["r1"]
++
++
++def test_a_path_beyond_windows_limit_comes_back_and_is_no_local_change(tmp_path):
++    """Shows the limit only on Windows with LongPathsEnabled 0; elsewhere it is a plain round trip."""
++    deep = "gremlins/mirror/safe-out/" + "/".join(["d" * 50] * 5) + "/a.py"
++    folder = tmp_path / "p" / "r1"
++    assert len(str(folder / deep)) > MAX_PATH
++    archive, listing = came_back(tmp_path, STATE | {deep: "a = 1\n"})
++    bring_back(archive, listing, folder)
++    assert (extended(folder) / deep).read_text() == "a = 1\n"
++    assert agent_edits(folder, listing) == []
++    bring_back(archive, listing, folder)  # replaces a copy that holds the long path
++    assert [p.name for p in folder.parent.iterdir()] == ["r1"]
++    unpack(archive, listing, tmp_path / "direct")  # an ordinary target: bring_back passes an extended one
++    assert digests(tmp_path / "direct") == listing
++
++
++def test_an_agent_file_the_vm_never_got_is_not_lost(tmp_path):
++    folder = write(tmp_path / "p" / "r1", STATE | {"triage/g1/r2.json": "unsent"})
++    archive, listing = came_back(tmp_path, STATE)
++    with pytest.raises(GateError, match=r"triage/g1/r2\.json"):
++        bring_back(archive, listing, folder)
++    assert (folder / "triage/g1/r2.json").read_text() == "unsent"
++
++
++def test_a_damaged_archive_leaves_the_copy_here_as_it_was(tmp_path):
++    folder = write(tmp_path / "p" / "r1", STATE)
++    before = digests(folder)
++    archive, listing = came_back(tmp_path, STATE)
++    with pytest.raises(GateError):
++        bring_back(archive, listing | {"state.json": "0" * 64}, folder)
++    assert digests(folder) == before
++
++
++def test_a_replacement_stopped_between_its_two_moves_is_repaired(tmp_path):
++    folder = write(tmp_path / "p" / "r1", STATE | {"triage/g1/r2.json": "unsent"})
++    folder.rename(folder.with_name("r1.old"))
++    archive, listing = came_back(tmp_path, STATE)
++    with pytest.raises(GateError, match="r2"):  # the copy is back, so its unsent file still counts
++        bring_back(archive, listing, folder)
++    assert (folder / "triage/g1/r2.json").is_file()
++
++
++PATHS = PathMap((("C:/Users/me/p", "/work/p"), ("C:/Users/me/.claude/skills", "/work/skills")))
++
++
++@pytest.mark.parametrize(("here", "there"), [
++    (r"C:\Users\me\p\.lean\c.json", "/work/p/.lean/c.json"), ("c:/users/ME/p/Src/a.py", "/work/p/Src/a.py"),
++    ("C:/Users/me/p", "/work/p"), (r"--contract=C:\Users\me\p\c.json", "--contract=/work/p/c.json"),
++    ("C:/Users/me/p2/a", "C:/Users/me/p2/a"), ("T1", "T1"), ("core_5123_g001", "core_5123_g001")])
++def test_a_command_argument_names_the_vms_path(here, there):
++    assert PATHS.to_vm(here) == there
++
++
++def test_what_the_vm_prints_names_this_computers_paths():
++    text = "Run /work/skills/x/ptm_run.py on /work/p/r1.\nFolder: /work/p\nNot /work/p2/a or /old/work/p/b"
++    assert PATHS.to_local(text) == ("Run C:/Users/me/.claude/skills/x/ptm_run.py on C:/Users/me/p/r1.\n"
++                                    "Folder: C:/Users/me/p\nNot /work/p2/a or /old/work/p/b")
