@@ -70,8 +70,9 @@ from tf_loop import sha256_file
 REPORT = Path("coverage") / "gremlins" / "gremlins.json"  # fixed by Gremlins (F1)
 CACHE_DB = Path(".gremlins_cache") / "results.db"  # table results(cache_key, result_json) (§5.1 fact 5)
 SKIPPED = "skipping mutation testing"  # Gremlins' words when an unmutated test fails (F9)
-# Gremlins' words when the coverage pre-scan timed out or could not start (plugin.py
-# `_warn_prescan_timeout`, `_warn_prescan_launch_failure`): every mutant then runs every node.
+# Gremlins' words when the coverage pre-scan timed out, could not start or, by the kill guard, was
+# cut short (plugin.py `_warn_prescan_timeout`, `_warn_prescan_launch_failure`): every mutant then
+# runs every node.
 PRESCAN_DISABLED = "coverage-guided test selection disabled"
 # Why 2: every test that finishes beats the kill guard's heartbeat, so the longest silence of a valid
 # session is one hung mutant's run to its limit plus one start-up and one test, and each test takes
@@ -386,7 +387,7 @@ def session_idle_limit(mutant_limit: int) -> int:
 
 def prescan_of(output: str, in_process: bool) -> str:
     """`off` for an out-of-process group (no pre-scan is asked for), `disabled` when Gremlins says
-    the pre-scan timed out or could not start, else `used`."""
+    the pre-scan timed out, could not start or was cut short, else `used`."""
     if not in_process:
         return "off"
     return "disabled" if PRESCAN_DISABLED in output else "used"
