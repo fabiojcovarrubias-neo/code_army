@@ -1,0 +1,745 @@
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py b/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py
+index fd65353b..dbe5489c 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py
+@@ -79,10 +79,11 @@ from ptm_depmap import CONTEXT_PREFIX, artifact_context, current_artifact
+ from ptm_gremlins import (
+     RANDOMLY_SEED,
+     TIMEOUT_FACTOR,
+     OrderProbeFailure,
+     _parallel_determined,
+     base_node,
+     group_key,
++    judged_in_process,
+     randomly_loaded,
+ )
+ from ptm_load import LOAD_UNMEASURED, cpu_reading
+@@ -90,7 +91,7 @@ from ptm_loop import fail
+ from tf_code_checks import RED_TIMEOUT, pytest_node_command, run_pytest_node
+ from tf_formats import PYTEST_FILE
+ from tf_loop import sha256_file
+-from tf_tests_phase import available_memory, size_workers
++from tf_tests_phase import available_memory, size_workers, worker_limit
+ 
+ if TYPE_CHECKING:
+     from ptm_run import Run
+@@ -98,9 +99,6 @@ if TYPE_CHECKING:
+ REPEATS = 3  # green runs per test
+ MEASURED_COPY = 1  # the copy run under coverage (schema D23); plain seconds come from the others
+ SUITE_NODES = "PTM_SUITE_NODES"  # the suite's node list (ptm_contexts): set for suite processes only
+-# The most workers a pool may ask for; memory bounds it further (worker_count). One per CPU, no fixed
+-# ceiling: the user's ruling of 2026-12-14 (ISSUES C5). ptm_mutation imports the name.
+-MAX_WORKERS = os.cpu_count() or 1
+ MEMORY_FLOOR = 200 * 2**20  # twice the largest pytest process sampled in a 4-worker session (F23)
+ SUITE_TIMEOUT = 1800  # floor, in seconds, of the single-process suite checkpoint's limit
+ # pytest exit codes that mean the session did not run its tests: interrupted, internal error,
+@@ -333,11 +331,11 @@ def determined_parallel(test: dict) -> dict | None:
+ 
+ 
+ def state_free(test: dict) -> bool:
+-    """A determined setting with isolation `none`, no resource and no serial partner: nothing the
+-    test touches outlives its own process, so its copies may run at once (ISSUES C3, G-10)."""
++    """A determined setting with no serial partner, and no resource (isolation `none`) or none another process
++    reaches: its copies run at once (ISSUES C3, G-10), so a wrong judgement turns BASELINE red, never a mutant."""
+     parallel = determined_parallel(test)
+-    return (parallel is not None and parallel.get("isolation") == "none" and not parallel.get("resources")
+-            and not parallel.get("serial_with"))
++    return (parallel is not None and not parallel.get("serial_with") and (judged_in_process(parallel)
++            or parallel.get("isolation") == "none" and not parallel.get("resources")))
+ 
+ 
+ def repeat_copies(tests: list[dict], repeats: int = REPEATS) -> list[dict]:
+@@ -421,11 +419,11 @@ def checkpoint_timeout(run: Run) -> int:
+ def batch_count(parallel_safe: int, memory_per_worker: int, free_memory: int | None, cpus: int,
+                 busy: float | None, cap: int | None = None) -> int:
+     """N suite batches: one per parallel-safe test, idle CPU and worker's worth of free memory, at most `cap`,
+-    never under 2 when two or more tests are parallel-safe (schema D22, so above a cap of 1); from CPUs, jobs
+-    and memory alone when the load is unknown (busy None)."""
++    never under 2 when two or more tests are parallel-safe and the worker limit allows it (schema D22, so above
++    a cap of 1); from CPUs, jobs and memory alone when the load is unknown (busy None)."""
+     idle = cpus if busy is None else max(1, round(cpus - busy))
+     sized = min(size_workers(parallel_safe, memory_per_worker, free_memory), idle, cap or idle)
+-    return max(min(2, parallel_safe) or 1, sized)
++    return max(min(2, parallel_safe, worker_limit()) or 1, sized)
+ 
+ 
+ def suite_plan(run: Run, tests: list[dict], cap: int | None = None) -> dict:
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py b/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py
+index 329cb538..4716497d 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py
+@@ -4,15 +4,15 @@ INTENT: Start every group's session at the same time within the machine's worker
+     two sessions sharing a report file or a cache, and without two groups whose tests may conflict
+     running together.
+ OWNS: The session root of a group (the project for the run's project group, pinned in state the
+     first time a root is asked for; for every other group a
+     mirror of the project under `gremlins/mirror/<group>`, re-copied before each session, because
+     pytest-gremlins 1.15.1 writes its JSON report to `<rootdir>/coverage/gremlins/gremlins.json`
+     (plugin.py `_write_json_report`) and its cache to `<rootdir>/.gremlins_cache`, so two sessions in
+     one root overwrite each other); splitting the budget (a group that is not mutant-parallel-safe
+-    gets 1 worker, the safe groups share the rest); the waves (every safe group and at most one
+-    serial group per wave); running one wave's sessions concurrently, launched in group order; the
++    gets 1 worker, the safe groups share all the rest); the waves (never more sessions than workers, at
++    most one serial group each); running one wave's sessions concurrently, launched in group order; the
+     id a mutation has in another root (`gremlin_id_at`). Secrets (`.env*`, `*.env`) are never mirrored.
+     On Windows a mirror is built and emptied through extended-length paths (`\\\\?\\`), so a project
+     file within MAX_PATH is mirrored even when its mirror path is not (WC-2, 2026-12-16); which of a
+     session's own files its mirror puts beyond MAX_PATH while the machine's long paths are off
+     (`beyond_max_path`), since the session's interpreter opens them through ordinary paths.
+@@ -145,20 +145,24 @@ def mirrors_isolated(python: str, project: Path, cwd: Path) -> bool:
+ 
+ 
+ def split_budget(total: int, keys: list[str]) -> dict[str, int]:
+-    """1 worker per serial group; the safe groups share what is left, at least 1 each."""
++    """1 worker per serial group; the safe groups share all that is left, at least 1 each."""
+     serial = [k for k in keys if not is_safe(k)]
+     safe = [k for k in keys if is_safe(k)]
+-    share = max(1, (total - len(serial)) // len(safe)) if safe else 0  # at least 1: a session needs one
+-    return {k: 1 for k in serial} | {k: share for k in safe}
+-
+-
+-def waves(keys: list[str]) -> list[list[str]]:
+-    """Every safe group in the first wave with the first serial group; each further serial group
+-    in a wave of its own: two serial groups may share a resource their isolation does not cover."""
+-    ordered = sorted(keys, key=GROUP_ORDER.index)
+-    serial = [k for k in ordered if not is_safe(k)]
+-    first = [k for k in ordered if is_safe(k)] + serial[:1]
+-    return [w for w in [first] + [[k] for k in serial[1:]] if w]
++    share, extra = divmod(max(total - len(serial), len(safe)), len(safe)) if safe else (0, 0)
++    return {k: 1 for k in serial} | {k: share + (n < extra) for n, k in enumerate(safe)}
++
++
++def waves(keys: list[str], total: int) -> list[list[str]]:
++    """Each group in the first wave with room: at most `total` sessions, for each needs a worker, and at
++    most one serial group: two may share a resource their isolation does not cover."""
++    planned: list[list[str]] = []
++    for key in sorted(keys, key=GROUP_ORDER.index):
++        room = (w for w in planned if len(w) < total and (is_safe(key) or all(map(is_safe, w))))
++        if (wave := next(room, None)) is None:
++            planned.append([key])
++        else:
++            wave.append(key)
++    return planned
+ 
+ 
+ def run_wave(jobs: list[Callable[[], Result]]) -> list[Result]:
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_formats.py b/.claude/skills/execute-testing-forces/scripts/ptm_formats.py
+index 9148847e..18f91029 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_formats.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_formats.py
+@@ -26,11 +26,12 @@ from pathlib import PurePosixPath
+ from tf_formats import (
+     MAX_TESTS_PER_FILE,
+     PYTEST_FILE,
+     TEST_PLAN_FIELDS,
+     _require,
+     _strings,
+     check_audit,
+     check_check,
++    cross_process_errors,
+ )
+ 
+ DIAGNOSIS_VERDICTS = ("CODE_DEFECT", "TEST_DEFECT")
+@@ -134,18 +135,20 @@ def check_design(doc: dict, run, item: str) -> list[str]:
+ def _new_test_errors(doc: dict, run) -> list[str]:
+     errors = []
+     test_file = doc.get("test_file")
+     if isinstance(test_file, str) and (not PYTEST_FILE.fullmatch(PurePosixPath(test_file).name)
+                                        or PurePosixPath(test_file).is_absolute()):
+         errors.append("test_file: a project-relative test_*.py or *_test.py path")
+     if doc.get("tier") not in TIERS:
+         errors.append(f"tier: one of {', '.join(TIERS)}")
+     parallel = doc.get("parallel") if isinstance(doc.get("parallel"), dict) else {}
+-    errors += _require(parallel, "parallel", {"resources?": list, "isolation": str, "serial_with?": list})
++    errors += _require(parallel, "parallel", {"resources?": list, "isolation": str, "serial_with?": list,
++                                               "cross_process?": list})
++    errors += cross_process_errors(parallel, "parallel")
+     if parallel.get("isolation") not in ISOLATIONS:
+         errors.append(f"parallel.isolation: one of {', '.join(ISOLATIONS)}")
+     tests = run.tests()
+     if any((t["test_file"], t["test_name"]) == (test_file, doc.get("test_name")) for t in tests):
+         errors.append("test_file::test_name is already a test of the run")
+     if sum(1 for t in tests if t["test_file"] == test_file) >= MAX_TESTS_PER_FILE:
+         errors.append(f"test_file: already holds {MAX_TESTS_PER_FILE} tests of the run; use another file")
+     return errors
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py b/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py
+index b8c876f9..c37fb060 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py
+@@ -116,14 +116,20 @@ class Group:
+ 
+ 
+ def group_key(test: dict) -> str:
+-    """Mutant-parallel-safe only with a determined PARALLEL setting, no resource and no serial partner
+-    (§4): two Gremlins workers may run the same test at once, a conflict the schema cannot name."""
++    """Mutant-parallel-safe only with a determined PARALLEL setting, no serial partner and no resource,
++    or none another process reaches: two Gremlins workers may run the same test at once (§4)."""
+     parallel = test.get("forces", {}).get("parallel")
+-    safe = (parallel is not None and _parallel_determined(test, parallel) and not parallel.get("resources")
+-            and not parallel.get("serial_with"))
++    safe = (parallel is not None and _parallel_determined(test, parallel) and not parallel.get("serial_with")
++            and (not parallel.get("resources") or judged_in_process(parallel)))
+     return f"{'safe' if safe else 'serial'}-{'in' if test.get('in_process', True) else 'out'}"
+ 
+ 
++def judged_in_process(parallel: dict) -> bool:
++    """An evaluator judged that no listed resource reaches another process (`cross_process: []`) and that the
++    test restores what it changes in its own, which `own_process` denies; absent, nobody judged it."""
++    return parallel.get("cross_process") == [] and parallel.get("isolation") != "own_process"
++
++
+ def _parallel_determined(test: dict, parallel: dict) -> bool:
+     """Whether someone established the test's parallel setting. deploy-testing-forces fills every
+     row's setting with parallel-safe defaults, so a test of a `lean-tests/1` contract (its entries
+@@ -215,32 +221,34 @@ def _covering(row: dict, log: dict | None, group: Group) -> list[str] | None:
+ def classify_session(report: dict, store: Path, project: Path, group: Group) -> SessionClasses:
+     """Apply the total table, top-down, to every row of one group's session report."""
+     project = project.resolve()
+     out = SessionClasses()
+     for row in report["results"]:
+         mutant = _shell(row, project)
+         status, fresh = row["status"], "selected_tests" in row
+         log = read_log(store, row["gremlin_id"])
+         valid = log_is_valid(log, project, group, row)
+         if status == "pardoned":
+             mutant["class"] = "pardoned"
+         elif status == "timeout":
+             mutant["class"] = "timeout"
+         elif status == "error" or row.get("killing_test") == "<collection>":
+             mutant["class"] = "invalid"
+         elif status not in ("zapped", "survived"):
+             out.errors.append(f"{row['gremlin_id']}: unknown Gremlins status {status!r}")
+             continue
++        elif log is not None and log.get("ended") is False:
++            mutant["class"] = "invalid"  # its process died before pytest's end (ptm_kill_guard): no kill evidence
+         elif not valid and fresh:
+             out.errors.append(f"{row['gremlin_id']}: a fresh {status} row has no valid kill log; "
+                               "the kill guard did not load")
+             continue
+         elif not valid:
+             out.repair.append(row["gremlin_id"])
+             continue
+         else:
+             mutant["class"], mutant["killed_by"], mutant["infra_in"] = _class_from_log(status, log, group)
+         mutant["covering"] = _covering(row, log if valid else None, group)
+         if mutant["covering"] is None:
+             mutant["covering_note"] = OUT_OF_PROCESS_NOTE
+         out.rows.append(mutant)
+     return out
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py b/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py
+index a743593e..e0c8cd21 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py
+@@ -11,7 +11,8 @@ OWNS: Inside a gremlin subprocess only (`ACTIVE_GREMLIN` set): lifting pytest's
+     after each test phase, the progress signal that decides the idle cut (ptm_gremlins.py).
+ INPUTS: The environment variables `ACTIVE_GREMLIN` (set by Gremlins) and `PTM_KILL_LOG` (the
+     group's kill-log store, set by ptm_gremlins.py); the pytest session.
+-OUTPUTS: One JSON file per gremlin execution; a fresh execution overwrites the previous log.
++OUTPUTS: One JSON file per gremlin execution: `{"ended": false}` from its start, which replaces the gremlin's
++    earlier log, then the kill log; a process that died (pytest-timeout's `os._exit`) leaves the first.
+ INVARIANTS: Outside a gremlin subprocess the plugin changes nothing but the heartbeat's mtime,
+     and only while `PTM_KILL_LOG` is set. A setup- or teardown-only failure makes the subprocess
+     exit 3, which Gremlins records as `error`, never `zapped`.
+@@ -41,6 +42,10 @@ def _active() -> bool:
+     return bool(os.environ.get("ACTIVE_GREMLIN"))
+ 
+ 
++def _log_path() -> Path:
++    return Path(os.environ["PTM_KILL_LOG"], f"{os.environ['ACTIVE_GREMLIN']}.json")
++
++
+ def _beat() -> None:
+     """Touch the store's heartbeat in any process of a session (`PTM_KILL_LOG` set)."""
+     store = os.environ.get("PTM_KILL_LOG")
+@@ -54,6 +59,8 @@ def _beat() -> None:
+ 
+ def pytest_sessionstart(session) -> None:
+     _beat()
++    if _active() and os.environ.get("PTM_KILL_LOG"):
++        _log_path().write_text(json.dumps({"ended": False}), encoding="utf-8")
+ 
+ 
+ def pytest_configure(config) -> None:
+@@ -84,10 +91,10 @@ def pytest_runtest_logreport(report) -> None:
+ def pytest_sessionfinish(session, exitstatus) -> None:
+     if not _active():
+         return
+     store = os.environ.get("PTM_KILL_LOG")
+     if store:
+         log = {"selected": _selected, "test_files": _test_files, "failed": _failed}
+-        Path(store, f"{os.environ['ACTIVE_GREMLIN']}.json").write_text(json.dumps(log), encoding="utf-8")
++        _log_path().write_text(json.dumps(log), encoding="utf-8")
+     outside_call_only = _failed and all(f["phase"] != "call" for f in _failed)
+     if outside_call_only and session.exitstatus == 1:
+         session.exitstatus = ALL_FAILURES_OUTSIDE_CALL
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py b/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py
+index cad6f464..7905c322 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py
+@@ -59,7 +59,7 @@ from functools import partial
+ from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+-from ptm_baseline import MAX_WORKERS, code_digest, suite_case_seconds, worker_count
++from ptm_baseline import code_digest, suite_case_seconds, worker_count
+ from ptm_concurrent import (
+     MAX_PATH,
+     beyond_max_path,
+@@ -97,6 +97,7 @@ from ptm_loop import count_refusal, fail, next_action
+ from tf_evidence import log_run
+ from tf_loop import GateError, block, read_json
+ from tf_run import write_json
++from tf_tests_phase import worker_limit
+ 
+ if TYPE_CHECKING:
+     from ptm_run import Run
+@@ -148,7 +149,12 @@ def _count_interruption(run: Run, why: str) -> None:
+ 
+ def workers_for(run: Run, group: Group) -> int:
+     """W for a mutant-parallel-safe group; 1 for any other, whose tests may not run twice at once (§4)."""
+-    return worker_count(MAX_WORKERS, run.state["memory_per_worker"]) if group.key.startswith("safe") else 1
++    return full_batch(run) if group.key.startswith("safe") else 1
++
++
++def full_batch(run: Run) -> int:
++    """W: every worker the limit allows, fewer only when memory holds fewer."""
++    return worker_count(worker_limit(), run.state["memory_per_worker"])
+ 
+ 
+ def recover_marker(run: Run) -> None:
+@@ -266,33 +272,34 @@ def launch_session(run: Run, launch: Launch) -> tuple[int, dict]:
+ def launch_sessions(run: Run, launches: list[Launch]) -> list[tuple[int, dict | None]]:
+     """Run the sessions under one marker, each wave's sessions at once on a split worker budget; the
+     cache is cleared only before the run's first cached session, and `error` entries are purged
+     after an interruption. Per launch: its number and report ({} when Gremlins skipped mutation,
+     None when the session was interrupted)."""
+     recover_marker(run)
+     refuse_unmeasured(run, launches)
+     if "test_order" not in run.state:  # a run folder made before the order was pinned
+         record_test_order(run)
+     limits = {launch.group.key: session_limits(run, launch) for launch in launches}
+     keys = [launch.group.key for launch in launches]
+     roots = {key: root_of(run, key) for key in keys}  # also decides once whether mirrors are safe
+     if run.state.get("purge_pending"):
+         for root in {run.project, *roots.values()}:
+             purge_errors(root)
+     clear = not run.state["cache_cleared"]
+     if any(launch.cache for launch in launches):
+         run.state["cache_cleared"] = True  # set before the first session starts: a retry never clears
+     numbers = {key: run.state["session"] + n for n, key in enumerate(keys, start=1)}
+     run.state["session"] += len(keys)
+     run.state["session_running"] = {"group": ",".join(keys), "session": numbers[keys[0]]}
+     run.save()
+     by_key = {launch.group.key: launch for launch in launches}
+     sessions = {}
+-    for wave in waves(keys) if run.state.get("mirrors") else [[key] for key in keys]:
+-        budget = ({wave[0]: workers_for(run, by_key[wave[0]].group)} if len(wave) == 1 else
+-                  split_budget(worker_count(MAX_WORKERS, run.state["memory_per_worker"]), wave))
+-        jobs = [partial(_run_one, run, by_key[key], numbers[key], budget[key], clear, limits[key]) for key in wave]
++    for wave in waves(keys, full_batch(run)) if run.state.get("mirrors") else [[key] for key in keys]:
++        total = full_batch(run)  # read again before each wave: a pass lasts hours
++        budget = split_budget(total, wave)
++        jobs = [partial(_run_one, run, by_key[key], numbers[key], budget[key], clear, limits[key],
++                        "memory" if total < worker_limit() else "processors") for key in wave]
+         sessions |= dict(zip(wave, _run_wave_or_block(run, jobs)))
+     run.state.pop("session_running", None)
+     run.state["purge_pending"] = any(s.report is None and not s.skipped for s in sessions.values())
+     run.save()
+     return [_record_session(run, numbers[key], sessions[key]) for key in keys]
+@@ -313,37 +320,38 @@ def session_output(run: Run, number: int) -> Path:
+     return run.folder / "gremlins" / f"session-{number}.out"
+ 
+ 
+-def _run_one(run: Run, launch: Launch, number: int, workers: int, clear: bool, limits: Limits) -> Session:
++def _run_one(run: Run, launch: Launch, number: int, workers: int, clear: bool, limits: Limits,
++             limited_by: str) -> Session:
+     root = root_of(run, launch.group.key)
+     if root != run.project:
+         try:
+             sync_mirror(run.project, root)
+         except OSError as exc:  # shutil.Error included: this group alone is interrupted, never its siblings
+             return _unbuilt_mirror(run, launch, number, f"the mirror {root} could not be built: {exc}")
+         own = sorted({node.split("::", 1)[0] for node in launch.group.nodes} | set(launch.targets.split(",")))
+         if unreachable := beyond_max_path(root, own):
+             return _unbuilt_mirror(run, launch, number, (
+                 f"the mirror {root} puts {', '.join(unreachable)} beyond Windows' MAX_PATH ({MAX_PATH}), which "
+                 "the session's interpreter cannot open while LongPathsEnabled is 0; shorten the run folder's path "
+                 "or enable long paths"))
+     print(f"Gremlins session {number} ({launch.group.key}): {len(launch.group.nodes)} tests, {workers} workers, "
+           f"targets {launch.targets}; mutant limit {limits.mutant}s, pre-scan limit {limits.coverage}s, cut "
+           f"after {limits.idle}s without progress.", flush=True)
+     if limits.capped:
+         print(f"Session {number}: a measured limit exceeds Gremlins' maximum and is capped at it.", flush=True)
+     command = session_command(run.state["python"], root, launch.group, launch.targets, workers,
+                               clear and launch.cache, launch.cache, mutant_limit=limits.mutant,
+                               coverage_limit=limits.coverage)
+     started = time.monotonic()
+     session = run_session(command, root, launch.store, output=session_output(run, number), idle_limit=limits.idle,
+                           test_order=run.state["test_order"])
+     prescan = prescan_of(session.output, launch.group.in_process)
+     if prescan == "disabled":
+         print(f"Session {number} ({launch.group.key}): Gremlins disabled its coverage pre-scan, so every mutant "
+               f"ran every node; see {session_output(run, number).as_posix()}.", flush=True)
+     log_run(run.folder, kind="session", phase=run.state["phase"], group=launch.group.key, session=number,
+-            ran=True, workers=workers, tests=len(launch.group.nodes), targets=launch.targets,
+-            targeted=not launch.cache, seconds=round(time.monotonic() - started, 3), limit=limits.mutant,
++            ran=True, workers=workers, limit_workers=worker_limit(), limited_by=limited_by,
++            tests=len(launch.group.nodes), targets=launch.targets, targeted=not launch.cache, seconds=round(time.monotonic() - started, 3), limit=limits.mutant,
+             coverage_limit=limits.coverage, idle_limit=limits.idle, limit_capped=limits.capped, prescan=prescan,
+             test_order=run.state["test_order"])
+     return session
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py b/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py
+index e934d8df..0a1cf1fd 100644
+--- a/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py
+@@ -25,9 +25,10 @@ TIMED = ("import os, time\n\n\ndef _log(session, what):\n"
+          "    if getattr(session.config.option, 'gremlins', False) and not os.environ.get('ACTIVE_GREMLIN'):\n"
+          "        with open(os.path.join(os.path.dirname(__file__), 'sessions.log'), 'a') as log:\n"
+          "            log.write(f'{what} {time.time()} {os.getcwd()}\\n')\n\n\n"
+          "def pytest_sessionstart(session):\n    _log(session, 'start')\n\n\n"
+          "def pytest_sessionfinish(session):\n    _log(session, 'end')\n")
+-SERIAL = dict(TOTAL, in_process=False, forces={"PARALLEL": {"resources": ["a database"], "isolation": "tmp_dir"}})
++SERIAL = dict(TOTAL, in_process=False, forces={"PARALLEL": {"resources": ["a database"], "isolation": "tmp_dir",
++                                                             "cross_process": ["a database"]}})
+ 
+ 
+ def windows(project: Path) -> list[tuple[float, float]]:
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py b/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py
+new file mode 100644
+index 00000000..be3e3654
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py
+@@ -0,0 +1,111 @@
++"""Which tests share the full-width Gremlins session, and that no wave starts more workers than it may.
++
++The sessions are real pytest-gremlins sessions on a small project; the group a test lands in is read from what the
++run recorded, never from the grouping function alone."""
++
++from __future__ import annotations
++
++import json
++
++import ptm_baseline
++import ptm_concurrent
++import pytest
++from conftest import kill_logs, make_project, ptm_cli, ptm_state, run_gremlins, runs_log
++from ptm_gremlins import Group, classify_session, group_key
++from test_ptm_mutation import mutation_run
++from test_ptm_run import ADULT, TOTAL
++
++HOOK, PORT = "an audit hook in the test's own process", "port 9"
++
++
++def parallel(**fields) -> dict:
++    return {"id": "T1", "forces": {"parallel": {"isolation": "none", "serial_with": [], **fields}}}
++
++
++@pytest.mark.parametrize("fields, group", [
++    (dict(resources=[HOOK], cross_process=[]), "safe-in"),
++    (dict(resources=[HOOK], cross_process=[], isolation="tmp_dir"), "safe-in"),
++    (dict(resources=[], cross_process=[]), "safe-in"),
++    (dict(resources=[]), "safe-in"),
++    (dict(resources=[HOOK]), "serial-in"),  # nobody judged the hook
++    (dict(resources=[HOOK], isolation="tmp_dir"), "serial-in"),
++    (dict(resources=[HOOK, PORT], cross_process=[PORT]), "serial-in"),
++    (dict(resources=[HOOK], cross_process=[], serial_with=["T2"]), "serial-in"),
++])
++def test_only_a_judged_test_that_no_other_process_can_disturb_is_safe(fields, group):
++    assert group_key(parallel(**fields)) == group
++
++
++def test_an_undetermined_lean_test_is_not_made_safe_by_the_field():
++    test = parallel(resources=[HOOK], cross_process=[]) | {"rules": ["R1"]}
++    assert group_key(test) == "serial-in"
++    test["forces"]["parallel"]["determined_by"] = "lean evaluation"
++    assert group_key(test) == "safe-in"
++
++
++def judged(test: dict, cross_process: list[str]) -> dict:
++    return dict(test, forces={"PARALLEL": {"resources": [HOOK], "isolation": "none", "cross_process": cross_process}})
++
++
++def test_judged_tests_share_one_session_that_takes_the_whole_limit(tmp_path, monkeypatch):
++    monkeypatch.setenv("PTM_WORKERS", "2")
++    project = mutation_run(tmp_path, monkeypatch, {}, tests=(ADULT, judged(TOTAL, [])))
++    code, out = ptm_cli("advance")
++    assert code == 0, out
++    sessions = [line for line in runs_log(project) if line["kind"] == "session"]
++    assert [(s["group"], s["tests"], s["workers"], s["limit_workers"]) for s in sessions] == [("safe-in", 2, 2, 2)]
++    ran = {node for log in kill_logs(project).values() for node in log["selected"]}
++    assert ran == {"tests/test_adult.py::test_adult", "tests/test_total.py::test_total"}
++
++
++def test_a_test_another_process_can_disturb_runs_beside_the_others_within_the_limit(tmp_path, monkeypatch):
++    monkeypatch.setenv("PTM_WORKERS", "2")
++    project = mutation_run(tmp_path, monkeypatch, {}, tests=(ADULT, judged(TOTAL, [HOOK])))
++    assert ptm_cli("advance")[0] == 0
++    assert ptm_state(project)["mutation"]["done"] == ["safe-in", "serial-in"]  # one advance, both at once
++    assert {s["group"]: s["workers"] for s in runs_log(project) if s["kind"] == "session"} == {
++        "safe-in": 1, "serial-in": 1}
++
++
++@pytest.mark.parametrize("limit", [1, 2, 3, 4])
++def test_no_wave_starts_more_workers_than_the_limit(limit):
++    groups = ["safe-in", "safe-out", "serial-in", "serial-out"]
++    waves = ptm_concurrent.waves(groups, limit)
++    assert sorted(key for wave in waves for key in wave) == sorted(groups)
++    for wave in waves:
++        workers = sum(ptm_concurrent.split_budget(limit, wave).values())
++        assert workers == limit if any(key.startswith("safe") for key in wave) else workers == 1
++        assert sum(key.startswith("serial") for key in wave) <= 1
++
++
++def test_a_session_memory_makes_smaller_says_so_in_the_run_log(tmp_path, monkeypatch):
++    monkeypatch.setenv("PTM_WORKERS", "2")
++    project = mutation_run(tmp_path, monkeypatch, {}, tests=(ADULT, TOTAL))
++    monkeypatch.setattr(ptm_baseline, "available_memory", lambda: ptm_state(project)["memory_per_worker"])
++    assert ptm_cli("advance")[0] == 0
++    [session] = [line for line in runs_log(project) if line["kind"] == "session"]
++    assert (session["workers"], session["limit_workers"], session["limited_by"]) == (1, 2, "memory")
++
++
++DIES = ("import os\nfrom calc.core import double\n\n\ndef test_double():\n"
++        "    if double(2) != 4 and os.path.exists('die'):\n        os._exit(1)\n    assert double(2) == 4\n")
++
++
++def test_a_mutant_whose_process_dies_is_invalid_and_never_judged_by_its_older_log(tmp_path):
++    """pytest-timeout ends a process with os._exit(1), which Gremlins reports as a kill."""
++    project = make_project(tmp_path / "p", {"src/calc/__init__.py": "", "tests/test_double.py": DIES,
++                                            "src/calc/core.py": "def double(x):\n    return x * 2\n"})
++    store = tmp_path / "store"
++    store.mkdir()
++    nodes = ["tests/test_double.py::test_double"]
++    group = Group("safe-in", {nodes[0]: "T1"})
++    first = run_gremlins(project, nodes, "src/calc/core.py", store, extra=("--gremlin-workers=1",))
++    classes = {r["id"]: r["class"] for r in classify_session(first, store, project, group).rows}
++    before = {p.stem for p in store.glob("*.json") if json.loads(p.read_text(encoding="utf-8"))["failed"]}
++    assert before and before == {m for m, found in classes.items() if found == "killed"}
++    (project / "die").write_text("", encoding="utf-8")
++    again = classify_session(run_gremlins(project, nodes, "src/calc/core.py", store,
++                                          extra=("--gremlin-workers=1",)), store, project, group)
++    assert again.errors == [] and again.repair == []
++    assert {r["id"] for r in again.rows if r["class"] == "invalid"} == before
++    assert not [r["id"] for r in again.rows if r["class"] == "killed"]
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py b/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py
+new file mode 100644
+index 00000000..40bed7d1
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py
+@@ -0,0 +1,79 @@
++"""The processor limit `PTM_WORKERS`: the most test processes a run may use at once, in every pool.
++
++The limit is read from the real environment and the memory from a stated amount, so each row's worker count is
++worked out by hand from the rule: the smallest of the limit, the machine's processors, the jobs and the workers
++that fit in free memory, and never under one."""
++
++from __future__ import annotations
++
++from types import SimpleNamespace
++
++import ptm_baseline
++import ptm_mutation
++import pytest
++import tf_tests_phase
++from ptm_gremlins import Group
++from tf_loop import GateError
++
++GIB = 2**30
++
++
++@pytest.fixture
++def machine(monkeypatch):
++    """A machine of `cpus` processors and `free` bytes, with `limit` in PTM_WORKERS (None: not set)."""
++    def of(cpus: int, free: int, limit: str | None) -> None:
++        monkeypatch.setattr(tf_tests_phase.os, "cpu_count", lambda: cpus)
++        for module in (tf_tests_phase, ptm_baseline):
++            monkeypatch.setattr(module, "available_memory", lambda: free)
++        if limit is None:
++            monkeypatch.delenv("PTM_WORKERS", raising=False)
++        else:
++            monkeypatch.setenv("PTM_WORKERS", limit)
++    return of
++
++
++@pytest.mark.parametrize("cpus, limit, workers", [
++    (16, None, 16),  # not set: every processor
++    (16, "5", 5),
++    (16, "1", 1),
++    (16, "16", 16),
++    (4, "9", 4),  # never more than the machine has
++    (96, "64", 64),
++])
++def test_every_pool_stays_within_the_limit(machine, cpus, limit, workers):
++    machine(cpus, 1024 * GIB, limit)
++    run = SimpleNamespace(state={"memory_per_worker": GIB})
++    assert tf_tests_phase.red_workers(200) == workers
++    assert ptm_baseline.worker_count(200, GIB) == workers
++    assert ptm_mutation.workers_for(run, Group("safe-in", {})) == workers
++    assert ptm_baseline.batch_count(200, GIB, 1024 * GIB, cpus, 0.0) == workers
++
++
++def test_the_floor_of_two_suite_batches_never_passes_the_limit(machine):
++    machine(16, 1024 * GIB, "1")
++    assert ptm_baseline.batch_count(8, GIB, 1024 * GIB, 16, 16.0) == 1
++    machine(16, 1024 * GIB, "2")
++    assert ptm_baseline.batch_count(8, GIB, 1024 * GIB, 16, 16.0) == 2
++
++
++@pytest.mark.parametrize("limit", ["0", "-2", "2.5", "all", " ", ""])
++def test_a_limit_that_is_no_positive_whole_number_is_refused(machine, limit):
++    machine(16, 1024 * GIB, limit)
++    with pytest.raises(GateError, match="PTM_WORKERS"):
++        ptm_baseline.worker_count(200, GIB)
++
++
++@pytest.mark.parametrize("free, jobs, workers, told", [
++    (3 * GIB, 40, 3, True),  # memory, not the limit of 8, made the batch smaller
++    (GIB // 2, 40, 1, True),
++    (8 * GIB, 40, 8, False),
++    (100 * GIB, 40, 8, False),
++    (3 * GIB, 2, 2, False),  # two jobs need no more
++])
++def test_a_batch_that_memory_makes_smaller_is_never_silent(machine, capsys, free, jobs, workers, told):
++    machine(16, free, "8")
++    assert ptm_baseline.worker_count(jobs, GIB) == workers
++    printed = capsys.readouterr().out
++    assert ("memory" in printed.lower()) is told
++    if told:
++        assert f"{workers} of {min(jobs, 8)}" in printed
+diff --git a/.claude/skills/testing-forces/scripts/tf_formats.py b/.claude/skills/testing-forces/scripts/tf_formats.py
+index 422c2f18..2ae90496 100644
+--- a/.claude/skills/testing-forces/scripts/tf_formats.py
++++ b/.claude/skills/testing-forces/scripts/tf_formats.py
+@@ -41,14 +41,14 @@ MAX_TESTS_PER_FILE = 10
+ # FORCES item -> (per-test fields, allowed values of its enumerated fields), in the diagram's order.
+ # Each records what the second pass will need for a test. Two also act in this pass: MUTATION
+ # decides whether a design may leave expected_kills empty without a no_kill_reason, and PARALLEL
+ # schedules the final gate's concurrent red checks (tf_tests_phase.py).
+ FORCES_ITEMS = {
+     "INCREMENTAL": ({"tier": str, "impact_note?": str}, {"tier": ("every_change", "checkpoint")}),
+     "MUTATION": ({"mutation": str, "reason": str}, {"mutation": ("required", "not_required")}),
+     "IMPROVEMENT": ({"improvement": str, "reason": str}, {"improvement": ("watch", "none")}),
+-    "PARALLEL": ({"resources?": list, "isolation": str, "serial_with?": list},
++    "PARALLEL": ({"resources?": list, "isolation": str, "serial_with?": list, "cross_process?": list},
+                  {"isolation": ("none", "tmp_dir", "own_process")}),
+ }
+ 
+ 
+ # ---------------------------------------------------------------- format checks
+@@ -212,13 +212,26 @@ def check_forces_fragment(doc: dict, item: str, contract: dict | None) -> list[s
+ def _forces_entry(entry: dict, where: str, item: str) -> list[str]:
+     fields, choices = FORCES_ITEMS[item]
+     errors = _require(entry, where, {"test": str, **fields})
+     for name, allowed in choices.items():
+         if isinstance(entry.get(name), str) and entry[name] and entry[name] not in allowed:
+             errors.append(f"{where}.{name}: one of {', '.join(allowed)}")
+-    for name in ("resources", "serial_with"):
++    for name in ("resources", "serial_with", "cross_process"):
+         if isinstance(entry.get(name), list):
+             errors += _strings(entry[name], f"{where}.{name}")
+-    return errors
++    return errors + (cross_process_errors(entry, where) if item == "PARALLEL" else [])
++
++
++def cross_process_errors(parallel: dict, where: str) -> list[str]:
++    """Which listed resources another pytest process can reach: required once a resource is listed, and
++    naming only listed ones, so no test is kept apart, or let beside others, without a judgement."""
++    resources, reachable = parallel.get("resources") or [], parallel.get("cross_process")
++    if reachable is None:
++        return [f"{where}: missing field 'cross_process' (the resources another process can reach; [] if none)"
++                ] if resources else []
++    if not isinstance(resources, list) or not isinstance(reachable, list):
++        return []  # the type error is already reported
++    return [f"{where}.cross_process: {name!r} is not one of its resources" for name in reachable
++            if name not in resources]
+ 
+ 
+ def _serial_conflicts(entries: dict[str, dict], test_ids: list[str]) -> list[str]:
+diff --git a/.claude/skills/testing-forces/scripts/tf_tests_phase.py b/.claude/skills/testing-forces/scripts/tf_tests_phase.py
+index 64bf5302..40cb22d0 100644
+--- a/.claude/skills/testing-forces/scripts/tf_tests_phase.py
++++ b/.claude/skills/testing-forces/scripts/tf_tests_phase.py
+@@ -4,13 +4,14 @@ INTENT: Accept the stubs and each test only on evidence measured from the files
+     send a test whose audited check finds a mismatch back to code-commander with the findings.
+ OWNS: STUBS acceptance; the red-check evidence record of each test (`evidence/red/<T>.json`: its
+     digests, command, node, outcome, errors, exception, output, timing) and running a red check
+     only when no record holds for the files now (`red_check_once`); recording a test red once the
+     red check passes; advancing a test's
+     check and audit round; the fix round (CHECK_CAP) that re-renders cc_contract.md; the
+     final gate that re-checks every stub and every test before DONE, rerunning only the tests whose
+     record is stale (`evidence/final-gate.json`); and the schedule of the final
+     gate's red checks, concurrent where the tests' FORCES PARALLEL determinations allow it, on as many
+     workers as CPUs, tests and free memory allow (`red_workers`, `size_workers`, `available_memory`);
++    the machine-wide limit on test processes, the setting PTM_WORKERS (`worker_limit`), for either pass;
+     where the platform cannot measure free memory, from CPUs and tests alone, with a printed notice
+     and `memory_measured` false in `evidence/final-gate.json`.
+ INPUTS: A run (tf_run.Run) in phase TESTS, the project's stub and test files, and the check and
+@@ -19,11 +20,11 @@ OUTPUTS: Next-action text, including a hand-over to the checker or its auditor;
+     refused attempt, a failed final gate or CHECK_CAP; state changes saved through the run.
+ INVARIANTS: A red check runs at most once per state of its test file, stub files and contract
+     entry, unless `--full`; a run that could not execute is never recorded. A test is accepted only
+     when it is red for its current files and its audited check matches; DONE is reached only after
+     the final gate passes. In the final gate the stub check runs
+     before any red check; two tests that conflict (either lists the other in `serial_with`) never
+-    run at once; a test with no PARALLEL determination, or with isolation `none` and a resource,
+-    runs alone; errors are reported in contract order (the reused records' first, then the rerun
++    run at once; a test with no PARALLEL determination, or with isolation `none` and a resource not
++    judged free of other processes (`cross_process: []`), runs alone; errors are reported in contract order (the reused records' first, then the rerun
+     tests'), whatever order the runs finish in.
+ EXCLUDES: The stub and red checks themselves (tf_code_checks.py), each its own pytest subprocess
+     with its own report file, timeout and stdin; status and the shared loop primitives (tf_loop.py);
+@@ -82,6 +83,7 @@ CHECK_CAP = 3  # check-and-fix rounds per test
+ # 4-worker session (execute-testing-forces F23, its MEMORY_FLOOR); pass 1 measures no test's memory.
+ RED_CHECK_MEMORY = 200 * 2**20
+ # Printed, and recorded as `memory_measured` false, when workers are sized without free memory.
++WORKERS_SETTING = "PTM_WORKERS"  # environment variable: the most test processes at once (unset: one per CPU)
+ MEMORY_UNMEASURED = "free memory cannot be measured on this platform; workers are sized from CPUs alone"
+ 
+ 
+@@ -277,14 +279,28 @@ def available_memory() -> int | None:
+     return pages * os.sysconf("SC_PAGE_SIZE")
+ 
+ 
++def worker_limit() -> int:
++    """The most test processes at once: PTM_WORKERS, never above the CPUs; every CPU when it is not set."""
++    cpus, setting = os.cpu_count() or 1, os.environ.get(WORKERS_SETTING)
++    if setting is None:
++        return cpus
++    if not (setting.isascii() and setting.isdigit() and int(setting) >= 1):
++        raise GateError(f"{WORKERS_SETTING} must be a whole number of at least 1, not {setting!r}")
++    return min(cpus, int(setting))
++
++
+ def size_workers(jobs: int, memory_per_worker: int, free_memory: int | None) -> int:
+-    """W = max(1, min(CPUs, jobs, free memory // memory per worker)), no fixed ceiling (the user's ruling
+-    of 2026-12-14, ISSUES C5); from CPUs and jobs alone, with MEMORY_UNMEASURED printed, when
+-    `free_memory` is None."""
++    """W = max(1, min(worker limit, jobs, free memory // memory per worker)), no fixed ceiling (the user's
++    rulings of 2026-12-14, ISSUES C5, and 2026-12-25: the largest batch the CPUs allow); a W that memory made
++    smaller is printed. From the limit and jobs alone, with MEMORY_UNMEASURED printed, when `free_memory` is None."""
++    wanted = max(1, min(worker_limit(), jobs))
+     if free_memory is None:
+         print(f"Notice: {MEMORY_UNMEASURED}.", flush=True)
+-        return max(1, min(os.cpu_count() or 1, jobs))
+-    return max(1, min(os.cpu_count() or 1, jobs, free_memory // memory_per_worker))
++        return wanted
++    workers = max(1, min(wanted, free_memory // memory_per_worker))
++    if workers < wanted:
++        print(f"Notice: free memory holds {workers} of {wanted} workers.", flush=True)
++    return workers
+ 
+ 
+ def red_workers(test_count: int) -> int:
+@@ -298,8 +314,10 @@ def _parallel_of(test: dict) -> dict | None:
+ 
+ 
+ def _unisolated_resource(parallel: dict) -> bool:
+-    """Isolation `none` around a resource another test may also touch: nothing keeps them apart."""
+-    return parallel.get("isolation") == "none" and bool(parallel.get("resources"))
++    """Isolation `none` around a resource another test may also touch: nothing keeps them apart, unless the
++    evaluator judged that no other process reaches it (`cross_process: []`; each red check is a process)."""
++    return (parallel.get("isolation") == "none" and bool(parallel.get("resources"))
++            and parallel.get("cross_process") != [])
+ 
+ 
+ def _runs_alone(test: dict) -> bool:

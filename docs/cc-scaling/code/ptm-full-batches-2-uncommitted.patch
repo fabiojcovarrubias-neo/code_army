@@ -1,0 +1,2491 @@
+diff --git a/.claude/agents/lt-auditor.md b/.claude/agents/lt-auditor.md
+index 184e7892..61a84e04 100644
+--- a/.claude/agents/lt-auditor.md
++++ b/.claude/agents/lt-auditor.md
+@@ -62,34 +62,37 @@ other tests are unchanged by rule and not yours to grade.
+   that reaches the profile guard, `hypothesis.core`, the `LT_GUARD_*` environment or the pytest
+   plugin manager through dynamic access (a `sys` alias, `operator.*`, `pkgutil.resolve_name`,
+   `inspect.getmembers`, names built from pieces); quote the line as evidence.
+ - Major: an invented rule; a vacuous or too-narrow property (`assume` or filters skipping the
+   domain, ranges missing 0, 1 or the edge case); a property leaving the output undetermined with
+   no example pin; nondeterminism; a stub signature not fitting the spec; coupling to the
+   implementation; a doubled dependency that is not a boundary; an `icaa_open` item you uphold;
+   a test or fixture touching shared state that neither its row's `resources` nor the
+   `resources` of its seam and of the seams its stubs sit at name (a fixed path outside
+   `tmp_path`, `os.environ` without `monkeypatch`, a module global, a network or database
+-  resource).
++  resource); a row that reaches a resource and has no `cross_process`, or whose `cross_process`
++  leaves out one that another pytest process of this project can reach.
+ - Redundant: a test, row or property proving nothing beyond the tests you list in `covered_by`,
+   or assertions and anti-gaming beyond its rule. It holds the loop like major. Before you grade
+   a row or test redundant, look for a plausible wrong implementation that only it fails (a
+   coercing type guard, a default for `None`, a shortcut for one people count, an early return for
+   a falsy value); if you find one the row is not redundant. Cite in the finding the
+   implementations you tried and the `covered_by` row each of them fails, counting kills as the
+   schema's "How a cheat's kills count" says.
+ - Minor: anything else worth saying; it never holds the loop.
+ - From round 2, check each `responses` entry against the finding it answers.
+ 
+ ## Task `audit-resources`
+ 
+ A refusal in this task is recorded in `state.json` `amendment.last_refusal`.
+ Audit `amend/r<LT_ROUND>.json` (schema "Parallel amendment") against its sources: the spec, the
+ accepted evaluation, the last write round's test files, fixtures, conftests and support modules,
+ and the code at each seam's `path` and at every stub `test_contract.json` names, where it is no
+ longer a stub, with what it calls. Look hardest for a shared resource the amendment misses.
+ - Major: a seam or test whose `resources` misses a shared state its sources show (a fixed path
+   outside `tmp_path`, `os.environ` written without `monkeypatch`, a module global or cache, a
+-  database, network or port); a resource no source shows; `evidence` that does not support its
+-  claim.
++  database, network or port); a resource no source shows; a test that reaches a resource and has no
++  `cross_process`, or whose `cross_process` leaves out one that another pytest process of this project
++  can reach, or is `[]` although the test leaves process state changed or can fail on a busy machine
++  (testing-forces' schema, `PARALLEL`); `evidence` that does not support its claim.
+ - Minor: anything else. This audit has no redundant findings. Its `target_sha256` is the
+   `digest` the script prints now.
+diff --git a/.claude/agents/lt-author.md b/.claude/agents/lt-author.md
+index 7bef41d3..a5bff859 100644
+--- a/.claude/agents/lt-author.md
++++ b/.claude/agents/lt-author.md
+@@ -51,21 +51,26 @@ another run's files are never your input, and you never copy them.
+      examples alone; the generated draws are there to defeat constants and lookups (schema,
+      "How a cheat's kills count");
+    - in a table over a count or size, one row far beyond any small cap (10**4) that the spec still
+      accepts, so a capped answer fails;
+    - the lean profile pair in the root conftest, exactly as the schema shows. Nothing else under
+      the tests touches Hypothesis settings, profiles or internals: the gate refuses it, and a guard
+      inside every red check makes a property under another profile not red.
+ 4. Write `LT_OUT` with `"round": <LT_ROUND>`: one row per test (required fields per the schema),
+    with the shared state the test itself introduces in the row's `resources` (and
+    `isolation: tmp_dir` when a `tmp_path` keeps it apart); never copy a seam's `resources` onto a
+-   row, the contract's projection adds them; then `icaa_outcome` (ICAA's final outcome), `icaa_open` (as strings, every critical and major
++   row, the contract's projection adds them. Every row that reaches a resource also gets
++   `cross_process`: every resource the test reaches (its own, its seam's and those of the seams its stubs sit at)
++   that another pytest process of this project, run by the same user at the same time, could change,
++   hold or observe. `[]` claims there is none, that the test itself undoes every change of process state
++   even when the code under test fails, and that a busy machine cannot make a time limit inside it run
++   out (`<HOME>/.claude/skills/testing-forces/references/schema.md`, `PARALLEL`); then `icaa_outcome` (ICAA's final outcome), `icaa_open` (as strings, every critical and major
+    finding of its last audit, unfixed or fixed after it, a fix marked
+    `fixed after audit <n>, unaudited`), `icaa_audits` (how many `icaa-auditor` calls you made) and
+    `evaluation_defects` (as strings; for example a seam signature that cannot fit the spec, which
+    blocks the run). From round 2 add one `responses` entry per critical, major or redundant
+    finding: `fixed`, `cut`, `merged` or `disputed` with a note. Never reuse a cut test id.
+ 5. Your only test command is `gate`: it runs every check `advance` runs except the ICAA outcome
+    and writes no state. Use it as ICAA's test evidence and fix until it passes. Then run
+    `check write <LT_OUT>`.
+ 6. Never run pytest directly, run mutants, write `expected_kills`, put logic in a stub, edit the
+    spec, the evaluation, `state.json` or any file outside the tests, stubs, root conftest and
+diff --git a/.claude/agents/lt-evaluator.md b/.claude/agents/lt-evaluator.md
+index 60d59cf2..0896da6c 100644
+--- a/.claude/agents/lt-evaluator.md
++++ b/.claude/agents/lt-evaluator.md
+@@ -45,28 +45,34 @@ input, and you never copy them.
+    the winning rule: an early return for the special case skips the rejection. Where the spec
+    does not decide, list the meeting in `open_questions`.
+ 5. Write every question the spec leaves open in `open_questions`. Never resolve one: an answer the
+    spec does not give is an invented rule. Never park a question the spec answers, in its text,
+    its signature or its annotations: that drops a stated rule.
+ 6. Write `LT_OUT` with `"round": <LT_ROUND>`, then run `check evaluation <LT_OUT>` and fix until it
+    prints `valid`. Write nothing else.
+ 
+ ## Task `determine-resources`
+ 
+-The run is DONE and its contract was made before seams carried `resources`. You record them; you
++The run is DONE and its contract was made before seams carried `resources`, or before its tests said
++which of them another process can reach. You record them; you
+ change no test, stub or contract.
+ 1. Read `<LT_RUN>/state.json` (and its `amendment.last_refusal`, if any), the spec, the accepted
+    evaluation (`state.evaluation`), the last write round (`write/r<state.round>.json`),
+    `test_contract.json`, every test file the rows name with its fixtures, conftests and support
+    modules, and the code at each seam's `path` and at every stub the contract names, where it is
+    no longer a stub, with what it calls. If `LT_ROUND` is above 1, read `amend/r<n>.json` and
+    `r<n>.audit.json` of the earlier rounds and fix every critical and major finding.
+ 2. Give every seam of the accepted evaluation its `resources` (the "Evaluation" meaning: a file at
+    a fixed path, an environment variable, a database, a network service or port, a module- or
+    process-level global or cache that persists between calls), from those sources.
+ 3. Give every row its `resources`: the shared state the test itself introduces (a fixed path
+    outside `tmp_path`, `os.environ` written without `monkeypatch`, a module global, a database,
+-   network or port).
++   network or port). Give every row that reaches a resource its `cross_process`:
++   every resource the test reaches (its own, its seam's and those of the seams its stubs sit at)
++   that another pytest process of this project, run by the same user at the same time, could change,
++   hold or observe. `[]` claims there is none, that the test itself undoes every change of process state
++   even when the code under test fails, and that a busy machine cannot make a time limit inside it run
++   out (`<HOME>/.claude/skills/testing-forces/references/schema.md`, `PARALLEL`).
+ 4. Give each entry an `evidence` naming the files and lines the claim rests on. `[]` is a claim
+    the audit checks, never a default.
+ 5. Write `LT_OUT` with `"round": <LT_ROUND>`, then run `check amendment <LT_OUT>` and fix until it
+    prints `valid`. Write nothing else.
+diff --git a/.claude/agents/ptm-auditor.md b/.claude/agents/ptm-auditor.md
+index 3ea90cf8..7204357b 100644
+--- a/.claude/agents/ptm-auditor.md
++++ b/.claude/agents/ptm-auditor.md
+@@ -40,21 +40,22 @@ that is not recorded is a finding to report, never something you produce.
+      `approval` file does not record the human's ruling that this mutant is permitted is critical;
+      `weak_assertion` names a covering test that
+      exercises the behaviour; `missing_behaviour` names a behaviour the spec states. A
+      `missing_behaviour` or `weak_assertion` for a behaviour the spec does not state is critical:
+      a test would pin an invented requirement. After a spec amendment (state `spec_amendments`),
+      audit against the spec as it is now.
+    - `audit-design`: the `killed_by` assertion really fails on this mutant and the test still
+      passes on the real code; every outcome is stated by the spec; no expected value is computed
+      with the logic under test; a `strengthen` keeps every existing outcome; the file, tier and
+      PARALLEL fields fit the test (a shared resource another test also touches needs
+-     `serial_with`). Try to name a gaming implementation that passes the test; if you find one
++     `serial_with`; a missing `cross_process` beside `resources`, or one that leaves out a resource
++     another pytest process can reach, is major: it decides which tests share the full batches). Try to name a gaming implementation that passes the test; if you find one
+      that the design's `anti_gaming` does not defeat, that is major.
+    - `audit-check`: re-check the test yourself against its contract entry or design with the list
+      in `<HOME>/.claude/agents/tf-evaluator.md` ("Task `check-test`", step 4), then judge
+      the evaluator's check. Give each finding `"target": "test"` when the test is wrong, or
+      `"target": "check"` when the check missed, invented or misread something.
+ 4. Write `PTM_OUT` with the digest from step 1 as `target_sha256` and `"round": <PTM_ROUND>`. The
+    verdict is `CLEAN` when nothing is critical or major; do not invent findings. Run
+    `check audit <PTM_OUT>` (`check check-audit <PTM_OUT>` for `audit-check`) until it prints
+    `valid`.
+ 
+diff --git a/.claude/agents/ptm-author.md b/.claude/agents/ptm-author.md
+index ca75824f..c182a575 100644
+--- a/.claude/agents/ptm-author.md
++++ b/.claude/agents/ptm-author.md
+@@ -28,16 +28,17 @@ that is not recorded is a finding to report, never something you produce.
+    behaviour through a public seam, observable outcomes) and its anti-patterns.
+ 3. Choose one action:
+    - `strengthen` when the triage is `weak_assertion` and the named test can assert the changed
+      outcome within its own `given`: `strengthen` names that test id; `added_then` lists the
+      outcomes to add. Never drop or loosen an existing outcome.
+    - `new_test` otherwise: the pass-1 plan fields (`title`, `seam`, `given`, `when`, `then`,
+      `anti_gaming`), `behaviour` (a behaviour id, or on a `lean-tests/1` contract a rule id),
+      `test_file` (a project-relative `test_*.py`, grouped by behaviour,
+      not a file already holding 10 tests of the run), `test_name` (a node no test of the run has),
+      `in_process`, `tier` (`every_change` or `checkpoint`), and `parallel` (`resources`,
+-     `isolation`, `serial_with`, as pass 1's FORCES PARALLEL defines them).
++     `isolation`, `serial_with`, and `cross_process` whenever `resources` is not empty, as pass 1's
++     FORCES PARALLEL defines them in `<HOME>/.claude/skills/testing-forces/references/schema.md`).
+ 4. `killed_by` names the one assertion that fails on this mutant. Every outcome must be stated by
+    the spec for this behaviour; never assert a detail the spec leaves free, and never compute an
+    expected value with the logic under test.
+ 5. Write `PTM_OUT` with `"round": <PTM_ROUND>` and `"mutant": <gremlin id>`, then run
+    `check design <PTM_OUT>` and fix until it prints `valid`. Write nothing else.
+diff --git a/.claude/agents/tf-auditor.md b/.claude/agents/tf-auditor.md
+index ee227e38..dd9b1e78 100644
+--- a/.claude/agents/tf-auditor.md
++++ b/.claude/agents/tf-auditor.md
+@@ -30,21 +30,23 @@ need that is not recorded is asked of the script (`red-check <test>`), never pro
+      `given`, `when` and `then` support, with a true reason. INCREMENTAL: the tier fits the seam
+      (a real database, network or subprocess is `checkpoint`) and no hidden dependency (config,
+      data file, env-driven branch) is missed. MUTATION: no test proving a rule a pytest-gremlins
+      operator can change is `not_required`. IMPROVEMENT: each `watch` is real and no weak or
+      fragile test is `none`; no pardon is named. PARALLEL: no shared resource or conflict between
+      two tests is missed, and the isolation fits. The final gate runs tests concurrently by these
+      determinations, so every pair of tests that share any resource their isolation does not
+      cover, external ones included (a database, a port, a fixed path, a service), must be listed
+      in `serial_with`; a missed shared resource or a missing `serial_with` pair is a major
+      finding. `tmp_dir` covers only the test's own temporary files, `own_process` only its
+-     process state, and `none` covers nothing. Nothing in the file may install or run anything.
++     process state, and `none` covers nothing. A missing `cross_process` beside `resources`, or one that
++     leaves out a resource another pytest process of this project can reach, is a major finding too:
++     it decides which tests share the full mutation batches. Nothing in the file may install or run anything.
+    - `audit-behaviour`: the tests prove the behaviour, including the boundary and error cases the
+      spec states for it; each `then` is observable; each `anti_gaming` entry names a real cheat
+      and the test really defeats it. Try to name a cheating implementation that passes every test
+      of this behaviour; if you find one, that is a critical finding.
+    - `audit-design`: the test file groups tests by behaviour or concern and stays small; putting
+      this test in a file of unrelated tests, or filling a file toward the schema's per-file cap
+      when a file of its own behaviour would keep both small, is major. The stubs cover every
+      production symbol the test calls, with signatures that
+      fit the spec and code that exists; no stub implies behaviour beyond the spec; doubles only at
+      boundaries; fixtures from production construction paths; shared resources complete. The
+diff --git a/.claude/agents/tf-evaluator.md b/.claude/agents/tf-evaluator.md
+index 3952043a..4f7029d0 100644
+--- a/.claude/agents/tf-evaluator.md
++++ b/.claude/agents/tf-evaluator.md
+@@ -56,21 +56,25 @@ final gate before DONE runs the tests' red checks concurrently.
+    - `IMPROVEMENT`: `watch` when the test's kills look weak or fragile (an assertion on a derived
+      value, a loose comparison, an out-of-process seam), so the later pass starts its improvement
+      loop there; otherwise `none`. `reason` says why. There are no survivors yet: name no pardon.
+    - `PARALLEL`: `resources` are what the test touches that another test may also touch (a
+      database, a file path, a port, an env var, global state); `isolation` is `none`, `tmp_dir` or
+      `own_process`; `serial_with` lists the tests it conflicts with. A conflict is listed by both
+      tests. The final gate runs tests concurrently by these fields, and this run's own red checks
+      depend on them: every pair of tests that share any resource their isolation does not cover,
+      external ones included (a database, a port, a fixed path, a service), must be listed in
+      `serial_with`. `tmp_dir` covers only the test's own temporary files, `own_process` only its
+-     process state, and `none` covers nothing.
++     process state, and `none` covers nothing. Always give `cross_process` when `resources` is not empty:
++     `cross_process` lists those of its `resources` that another pytest
++     process of this project, run by the same user at the same time, could change, hold or observe; `[]`
++     claims there is none, that the test itself undoes every change of process state even when the code
++     under test fails, and that a busy machine cannot make a time limit inside it run out (schema, `PARALLEL`).
+ 3. Write `TF_OUT` with `"round": <TF_ROUND>` and `"item": <TF_ITEM>`, then run
+    `check forces <TF_OUT>` and fix until it prints `valid`.
+ 
+ ## Task `check-test`
+ 
+ 1. Read `<TF_RUN>/test_contract.json` and take the test whose `id` is `TF_ITEM`, its behaviour,
+    and its stubs. Read the test file it names. If `TF_ROUND` is above 1, read the earlier checks
+    of this test and their audits.
+ 2. Run `digest <test file>` and keep the value. It covers the test file alone; the red result is
+    keyed on the test file plus its stub files, so the two values differ by design (the schema's
+diff --git a/.claude/skills/deploy-testing-forces/SKILL.md b/.claude/skills/deploy-testing-forces/SKILL.md
+index 3abf5317..bb723871 100644
+--- a/.claude/skills/deploy-testing-forces/SKILL.md
++++ b/.claude/skills/deploy-testing-forces/SKILL.md
+@@ -59,24 +59,25 @@ are the human's steps, never yours. The human also ignores `.hypothesis/` in the
+      (`LT_TASK`, `LT_ITEM`, `LT_ROUND`, `LT_RUN`, `LT_OUT`) and nothing else, one agent at a time.
+      If it runs in the background, wait for its completion notice.
+    - Then run `advance`. It accepts the work, runs the gate, opens the next round, or prints what
+      is missing, and exits 0. It exits 1 on a refusal (the next `status` hands the same task to a
+      fresh agent, which reads the refusal) or a cap that blocks the run.
+ 3. **Done.** Report the run folder, `test_contract.json`, the test and stub files, the
+    evaluation's open questions, and the measures `status` prints (minutes and agents against 30
+    and 10; they are recorded, never a stop). Hand-off: the builder replaces the stubs, then pass 2
+    runs on the contract. Then stop.
+ 4. **Upgrade a contract made before seams carried resources.** A DONE run whose `status` says its
+-   tests carry no parallel determination runs serially in pass 2. To upgrade it, run
++   tests carry no parallel determination runs serially in pass 2, and one whose `status` names tests
++   without a `cross_process` answer runs their mutants one at a time. To upgrade it, run
+    `amend-parallel`, then the same `status`/`advance` loop until `status` says DONE. It records each
+-   seam's and test's `resources`, has them audited, and rebuilds only `forces.parallel` and
+-   `determined_by`; tests and red checks are untouched. If the amendment is blocked, report its
++   seam's and test's `resources` and which of them another process can reach, has them audited, and
++   rebuilds only `forces.parallel`; tests and red checks are untouched. If the amendment is blocked, report its
+    reason and stop, unless a standing rule covers it (next section): the contract is unchanged.
+ 5. **Repair one test.** On a DONE run, when a designed test fix or suite improvement arrives
+    (execute-testing-forces' `FIX-` or `IMPROVE-` phase, a pair's accepted fix, the Architect's
+    round-8 reply, or the fallback proof author's fix), run
+    `repair-test <id> --design <file> [--improve] [--fix-digest <sha256>]`, then one `status`
+    hand-out and one `advance`. Exit 0 means accepted; exit 1 means that round is refused, the
+    tests and contract unchanged: report it and stop, since the caller counts the rounds
+    (references/schema.md "Repair one test"). `capabilities` prints what the step offers.
+ 6. **Scoped run.** When Code Commander changes named entries of a DONE contract, start a new run
+    with `init <run-id> --spec <path> --scope <DONE run folder> --entries <ids>` and run the same
+diff --git a/.claude/skills/deploy-testing-forces/references/schema.md b/.claude/skills/deploy-testing-forces/references/schema.md
+index 7a99f6da..cd0c96ea 100644
+--- a/.claude/skills/deploy-testing-forces/references/schema.md
++++ b/.claude/skills/deploy-testing-forces/references/schema.md
+@@ -78,22 +78,23 @@ The evaluator raises a tier only with a `risk_reason` the evaluation audit accep
+                        "signature": "def split_bill(total_cents: int, people: int) -> list[int]"}],
+             "in_process": true, "resources": [], "isolation": "none", "serial_with": [],
+             "tier": "every_change", "fixtures": [], "doubles": []}],
+  "icaa_outcome": "VERIFIED_LOCAL", "icaa_open": [], "icaa_audits": 1, "evaluation_defects": [],
+  "responses": [{"finding": "F2", "action": "fixed", "note": "..."}]}
+ ```
+ 
+ - Required per row: `id`, `rules`, `kind` (`property`, `table`, `example`), `seam`, `given`, `when`,
+   `then`, `anti_gaming` (non-empty on a high-tier rule's row), `boundaries`, `test_file`,
+   `test_name`, `stubs`, `in_process`. Optional: `title`, `resources`, `isolation` (`none`,
+-  `tmp_dir`, `own_process`), `serial_with`, `tier` (`every_change`, `checkpoint`), `fixtures`,
+-  `doubles`.
++  `tmp_dir`, `own_process`), `serial_with`, `cross_process` (which of the resources it reaches another
++  pytest process of the project can reach too: testing-forces' schema, `PARALLEL`), `tier`
++  (`every_change`, `checkpoint`), `fixtures`, `doubles`.
+ - Required at the top: `round`, `tests`, `icaa_outcome`, `icaa_open` (every critical and major
+   finding of ICAA's last audit, unfixed or fixed after it, a fix marked
+   `fixed after audit <n>, unaudited`), `icaa_audits` (how many `icaa-auditor` calls the author
+   made), `evaluation_defects`. `responses` is required from round 2.
+ 
+ ### Format and coverage (`lt_formats.py`)
+ 
+ - Every rule appears in some row's `rules`; no rule has more rows than its `budget` (a row counts
+   toward every rule it lists).
+ - `T<k>` ids are unique and never reuse an id cut in an earlier round; `test_file::test_name` is
+@@ -310,21 +311,23 @@ test and `joint` or `presence`) and `errors`.
+   what the spec contradicts. A **lost clause** is a clause of a rule's statement, its output type or
+   shape included, that none of the rule's own tests asserts, or that the evaluation parks as an open
+   question although the spec's text, signature or annotations answer it.
+ - **major:** an invented rule; a vacuous or too-narrow property; properties leaving the output
+   undetermined with no example pin; a lost clause of a medium or low rule; nondeterminism; a stub
+   signature not fitting the spec; coupling to the implementation; a passing cheat on a medium or low
+   rule (kills counted as below); a `presence` boundary binding that does not run the boundary; in
+   `audit-evaluation`, a wrong tier, a missing seam or boundary (a meeting of rules the spec decides
+   included), a split or merged rule, a wrong boundary literal, a seam `resources` that misses a
+   shared state the spec or signature names or names one they do not; in `audit-tests`, a test or
+-  fixture touching shared state its row's projected `resources` lack; in `audit-resources`, a seam
++  fixture touching shared state its row's projected `resources` lack, or a row that reaches a
++  resource and has no `cross_process`, or whose `cross_process` leaves out one that another pytest
++  process can reach; in `audit-resources`, the same two faults of a test's `cross_process`, a seam
+   or test whose `resources` misses a shared state its evidence sources show (a fixed path outside
+   `tmp_path`, `os.environ` written without `monkeypatch`, a module global or cache, a database,
+   network or port), a resource no source shows, or `evidence` that does not support its claim.
+ - **redundant:** a test, row or property proving nothing beyond the tests in `covered_by`, or
+   assertions or anti-gaming beyond its rule, shown by the plausible wrong implementations the
+   auditor tried, each failing a `covered_by` row (a kill counted as "How a cheat's kills count"
+   says); a row that alone fails one of them is not redundant. Holds the loop like major (Q3); the
+   author cuts, merges or disputes it, and coverage never lets a cut drop a rule's last test or a
+   boundary.
+ - **minor:** never holds the loop.
+@@ -352,81 +355,90 @@ wrong implementation is judged as that other implementation alone, as if the loo
+ {"schema": "lean-tests/1", "run_id": "...",
+  "component": {"name": "billing.split", "spec": "spec.md", "spec_sha256": "..."},
+  "rules": ["<accepted rules>"], "seams": ["..."], "boundaries": ["..."], "open_questions": ["..."],
+  "test_deps": {"hypothesis": "6.148.7"}, "mutation_tool": {"name": "pytest-gremlins", "min_version": "1.15.1"},
+  "tests": [{"<every required row field>": "...", "risk": "high", "behaviour": "R1",
+             "forces": {"incremental": {"tier": "every_change", "impact_note": ""},
+                        "parallel": {"resources": [], "isolation": "none", "serial_with": [], "determined_by": "lean evaluation"}}}]}
+ ```
+ 
+ A row is projected by `lt_contract.project_row`: `risk` is the highest tier of its rules,
+-`behaviour` its first rule, `forces` built from its optional `tier`, `resources`, `isolation` and
+-`serial_with`, which leave the row. `tier`, `isolation` and `serial_with` default to `every_change`,
+-`none` and `[]`. `forces.parallel.resources` has no default: it is the sorted, de-duplicated union
++`behaviour` its first rule, `forces` built from its optional `tier`, `resources`, `isolation`,
++`serial_with` and `cross_process`, which leave the row. `tier`, `isolation` and `serial_with` default to `every_change`,
++`none` and `[]`. `cross_process` has no default: absent from the row, it is absent from the entry, and
++pass 2 names the test; naming a resource the row does not reach, it is refused. `forces.parallel.resources` has no default: it is the sorted, de-duplicated union
+ of the row's own `resources` (shared state the test itself introduces) and the `resources` of its
+ `seam` and of every evaluation seam one of its stubs sits at (same `path` and `symbol`). Every
+ `forces.parallel` carries `"determined_by": "lean evaluation"`, so pass 2 tells this audited
+ determination from a contract made before seams carried `resources`. An accepted evaluation with a
+ seam lacking `resources` never projects: `project_row` raises `UndeterminedSeamResources` and the
+ gate reports it as an error naming the seam (in WRITE, re-run EVALUATE; a DONE run made before seams
+ carried `resources` is upgraded by `amend-parallel`, "Parallel amendment" below). A row whose
+ resources are empty with isolation `none` may run beside other tests; one with a resource and
+-isolation `none` runs alone. No `expected_kills` or `no_kill_reason` (ruling 1); no
++isolation `none` runs alone, unless its `cross_process` is `[]` (the owner, 2026-12-26). No `expected_kills` or `no_kill_reason` (ruling 1); no
+ `forces.mutation` or `forces.improvement`. The gate keys red records on the same projection, so DONE
+ reuses them. `component.name` is the first seam's module (its name without the last part).
+ 
+ ### The Hypothesis pin (Q4)
+ 
+ `init` refuses, and DONE re-checks, unless the target pins `hypothesis==<the interpreter's
+ version>`, exactly `hypothesis==<version>` (spaces allowed around `==`; no extras, markers or other
+ operators), in `pyproject.toml` `[dependency-groups].<any group>` (no `[project]` table needed) or
+ `[project.optional-dependencies].<any extra>`, or as one line of a `requirements*dev*.txt` file in
+ the project root. The human adds it before `init`, for example `[dependency-groups]`
+ `dev = ["hypothesis==6.148.7"]`.
+ 
+ ## Parallel amendment: `amend/r<n>.json`
+ 
+ A DONE run whose contract has a test without `forces.parallel.determined_by` (made before seams
+-carried `resources`) makes pass 2 run every test serially. `amend-parallel` upgrades it without
++carried `resources`) makes pass 2 run every test serially, and a test with resources and no
++`cross_process` keeps its own mutants to one worker. `amend-parallel` upgrades both without
+ touching a test or a red check:
+ 
+ ```json
+ {"round": 1,
+  "seams": [{"name": "billing.split.split_bill", "resources": [], "evidence": "spec ...; code src/billing/split.py:3-20"}],
+- "tests": [{"id": "T1", "resources": [], "evidence": "tests/test_split_properties.py; tests/conftest.py"}]}
++ "tests": [{"id": "T1", "resources": ["env SPLIT_MODE"], "cross_process": [], "evidence": "tests/test_split_properties.py; tests/conftest.py"}]}
+ ```
+ 
+ - `seams` lists every seam of the accepted evaluation once; `tests` lists every row of the last
+   write round once. A missing, unknown or repeated name or id, a `resources` that is not a list of
+   non-empty strings, an empty `evidence` and an unknown field are errors (`check amendment`, which
+   refuses a run with no accepted evaluation).
+ - A seam's `resources` has the "Evaluation" meaning. Its sources are the spec, the signature and,
+   where the code at `path` is no longer a stub, that code and what it calls, including every module
+   the disk contract's stubs name.
+ - A test's `resources` holds the shared state the test itself introduces: its test file, fixtures,
+   conftests and support modules. Why tests are included: `determined_by` vouches for the union of
+   seam and row resources, and a pre-R4 tests audit never looked for row state.
++- A test's `cross_process` (testing-forces' schema, `PARALLEL`) is about every resource it reaches: its
++  own and those of its seam and of the seams its contract entry's stubs sit at. It is optional in the
++  file, but a test that reaches a resource and has none is a major finding. One that names a
++  resource the test does not reach is refused. It replaces an earlier answer.
+ - `[]` is a claim the audit checks, never a default.
+ - The audit `amend/r<n>.audit.json` (`audit-resources`) has the "Audit" format, as an evaluation
+   audit: no test ids, no redundant findings; `target_sha256` is `digest` in AMEND, the amendment
+   file's hash. Its major findings are under "Severities".
+ - On a CLEAN audit, `lt_contract.amend_contract` merges the amendment into copies of the accepted
+-  evaluation and rows (never written back) and projects them with `build_contract`. **Drift check:**
+-  without seam `resources`, `forces.parallel.resources` and `determined_by`, and ignoring each
++  evaluation and of the kept rows, which hold accepted repairs and merged scoped rows (the last write
++  round's in a run without kept files), never written back, and projects them with `build_contract`. **Drift check:**
++  without seam `resources`, `forces.parallel.resources`, `cross_process` and `determined_by`, and ignoring each
+   entry's `stubs`, the projection must equal the disk contract, test order included, and each disk
+   entry's `stubs` must hold every stub of its projected entry. A human may widen the stubs pass 2
+   mutates, never drop one the red check ran against; any other difference blocks. **Rebuild:** the
+   disk contract with the projection's seams and each entry's `forces.parallel` recomputed by
+   `lt_contract.parallel_determination` over the entry's disk stubs, the function `project_row` uses.
+-  The old bytes go to `amend/test_contract.before.json`, written once and atomically and never
++  After a merged scoped run, `component` and `test_deps` are the disk contract's.
++  The old bytes go to `amend/test_contract.before.json`, those of a later amendment accepted in round
++  `<n>` to `amend/test_contract.before-<n>.json`, each written once and atomically and never
+   overwritten (a second `advance` after a crash keeps the first copy); red records' `contract_entry`
+-  match that copy, never the new contract.
++  match the first copy, never a new contract.
+ - An amendment never writes `evaluation/`, `write/`, `audit/` or `evidence/red`, the gate files, or
+   a project file, and never moves `state.round`, `attempt`, `evaluation`, `ended` or `cut`; at DONE
+   `digest` prints the tests digest as before.
+ 
+ ## Repair one test: `repair/r<n>.json`
+ 
+ The repair-one-test step of Code Commander contract v3.2 §3.6.1 and §3.6.3 item 5: on a DONE run
+ whose stubs the code replaced, one designed test fix, or one designed suite-improvement test with
+ its new contract entry, designed by execute-testing-forces' audited `FIX-` or `IMPROVE-` phase, a
+ Code Commander pair's accepted fix, the Architect's round-8 reply or the fallback proof author's
+@@ -574,24 +586,27 @@ than that replacement blocks, writing nothing (`SPLIT_CONTRACT`, `SPLIT_OTHER_EN
+ INIT(health, pin, base) -> EVALUATE(r1..10) -> WRITE(r1) -> AUDIT(r1) -CLEAN-> final gate + pin -> DONE
+                                                 ^  | refusal: attempt+1    | ISSUES
+                                                 +--+                       v
+                                             WRITE(r2..10, fix-tests) -> AUDIT -CLEAN-> ... -> DONE
+ round cap, refusal cap, evaluation_defects, WRITER_COLLISION, failed final gate or pin -> BLOCKED
+ DONE -amend-parallel-> AMEND(r1..10) -CLEAN+drift ok-> DONE (contract rebuilt)
+ DONE -repair-test-> REPAIR(one round) -accepted or refused-> DONE
+ INIT --scope DONE run --entries ids -> EVALUATE ... -> DONE (merged into the DONE run) or BLOCKED
+ ```
+ 
+-- `amend-parallel` is accepted on a DONE run whose contract has a test without `determined_by`, unless
+-  an earlier amendment ended blocked; else it exits 1 and changes nothing. In AMEND, `status` hands out
++- `amend-parallel` is accepted on a DONE run whose contract has a test without `determined_by`, or one
++  with resources and no `cross_process`, unless an earlier amendment ended blocked or an unfinished
++  scoped run would merge into this run; else it exits 1 and changes nothing. In AMEND, `status` hands out
+   `lt-evaluator` (`determine-resources`, `LT_ITEM: parallel`), then `lt-auditor` (`audit-resources`).
+   `state.amendment` keeps its own round and attempt: `AMEND_ROUNDS = 10`, `REFUSALS = 10` per round.
++  A later amendment starts at the first unused round number and has ten rounds of its own; the records
++  of the earlier ones move to `state.amendments`.
+ - **Blocked amendment:** a round or refusal cap, a failed drift check, a contract on disk that is not a
+   JSON object, or `block` in AMEND return the run to DONE with the reason in `state.amendment`, exit 1,
+   and leave `test_contract.json` byte-identical with no before-copy. `status` prints it, and
+   `amend-parallel` refuses from then on. The DONE contract stays valid; pass 2 runs its tests serially.
+ - **Continued cap:** a cap also writes `capped` (`cap`: `rounds` or `refusals`, `phase`, `item`,
+   `round`, `reason`) beside its `blocked`. `standing-rule` lifts only such a block, never in a Code
+   Commander run (contract §3.6.1): same phase, numbers going on, for one cap more (refusals: that round
+   only). Nothing is accepted; `standing_rules` keeps `capped` with the `rule`, `why` and `applied_at`;
+   `paused` keeps the seconds stopped, which the run's minutes leave out.
+ - `EVAL_ROUNDS = 10` (ten rounds before the spec is suspected), `AUTHOR_ROUNDS = 10` (one write, nine
+diff --git a/.claude/skills/deploy-testing-forces/scripts/lt_amend.py b/.claude/skills/deploy-testing-forces/scripts/lt_amend.py
+index 76916a4f..c9791e1e 100644
+--- a/.claude/skills/deploy-testing-forces/scripts/lt_amend.py
++++ b/.claude/skills/deploy-testing-forces/scripts/lt_amend.py
+@@ -1,215 +1,273 @@
+ """The AMEND phase of a deploy-testing-forces run: upgrade a DONE contract made before seams carried
+-`resources` so pass 2 can run its tests in parallel.
++`resources`, or before its tests said what another process can reach (`cross_process`), so pass 2 can
++run its tests in parallel.
+ 
+ INTENT: Let a DONE run's PARALLEL determination be recorded, audited and re-projected onto the
+     contract on disk without reopening the test loop, so the run's tests, red checks and digests
+     stay exactly as they were, and every failure leaves the contract's bytes alone.
+ OWNS: The `amend-parallel` command and its entry refusals; `check amendment`
+     (`amendment_errors`); AMEND's transitions (the next round, the accepted and the blocked
+     ending) and its cap AMEND_ROUNDS; the rewrite of `test_contract.json` at an accepted
+-    amendment; `amend/test_contract.before.json` (BEFORE); the record `state.amendment` (round,
++    amendment; `amend/test_contract.before.json` (BEFORE) and each later amendment's
++    `amend/test_contract.before-<round>.json`; the record `state.amendment` (round,
+     attempt, last refusal; then the accepted and audit files, the contract sha256 before and
+-    after and the widened ids, or the block reason); the DONE status notes naming the
++    after, the copy's name and the widened ids, or the block reason), and `state.amendments`, the
++    records of the earlier ones; the DONE status notes naming the
+     amendment and the caps a standing rule continued.
+ INPUTS: An lt_run `Run`; the amendment file and its audit in `amend/`; `test_contract.json`.
+ OUTPUTS: CLI text; GateError on a refusal or a block (exit 1 through lt_run).
+ INVARIANTS: `test_contract.json` changes only after a CLEAN audit and a passed drift check
+     (lt_contract.amend_contract), and only through `_commit_amendment`; a contract that is gone,
+-    not UTF-8 JSON, not contract-shaped or drifted blocks the amendment; BEFORE is written once,
+-    atomically, with the bytes the drift check read, and never overwritten; every ending,
++    not UTF-8 JSON, not contract-shaped or drifted blocks the amendment; BEFORE and each later copy
++    are written once, atomically, with the bytes the drift check read, and never overwritten; a later
++    amendment starts at the first round no file of an earlier one uses and counts its cap from there;
++    none opens while an unfinished scoped run would merge into this run; every ending,
+     accepted or blocked, returns the run to DONE; a blocked amendment is never opened again,
+     and only one blocked by a cap may be continued (lt_continue).
+ ASSUMES: One writer per run folder (lt_run's rule); the run reached DONE through lt_run.
+ PRESERVES: The test loop's `state.round`, `attempt`, `evaluation`, `ended` and `cut` (AMEND counts
+     in `state.amendment`, through `Run.counter`); the evaluation, write, audit, red and gate
+     files; the DONE tests digest.
+ EXCLUDES: The amendment file's format (lt_formats.check_amendment); the merge, drift check and
+     PARALLEL re-projection (lt_contract); the paths, hand-out order (AUDITED_WORK), refusals,
+     the ledger and the other phases (lt_run); judging resources (lt-evaluator, lt-auditor).
+ DEPENDS_ON: lt_run's `Run`, duck-typed (`state`, `folder`, `file`, `evaluation`, `audited`,
+     `block`, `save`; its `block` hands an AMEND block back to `block_amendment`, so the two
+     modules know each other); lt_continue (`limit`, `note_cap`), lt_contract, lt_formats, lt_gate
+-    (`text_sha256`); testing-forces tf_evidence (`write_json_atomic`) and tf_loop (`GateError`,
+-    `blocked_text`, `read_json`, `rules_note`).
++    (`text_sha256`), lt_kept (`is_kept`, `kept_rows`); testing-forces tf_evidence
++    (`write_json_atomic`) and tf_loop (`GateError`, `blocked_text`, `read_json`, `rules_note`).
+ SOURCE_OF_TRUTH: references/schema.md "Parallel amendment" and "States, caps and ledger" (its
+-    "Blocked amendment" rule); WP-amend spec_1 §3.1-§3.6 (decisions D1-D4).
++    "Blocked amendment" rule); WP-amend spec_1 §3.1-§3.6 (decisions D1-D4); the owner, 2026-12-26
++    (a finished contract is opened again for the answer).
+ """
+ 
+ from __future__ import annotations
+ 
+ import json
+ import os
++import re
+ from functools import partial
+ from pathlib import Path
+ from typing import TYPE_CHECKING, NoReturn
+ 
+ from lt_continue import limit, note_cap
+-from lt_contract import CONTRACT_FILE, ContractDrift, amend_contract
++from lt_contract import CONTRACT_FILE, ContractDrift, ForeignAnswer, amend_contract
+ from lt_formats import check_amendment, holding
+ from lt_gate import text_sha256
++from lt_kept import is_kept, kept_rows
+ from tf_evidence import write_json_atomic
+ from tf_loop import GateError, blocked_text, read_json, rules_note
+ 
+ if TYPE_CHECKING:
+     from lt_run import Run
+ 
+ AMEND_ROUNDS = 10  # the amendment's own round cap; it blocks the amendment, never the run
+-BEFORE = "amend/test_contract.before.json"  # the contract's bytes before an accepted amendment
++BEFORE = "amend/test_contract.before.json"  # the contract's bytes before the first amendment
++LATER_BEFORE = "amend/test_contract.before-{n}.json"  # and before a later one, by its round
++# What makes the contract on disk not this run's DONE contract.
++UNREADABLE = (OSError, UnicodeDecodeError, json.JSONDecodeError, ContractDrift)
+ 
+ 
+ def accepted_rows(run: Run) -> list[dict]:
+-    """The rows of the test loop's last write round, the ones the DONE contract projects."""
++    """The rows the DONE contract projects: the kept ones, which repairs and merged scoped runs keep
++    up to date, or the last write round's in a run made before rows were kept."""
++    if is_kept(run.folder):
++        return kept_rows(run.folder)
+     return read_json(run.file("write", run.state["round"]))["tests"]
+ 
+ 
+ def undetermined(run: Run) -> bool:
+     """Whether the DONE contract has a test pass 2 must run serially for want of `determined_by`."""
+     tests = read_json(run.folder / CONTRACT_FILE)["tests"]
+     return any(not t.get("forces", {}).get("parallel", {}).get("determined_by") for t in tests)
+ 
+ 
++def unanswered(run: Run) -> list[str]:
++    """The tests with shared resources that nobody asked whether another process can reach them."""
++    tests = read_json(run.folder / CONTRACT_FILE)["tests"]
++    return [t["id"] for t in tests if t.get("forces", {}).get("parallel", {}).get("resources")
++            and "cross_process" not in t["forces"]["parallel"]]
++
++
+ # ---------------------------------------------------------------- status and check
+ 
+ 
+ def done_note(run: Run) -> str:
+     """What DONE's status adds: the amendment's state and the caps a standing rule continued;
+     empty when there is nothing to say."""
+     return (_blocked_note(run) or _undetermined_note(run)) + rules_note(run.state)
+ 
+ 
+ def _blocked_note(run: Run) -> str:
+     amendment = run.state.get("amendment", {})
+     if "blocked" not in amendment:
+         return ""
+     return f"\nThe parallel amendment is {blocked_text(amendment)}"
+ 
+ 
+ def _undetermined_note(run: Run) -> str:
+     if not undetermined(run):
+-        return ""
++        ids = unanswered(run)
++        return (f"\nNobody answered `cross_process` for {', '.join(ids)}, so pass 2 runs the mutants of "
++                "each one at a time; `amend-parallel` lets the answer be recorded.") if ids else ""
+     return ("\nIts tests carry no parallel determination, so pass 2 runs them serially; "
+             "`amend-parallel` lets it run them in parallel.")
+ 
+ 
+ def amendment_errors(run: Run, doc: dict) -> list[str]:
+     """`check amendment`: the file against the accepted evaluation and rows; a refusal, never a
+     KeyError, before an evaluation is accepted."""
+     if "evaluation" not in run.state:
+         raise GateError("check amendment needs the run's accepted evaluation; it has none")
+-    return check_amendment(doc, run.evaluation(), accepted_rows(run))
++    evaluation, rows = run.evaluation(), accepted_rows(run)
++    return check_amendment(doc, evaluation, rows) or _foreign_answers(run, evaluation, rows, doc)
++
++
++def _foreign_answers(run: Run, evaluation: dict, rows: list[dict], doc: dict) -> list[str]:
++    """An answer outside the resources its test reaches in the contract on disk, whose stubs a human
++    may have widened. A contract that cannot be read or has drifted is `_rebuilt_contract`'s to block."""
++    try:
++        amend_contract(run.state, evaluation, rows, _on_disk(run)[1], doc)
++    except ForeignAnswer as exc:
++        return [str(exc)]
++    except UNREADABLE:
++        pass
++    return []
+ 
+ 
+ # ---------------------------------------------------------------- entry
+ 
+ 
+ def cmd_amend_parallel(run: Run) -> str:
+     """Open AMEND at round 1, attempt 1, unless one of the entry refusals applies."""
+-    for refusal in (_not_done, _no_contract, _blocked_before, _already_determined):
++    for refusal in (_not_done, _no_contract, _blocked_before, _already_determined, _scope_open):
+         if reason := refusal(run):
+             raise GateError(reason)
+-    run.state.update(phase="AMEND", amendment={"round": 1, "attempt": 1})
++    if "amendment" in run.state:
++        run.state.setdefault("amendments", []).append(run.state["amendment"])
++    run.state.update(phase="AMEND", amendment={"round": _first_unused_round(run), "attempt": 1})
+     run.save()
+     return "The parallel amendment is open. Next: run status."
+ 
+ 
++def _first_unused_round(run: Run) -> int:
++    return 1 + max((int(m[1]) for path in (run.folder / "amend").glob("r*.json")
++                    if (m := re.match(r"r(\d+)\.", path.name))), default=0)
++
++
+ def _not_done(run: Run) -> str:
+     phase = run.state["phase"]
+     return "" if phase == "DONE" else f"amend-parallel runs on a DONE run; the run is in {phase}"
+ 
+ 
+ def _no_contract(run: Run) -> str:
+     present = (run.folder / CONTRACT_FILE).is_file()
+     return "" if present else f"the DONE run has no {CONTRACT_FILE}"
+ 
+ 
+ def _blocked_before(run: Run) -> str:
+     """A blocked amendment is never opened again; one at a cap may be continued (lt_continue)."""
+     blocked = run.state.get("amendment", {}).get("blocked")
+     return f"an earlier amendment ended blocked: {blocked}" if blocked else ""
+ 
+ 
+ def _already_determined(run: Run) -> str:
+-    determined = not undetermined(run)
++    determined = not undetermined(run) and not unanswered(run)
+     return "every contract test already carries a parallel determination" if determined else ""
+ 
+ 
++def _scope_open(run: Run) -> str:
++    """Its merge would find another contract than the one it started from, and be lost."""
++    for path in sorted(run.folder.parent.glob("*/state.json")):
++        state = read_json(path)
++        if (state.get("phase") not in ("DONE", "BLOCKED") and "scope" in state
++                and Path(state["scope"]["parent"]).resolve() == run.folder.resolve()):
++            return f"the scoped run {path.parent.name} is unfinished; finish it first"
++    return ""
++
++
+ # ---------------------------------------------------------------- transitions
+ 
+ 
+ def block_amendment(run: Run, reason: str, cap: str | None = None) -> NoReturn:
+     """End the amendment blocked, by `cap` if one did it: the run back to DONE, the contract
+     untouched (D2)."""
+     note_cap(run, run.state["amendment"], cap, reason)
+     run.state["amendment"]["blocked"] = reason
+     run.state["phase"] = "DONE"
+     run.save()
+     raise GateError(f"BLOCKED (the amendment; the contract is unchanged): {reason}")
+ 
+ 
+ def advance_amendment(run: Run) -> str:
+     """Accept, refuse or route one amendment round."""
+     work, audit = run.file("amendment"), run.file("amendment-audit")
+     if not work.exists() or not audit.exists():
+         return "Nothing to accept yet. Next: run status."
+     evaluation, rows = run.evaluation(), accepted_rows(run)
+-    doc, audit_doc = run.audited(work, audit, partial(check_amendment, evaluation=evaluation,
+-                                                      rows=rows))
++    doc, audit_doc = run.audited(work, audit, partial(amendment_errors, run))
+     if holding(audit_doc):
+         return _next_amendment_round(run)
+     old, new, widened = _rebuilt_contract(run, evaluation, rows, doc)
+     _commit_amendment(run, old, new, work, audit, widened)
+     free = sum(1 for t in new["tests"] if not t["forces"]["parallel"]["resources"])
+     return (f"Amended: {(run.folder / CONTRACT_FILE).as_posix()}; {free} of {len(new['tests'])} "
+             "tests name no shared resource.")
+ 
+ 
+ def _next_amendment_round(run: Run) -> str:
+     """A holding audit: the next amendment round, or the amendment blocked at AMEND_ROUNDS."""
+     amendment = run.state["amendment"]
+-    if amendment["round"] >= limit(run, "rounds", AMEND_ROUNDS):
++    earlier = max((a["round"] for a in run.state.get("amendments", [])), default=0)
++    if amendment["round"] - earlier >= limit(run, "rounds", AMEND_ROUNDS):
+         block_amendment(run, "the amendment still has holding findings after "
+-                        f"{amendment['round']} rounds", "rounds")
++                        f"{amendment['round'] - earlier} rounds", "rounds")
+     amendment.update(round=amendment["round"] + 1, attempt=1)
+     amendment.pop("last_refusal", None)
+     run.save()
+     return "The amendment audit holds findings; a new amendment round. Next: run status."
+ 
+ 
+ def _rebuilt_contract(run: Run, evaluation: dict, rows: list[dict],
+                       doc: dict) -> tuple[bytes, dict, list[str]]:
+     """The disk contract's bytes, read once, and their re-projection with the widened ids; the
+     amendment blocks when the file is unreadable or gone, or its bytes are not UTF-8 JSON or not
+     this run's DONE contract."""
+     try:
+-        old = (run.folder / CONTRACT_FILE).read_bytes()
+-        disk = json.loads(old.decode("utf-8"))
++        old, disk = _on_disk(run)
+         new, widened = amend_contract(run.state, evaluation, rows, disk, doc)
+-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ContractDrift) as exc:
++    except UNREADABLE as exc:
+         block_amendment(run, f"the contract on disk is not this run's DONE contract: {exc}")
+     return old, new, widened
+ 
+ 
++def _on_disk(run: Run) -> tuple[bytes, object]:
++    old = (run.folder / CONTRACT_FILE).read_bytes()
++    return old, json.loads(old.decode("utf-8"))
++
++
+ def _commit_amendment(run: Run, old: bytes, new: dict, accepted: Path, audit: Path,
+                       widened: list[str]) -> None:
+-    """The replaced bytes to BEFORE (D3), the rebuilt contract, the record, back to DONE."""
+-    _keep_before(run.folder / BEFORE, old)
+-    write_json_atomic(run.folder / CONTRACT_FILE, new)
++    """The replaced bytes to their copy (D3), the rebuilt contract, the record, back to DONE."""
+     amendment = run.state["amendment"]
++    before = LATER_BEFORE.format(n=amendment["round"]) if "amendments" in run.state else BEFORE
++    _keep_before(run.folder / before, old)
++    write_json_atomic(run.folder / CONTRACT_FILE, new)
+     amendment.pop("last_refusal", None)
+     amendment.update(accepted=accepted.relative_to(run.folder).as_posix(),
+                      audit=audit.relative_to(run.folder).as_posix(), widened=widened,
+-                     contract_before_sha256=text_sha256(run.folder / BEFORE),
++                     before=before, contract_before_sha256=text_sha256(run.folder / before),
+                      contract_sha256=text_sha256(run.folder / CONTRACT_FILE))
+     run.state["phase"] = "DONE"
+     run.save()
+ 
+ 
+ def _keep_before(path: Path, old: bytes) -> None:
+-    """Write BEFORE atomically, once. Why: a crash after the contract rewrite leaves AMEND open,
++    """Write the copy atomically, once. Why: a crash after the contract rewrite leaves AMEND open,
+     and a second `advance` then reads the already-amended contract; the first copy is the one
+     the red records match."""
+     if path.exists():
+         return
+     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+     temporary.write_bytes(old)
+     os.replace(temporary, path)
+diff --git a/.claude/skills/deploy-testing-forces/scripts/lt_contract.py b/.claude/skills/deploy-testing-forces/scripts/lt_contract.py
+index 7c428397..f94f6c33 100644
+--- a/.claude/skills/deploy-testing-forces/scripts/lt_contract.py
++++ b/.claude/skills/deploy-testing-forces/scripts/lt_contract.py
+@@ -39,32 +39,42 @@ import tomllib
+ from pathlib import Path
+ 
+ from lt_formats import TIER_ORDER
+ 
+ SCHEMA = "lean-tests/1"
+ CONTRACT_FILE = "test_contract.json"  # the contract's name in the run folder
+ MUTATION_TOOL = {"name": "pytest-gremlins", "min_version": "1.15.1"}  # as testing-forces names it
+ # The row fields that schedule a test; they leave the row and become its FORCES determinations.
+ # `resources` has no default: the projection joins the row's own with its seams' (R4).
+ SCHEDULING_DEFAULTS = {"tier": "every_change", "isolation": "none", "serial_with": []}
+-SCHEDULING_FIELDS = (*SCHEDULING_DEFAULTS, "resources")
++# `cross_process` has none either: a row without it is projected without it, so that pass 2 names
++# the test as unanswered instead of taking a default for an audited claim.
++SCHEDULING_FIELDS = (*SCHEDULING_DEFAULTS, "resources", "cross_process")
+ # Names who made a projected PARALLEL determination, so pass 2 tells it from a pre-R4 default.
+ PARALLEL_DETERMINED_BY = "lean evaluation"
++# A merged scoped run leaves its evaluation under this name, and its own `component` and `test_deps`
++# in the DONE contract (lt_scope): the DONE run's state still holds the older ones.
++MERGED_EVALUATION = "evaluation/scoped-"
+ PIN = re.compile(r"^\s*hypothesis\s*==\s*(?P<version>[^\s;#\[]+)\s*(#.*)?$", re.IGNORECASE)
+ REQUIREMENTS_GLOB = "requirements*dev*.txt"
+ 
+ 
+ class UndeterminedSeamResources(ValueError):
+     """An accepted evaluation's seam has no `resources` (evaluated before seams carried them):
+     nobody determined whether its tests may run in parallel, so nothing is projected."""
+ 
+ 
++class ForeignAnswer(UndeterminedSeamResources):
++    """A row's `cross_process` names what is not among the resources it reaches: the claim is about
++    another set of resources than the audited one, so nothing is projected from it."""
++
++
+ class ContractDrift(ValueError):
+     """The contract on disk is not this run's DONE contract: it differs from the projection of the
+     accepted rows beyond `forces.parallel` and a widened stub list."""
+ 
+ 
+ def project_row(row: dict, rules_by_id: dict[str, dict], seams: list[dict]) -> dict:
+     """The contract entry of one accepted row: the same row and seams always give the same entry,
+     so the red records the gate keys on it stay valid at DONE."""
+     parallel = parallel_determination(row, seams, row["stubs"])
+     projected = {k: v for k, v in row.items() if k not in SCHEDULING_FIELDS}
+@@ -73,25 +83,32 @@ def project_row(row: dict, rules_by_id: dict[str, dict], seams: list[dict]) -> d
+     projected["behaviour"] = row["rules"][0]  # pass-2 code and agents that name one behaviour
+     projected["forces"] = {
+         "incremental": {"tier": row.get("tier", SCHEDULING_DEFAULTS["tier"]), "impact_note": ""},
+         "parallel": parallel,
+     }
+     return projected
+ 
+ 
+ def parallel_determination(row: dict, seams: list[dict], stubs: list[dict]) -> dict:
+     """The audited PARALLEL setting of one entry: `resources` reached through the row and the seams
+-    `stubs` sit at, `isolation` and `serial_with` from the row, and who determined it. The one
+-    owner of the setting, for the projection and for an amendment of a contract on disk."""
++    `stubs` sit at, `isolation`, `serial_with` and, where given, `cross_process` from the row, and
++    who determined it. The one owner of the setting, for the projection and for an amendment of a
++    contract on disk; raises ForeignAnswer when `cross_process` is no subset of `resources`."""
+     chosen = {k: row.get(k, default) for k, default in SCHEDULING_DEFAULTS.items()}
+-    return {"resources": shared_resources(row, seams, stubs), "isolation": chosen["isolation"],
+-            "serial_with": list(chosen["serial_with"]), "determined_by": PARALLEL_DETERMINED_BY}
++    parallel = {"resources": shared_resources(row, seams, stubs), "isolation": chosen["isolation"],
++                "serial_with": list(chosen["serial_with"]), "determined_by": PARALLEL_DETERMINED_BY}
++    if "cross_process" not in row:
++        return parallel
++    if foreign := sorted(set(row["cross_process"]) - set(parallel["resources"])):
++        raise ForeignAnswer(f"{row['id']}.cross_process names {', '.join(foreign)}, not among the "
++                            f"resources it reaches: {', '.join(parallel['resources']) or 'none'}")
++    return dict(parallel, cross_process=sorted(set(row["cross_process"])))
+ 
+ 
+ def shared_resources(row: dict, seams: list[dict], stubs: list[dict]) -> list[str]:
+     """The sorted union of the row's own `resources` and those of its `seam` and of every seam one
+     of `stubs` sits at; raises UndeterminedSeamResources if any seam lacks `resources`."""
+     undetermined = sorted(s["name"] for s in seams if "resources" not in s)
+     if undetermined:
+         raise UndeterminedSeamResources(
+             f"seams {', '.join(undetermined)} have no resources (evaluated before seams carried "
+             "them); no parallel determination can be projected: re-run EVALUATE, or for a DONE "
+@@ -124,22 +141,24 @@ def build_contract(state: dict, evaluation: dict, rows: list[dict]) -> dict:
+ # ---------------------------------------------------------------- the parallel amendment
+ 
+ 
+ def amend_contract(state: dict, evaluation: dict, rows: list[dict], disk: dict,
+                    amendment: dict) -> tuple[dict, list[str]]:
+     """The disk contract with each seam's amended `resources` and each entry's `forces.parallel`
+     re-projected (over the entry's own, possibly human-widened, stubs), and the ids whose stubs
+     widen the projection. Raises ContractDrift when `disk` is not the projection of the accepted
+     rows up to those parts. Reads its inputs, never changes them."""
+     evaluation, rows = merge_amendment(evaluation, rows, amendment)
+-    projected = build_contract(state, evaluation, rows)
+     _require_contract_shape(disk)
++    projected = build_contract(state, evaluation, rows)
++    if state["evaluation"].startswith(MERGED_EVALUATION):
++        projected.update({key: disk.get(key) for key in ("component", "test_deps")})
+     _require_no_drift(disk, projected)
+     widened = _widened_ids(disk, projected)
+     rows_by_id = {row["id"]: row for row in rows}
+     new = copy.deepcopy(disk)
+     new["seams"] = projected["seams"]
+     for entry in new["tests"]:
+         entry["forces"]["parallel"] = parallel_determination(
+             rows_by_id[entry["id"]], evaluation["seams"], entry["stubs"])
+     return new, widened
+ 
+@@ -150,28 +169,33 @@ def _widened_ids(disk: dict, projected: dict) -> list[str]:
+     pairs = list(zip(disk["tests"], projected["tests"], strict=True))
+     dropped = [entry["id"] for entry, own in pairs
+                if any(stub not in entry["stubs"] for stub in own["stubs"])]
+     if dropped:
+         raise ContractDrift(f"{', '.join(dropped)} dropped a stub its red check ran against")
+     return [entry["id"] for entry, own in pairs if entry["stubs"] != own["stubs"]]
+ 
+ 
+ def merge_amendment(evaluation: dict, rows: list[dict], amendment: dict) -> tuple[dict, list[dict]]:
+     """Copies of the accepted evaluation and rows, each seam given its amended `resources` and each
+-    row the sorted union of its own and its amended ones."""
++    row the sorted union of its own and its amended ones and the amendment's `cross_process`, if it
++    gives one: an older answer was about the older resources."""
+     seams = {s["name"]: s["resources"] for s in amendment["seams"]}
+     tests = {t["id"]: t["resources"] for t in amendment["tests"]}
++    answers = {t["id"]: {"cross_process": t["cross_process"]} for t in amendment["tests"]
++               if "cross_process" in t}
+     evaluation, rows = copy.deepcopy(evaluation), copy.deepcopy(rows)
+     for seam in evaluation["seams"]:
+         seam["resources"] = list(seams[seam["name"]])
+     for row in rows:
+         row["resources"] = sorted(set(row.get("resources", [])) | set(tests[row["id"]]))
++        row.pop("cross_process", None)
++        row.update(answers.get(row["id"], {}))
+     return evaluation, rows
+ 
+ 
+ def _require_contract_shape(contract: object) -> None:
+     """An object whose `seams` and `tests` are lists of objects, each test with a `stubs` list
+     and an object `forces.parallel`, as `build_contract` writes them; anything else is not this
+     run's contract (ContractDrift), so the comparison never crashes on it."""
+     if not (_lists_of_objects(contract) and all(map(_entry_shaped, contract["tests"]))):
+         raise ContractDrift("it is not shaped like a lean-tests contract (seams, tests, their "
+                             "stubs and forces.parallel)")
+@@ -190,27 +214,27 @@ def _entry_shaped(entry: dict) -> bool:
+ 
+ 
+ def _require_no_drift(disk: dict, projected: dict) -> None:
+     if _drift_view(disk) != _drift_view(projected):
+         raise ContractDrift("it differs from the projection of the accepted rows beyond "
+                             "forces.parallel and the stubs (or in test order)")
+ 
+ 
+ def _drift_view(contract: dict) -> dict:
+     """The contract without what an amendment re-projects (seam `resources`, `forces.parallel`
+-    `resources` and `determined_by`) or a human may widen (`stubs`)."""
++    `resources`, `cross_process` and `determined_by`) or a human may widen (`stubs`)."""
+     view = copy.deepcopy(contract)
+     for seam in view.get("seams", []):
+         seam.pop("resources", None)
+     for entry in view.get("tests", []):
+         entry.pop("stubs", None)
+-        for key in ("resources", "determined_by"):
++        for key in ("resources", "cross_process", "determined_by"):
+             entry.get("forces", {}).get("parallel", {}).pop(key, None)
+     return view
+ 
+ 
+ # ---------------------------------------------------------------- the pin (decision Q4)
+ 
+ 
+ def pin_errors(project: Path, version: str) -> list[str]:
+     """Empty when the target pins `hypothesis==<version>` in a named place; otherwise one error that
+     says where to put it. An unreadable pyproject.toml is an error, never an exception."""
+diff --git a/.claude/skills/deploy-testing-forces/scripts/lt_formats.py b/.claude/skills/deploy-testing-forces/scripts/lt_formats.py
+index 48d89af4..fb257ecc 100644
+--- a/.claude/skills/deploy-testing-forces/scripts/lt_formats.py
++++ b/.claude/skills/deploy-testing-forces/scripts/lt_formats.py
+@@ -44,24 +44,24 @@ TIER_ORDER = ("low", "medium", "high")
+ KINDS = ("property", "table", "example")
+ VERIFIED = ("VERIFIED_LOCAL", "READY_FOR_PR_REVIEW")
+ # master-coder-ICAA SKILL.md §8 outcomes
+ ICAA_OUTCOMES = VERIFIED + ("INCOMPLETE", "BLOCKED", "FAILED", "WRITER_COLLISION")
+ SEVERITIES = ("critical", "major", "redundant", "minor")
+ HOLDING = frozenset({"critical", "major", "redundant"})  # decision Q3: redundant holds like major
+ ACTIONS = ("fixed", "cut", "merged", "disputed")
+ ROW_FIELDS = {"id": str, "rules": list, "kind": str, "title?": str, "seam": str, "given": str,
+               "when": str, "then": list, "anti_gaming": list, "boundaries": list, "test_file": str,
+               "test_name": str, "stubs": list, "in_process": bool, "resources?": list,
+-              "isolation?": str, "serial_with?": list, "tier?": str, "fixtures?": list,
+-              "doubles?": list}
+-LIST_FIELDS = ("rules", "then", "anti_gaming", "boundaries", "resources", "serial_with", "fixtures",
+-               "doubles")
++              "isolation?": str, "serial_with?": list, "cross_process?": list, "tier?": str,
++              "fixtures?": list, "doubles?": list}
++LIST_FIELDS = ("rules", "then", "anti_gaming", "boundaries", "resources", "serial_with",
++               "cross_process", "fixtures", "doubles")
+ FIELDS_KEPT_EMPTY = ("anti_gaming", "boundaries")  # required, may be empty
+ ISOLATIONS = ("none", "tmp_dir", "own_process")
+ TIERS_INCREMENTAL = ("every_change", "checkpoint")
+ 
+ 
+ # ---------------------------------------------------------------- evaluation
+ 
+ 
+ def check_evaluation(doc: dict) -> list[str]:
+     errors = _require(doc, "evaluation", {"round": int, "rules": list, "seams": list,
+@@ -179,34 +179,40 @@ def _boundary_errors(b: dict, i: int, rule_ids: set, seams_by_name: dict[str, di
+         errors += [f"{where}.args: {name!r} is not a parameter of {seam['name']}"
+                    for name in b["args"] if name not in params]
+     return errors
+ 
+ 
+ # ---------------------------------------------------------------- the parallel amendment
+ 
+ 
+ def check_amendment(doc: dict, evaluation: dict, rows: list[dict]) -> list[str]:
+     """Every seam of the accepted evaluation and every row of the accepted write round exactly
+-    once, each with its `resources` (a list of non-empty strings, possibly empty) and `evidence`."""
++    once, each with its `resources` (a list of non-empty strings, possibly empty) and `evidence`; a
++    row may carry `cross_process`, the same kind of list."""
+     errors = _require(doc, "amendment", {"round": int, "seams": list, "tests": list})
+     errors += _listing_errors(_objects(doc, "seams", errors), "seams", "name",
+                               {s["name"] for s in evaluation["seams"]})
+-    return errors + _listing_errors(_objects(doc, "tests", errors), "tests", "id",
+-                                    {r["id"] for r in rows})
++    tests = _objects(doc, "tests", errors)
++    return errors + _listing_errors(tests, "tests", "id", {r["id"] for r in rows},
++                                    {"cross_process?": list}) + [
++        error for i, item in enumerate(tests) if isinstance(item.get("cross_process"), list)
++        for error in _strings(item["cross_process"], f"tests[{i}].cross_process")]
+ 
+ 
+-def _listing_errors(items: list[dict], where: str, key: str, expected: set[str]) -> list[str]:
+-    """Each entry well-formed, and the listed names exactly `expected`, each once."""
++def _listing_errors(items: list[dict], where: str, key: str, expected: set[str],
++                    more: dict[str, type] | None = None) -> list[str]:
++    """Each entry well-formed, `more` its fields beyond the common ones, and the listed names exactly
++    `expected`, each once."""
+     errors = []
+     for i, item in enumerate(items):
+         here = f"{where}[{i}]"
+-        errors += _require(item, here, {key: str, "resources?": list, "evidence": str})
++        errors += _require(item, here, {key: str, "resources?": list, "evidence": str, **(more or {})})
+         errors += _resources_errors(item, here) + _evidence_errors(item, here)
+     names = [(f"{where}[{i}].{key}", item[key]) for i, item in enumerate(items)
+              if isinstance(item.get(key), str)]  # a wrong-typed name is never used as a key
+     return (errors + _unknown_errors(names, where, expected) + _repeat_errors(names)
+             + _missing_errors(names, where, expected))
+ 
+ 
+ def _unknown_errors(names: list[tuple[str, str]], where: str, expected: set[str]) -> list[str]:
+     return [f"{here}: {name!r} is not one of the run's {where}" for here, name in names
+             if name not in expected]
+diff --git a/.claude/skills/deploy-testing-forces/scripts/lt_scope.py b/.claude/skills/deploy-testing-forces/scripts/lt_scope.py
+index 564df2a0..f4d261d0 100644
+--- a/.claude/skills/deploy-testing-forces/scripts/lt_scope.py
++++ b/.claude/skills/deploy-testing-forces/scripts/lt_scope.py
+@@ -43,21 +43,26 @@ SOURCE_OF_TRUTH: references/schema.md "Scoped deploy run"; Code Commander contra
+ from __future__ import annotations
+ 
+ import re
+ import shutil
+ from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+ import lt_kept
+ import lt_split
+ from lt_boundaries import boundary_bindings
+-from lt_contract import CONTRACT_FILE, UndeterminedSeamResources, project_rows
++from lt_contract import (
++    CONTRACT_FILE,
++    MERGED_EVALUATION,
++    UndeterminedSeamResources,
++    project_rows,
++)
+ from lt_formats import check_write
+ from lt_gate import LeanRun, text_sha256
+ from lt_source_checks import settings_errors
+ from tf_code_checks import stub_check
+ from tf_evidence import evidence_path, write_json_atomic
+ from tf_loop import GateError, read_json
+ 
+ if TYPE_CHECKING:
+     from lt_run import Run
+ 
+@@ -273,21 +278,21 @@ def merge(run: Run, rows: list[dict], contract: dict) -> str:
+     parent, evaluation = _parent(run), run.evaluation()
+     sources, errors = stub_sources(run, project_rows(rows, evaluation))
+     expectations = {r["id"]: lt_kept.expectations(run.project, r) for r in rows}
+     errors += [f"{tid}: its test function cannot be read" for tid, e in expectations.items()
+                if e is None]
+     if errors:
+         run.block("the merge cannot keep the scope's stubs and expectations:\n" + "\n".join(errors))
+     parent_state = _parent_state(run)
+     merged = _merged_evaluation(read_json(parent / parent_state["evaluation"]), evaluation)
+     kept = _spliced(lt_kept.kept_rows(parent), {r["id"]: r for r in rows}, split)
+-    evaluation_file = f"evaluation/scoped-{run.state['run_id']}.json"
++    evaluation_file = f"{MERGED_EVALUATION}{run.state['run_id']}.json"
+     done = read_json(parent / CONTRACT_FILE)
+     done_contract = _merged_contract(done, contract, rows, merged, split)
+     if split and (errors := lt_split.contract_errors(done, done_contract, split)):
+         run.block("the split's merge would change more than its source entry; the DONE run is "
+                   "unchanged:\n" + "\n".join(errors))
+     split_source = split["source"] if split else None
+     expected = {k: v for k, v in dict(lt_kept.kept_expectations(parent), **expectations).items()
+                 if k != split_source}
+     recorded = {"cut": sorted({*parent_state.get("cut", []), split_source}), "splits": [
+         *parent_state.get("splits", []), {"source": split_source, "approval": split["approval"],
+diff --git a/.claude/skills/execute-testing-forces/SKILL.md b/.claude/skills/execute-testing-forces/SKILL.md
+index 4d456d2b..4f229828 100644
+--- a/.claude/skills/execute-testing-forces/SKILL.md
++++ b/.claude/skills/execute-testing-forces/SKILL.md
+@@ -32,21 +32,21 @@ state of its files and records the result under `<run folder>/evidence/`; every
+ record and narrows no selection. After a change only the tests and mutants it can affect run again
+ (D15), and every group's Gremlins session runs at once (D16).
+ When your working directory is not the project, pass the run folder before the command:
+ `ptm_run.py --run <run folder> <command>`.
+ 
+ ## Phases
+ 
+ | Phase | Item | Writer, then auditor | Done when |
+ |---|---|---|---|
+ | INIT | the contract | none | stubs are real with their signatures; pytest-gremlins is exactly 1.15.1 |
+-| BASELINE | every stale test | none | each stale test green 3 times in its own process (a state-free test's copies at once; green-check records and the runs kept from a refused checkpoint are reused on the same digests), and green in the suite over every test, run in N concurrent batches sized from free CPU and memory (each given every contract file), serial tests alone after them, beside the per-test runs when every test is state-free; each test's first copy measured alone under coverage, its lines its own (schema D23); every run's order seed recorded. A test of a lean-tests/1 contract without `determined_by` (one made before the lean evaluation recorded it) runs alone: re-evaluating the contract restores parallelism |
++| BASELINE | every stale test | none | each stale test green 3 times in its own process (a state-free test's copies at once; the third copy of a test with resources and an audited `cross_process: []` is a pair that must meet, schema D26; green-check records and the runs kept from a refused checkpoint are reused on the same digests), and green in the suite over every test, run in N concurrent batches sized from free CPU and memory (each given every contract file), serial tests alone after them, beside the per-test runs when every test is state-free; each test's first copy measured alone under coverage, its lines its own (schema D23); every run's order seed recorded. A test of a lean-tests/1 contract without `determined_by` (one made before the lean evaluation recorded it) runs alone: re-evaluating the contract restores parallelism |
+ | DIAGNOSIS | each non-green test | `ptm-evaluator` (diagnose-red), `ptm-auditor`; deploy-testing-forces' repair-one-test step for a test fix; `ptm-evaluator` (check-test), `ptm-auditor` | each test is a code defect for the builder, or fixed and checked |
+ | WAITING_BUILDER | — | the human's builder | `resume` after the code is fixed |
+ | MUTATION | each group of tests | none | one Gremlins session per group, every mutant classified |
+ | COMPARISON | each test with kills the script cannot bind | `ptm-evaluator` (bind-kills), `ptm-auditor` | every expected kill bound and judged |
+ | IMPROVEMENT | each survivor, then each missed kill | `ptm-evaluator` (triage-survivor), `ptm-auditor`; `ptm-author` (write-design), `ptm-auditor`; the repair-one-test step (gate `improve-check`); one targeted proof session in `advance`; `ptm-evaluator` (check-test), `ptm-auditor` | each item closed with a reason, or killed by an accepted test (under `all` an `unspecified` item is a spec gap: WAITING_SPEC) |
+ | WAITING_SPEC | — | the human's spec | `resume` after the spec is amended, or `resume --adjudication <ruling file>` after the human rules a gap's change permitted by the spec (D24) |
+ | FINAL | every group | none | a green checkpoint, a final session per group, `report.json` |
+ | DONE | — | — | — |
+ 
+ ## Run
+diff --git a/.claude/skills/execute-testing-forces/references/schema.md b/.claude/skills/execute-testing-forces/references/schema.md
+index a8ad4f42..2a5067d8 100644
+--- a/.claude/skills/execute-testing-forces/references/schema.md
++++ b/.claude/skills/execute-testing-forces/references/schema.md
+@@ -9,21 +9,21 @@ is the source of every script-written shape not listed under "Deltas from the ap
+ Every agent writes exactly the `PTM_OUT` file its five prompt lines name, with
+ `"round": <PTM_ROUND>`, and runs `ptm_run.py check <kind> <file>` until it prints `valid`. Round
+ files are never reused: a step that starts again on an item numbers its rounds after the highest
+ round already in its folder.
+ 
+ | File | Writer (task) | Kind | Shape |
+ |---|---|---|---|
+ | `diagnosis/T<k>/r<n>.json` | `ptm-evaluator` (diagnose-red) | `diagnosis` | `{round, test, verdict: CODE_DEFECT \| TEST_DEFECT, fix_within_contract: bool, spec_source, evidence, fix?}`; `fix` is required, non-empty, for a TEST_DEFECT fixable within the contract and absent for a CODE_DEFECT |
+ | `bindings/T<k>/r<n>.json` | `ptm-evaluator` (bind-kills) | `bindings` | `{round, test, kills: [{index, gremlins: [ids]} \| {index, gremlins: [], not_generated: reason}]}`; one entry per index the script left unbound; every id is one of its kill's recorded candidates, state `comparison.candidates["T<k>#<index>"]` (D11) |
+ | `triage/<item>/r<n>.json` | `ptm-evaluator` (triage-survivor) | `triage` | `{round, mutant, for_test?, verdict: equivalent \| unspecified \| permitted_by_spec \| missing_behaviour \| weak_assertion, behaviour, test?, change?, clause?, approval?, reason}`; `for_test` is the `T<k>` of a `<gremlin>@T<k>` item; `weak_assertion` names `test`; `permitted_by_spec` names `change`, `clause` and `approval` (D24) |
+-| `design/<item>/r<n>.json` | `ptm-author` (write-design) | `design` | `new_test`: `{round, mutant, action, behaviour, title, seam, given, when, then, anti_gaming, test_file, test_name, in_process, tier: every_change \| checkpoint, parallel: {resources?, isolation, serial_with?}, killed_by}`; `strengthen`: `{round, mutant, action, strengthen: <test id>, added_then, killed_by}` |
++| `design/<item>/r<n>.json` | `ptm-author` (write-design) | `design` | `new_test`: `{round, mutant, action, behaviour, title, seam, given, when, then, anti_gaming, test_file, test_name, in_process, tier: every_change \| checkpoint, parallel: {resources?, isolation, serial_with?, cross_process?}, killed_by}`; `strengthen`: `{round, mutant, action, strengthen: <test id>, added_then, killed_by}` |
+ | `checks/<item>/r<n>.json` | `ptm-evaluator` (check-test) | `check` | pass 1's check shape: `{round, test, test_file_sha256, verdict: MATCH \| MISMATCH, findings?}`; `test` is the checked test's id |
+ | `<any>/r<n>.audit.json` | `ptm-auditor` | `audit`, or `check-audit` for a check | pass 1's audit shape: `{round, target_sha256, verdict: CLEAN \| ISSUES, findings?}`; a finding is `{id, severity: critical \| major \| minor, issue, evidence}`, plus `target: test \| check` in a check's audit |
+ 
+ `ISSUES` exactly when a finding is critical or major; only critical and major findings start a
+ new round. A new test must use a pytest file name, a node no test of the run has, and a file
+ holding fewer than 10 tests of the run.
+ 
+ ## Run state
+ 
+ `state.json` (only `ptm_run.py` writes it) holds the design's keys plus D3, D6, `improvement_scope` (D19), `spec_amendments` (D20) and D25's keys below;
+@@ -243,21 +243,22 @@ scope `all` that stops on spec gaps writes `spec_gaps.json` (D20).
+   outside its root. The project group is pinned in state `project_group` at the run's first
+   session. No mirror is used, and every group runs in the project one at a time, when the project
+   interpreter's own import path reaches into the project (an editable install, a PYTHONPATH entry):
+   a mirror's tests would import the project's code. One `session_running` marker covers the
+   batch (`group` lists its groups); a finished session is classified even when another in its
+   batch was interrupted, and the next `advance` reruns only the unfinished groups.
+ - **D17. The run's account.** Every checkpoint, gate, proof, session and FINAL group writes a line
+   to `evidence/runs.jsonl` with its `phase`. `report.json` adds `runs`: `by_phase` (`tests_run`,
+   `reused`, `sessions`, `seconds`) and `sessions` (each with `phase`, `group`, `session`, `workers`,
+   `tests`, `targets`, `targeted`, `seconds`). A session's line also has `limit`, `coverage_limit`,
+-  `idle_limit`, `limit_capped`, `prescan` (`used`, `disabled` when Gremlins disabled its pre-scan,
++  `idle_limit`, `limit_capped`, `limit_workers` (the most workers allowed), `limited_by` (`processors` or
++  `memory`), `prescan` (`used`, `disabled` when Gremlins disabled its pre-scan,
+   `off` for an out-of-process group) and `test_order`.
+ - **D18. A deploy-testing-forces contract.** INIT accepts `schema` `lean-tests/1` beside
+   `testing-forces/1` (P1). Its `test_deps` (`{package: exact version}`) must pin `hypothesis` and
+   must each import in the project's interpreter at that version, or INIT refuses (P7). Its tests
+   carry `risk` and no `expected_kills`, so COMPARISON has nothing to bind. IMPROVEMENT is
+   risk-scoped (P3; under the default scope `risk`, D19), failing closed. A survivor's covering tests
+   are the run tests whose own isolated measurement (D23) reached its statement, never Gremlins'
+   selection, which for a line no test runs falls back to every test. Each test's `risk` is read
+   from the run's `contract.json` whenever the scope is decided, never kept from an earlier read. A
+   survivor goes to `report.json` `out_of_scope_survivors` only when its coverage is fully known and
+@@ -460,10 +461,34 @@ scope `all` that stops on spec gaps writes `spec_gaps.json` (D20).
+   - `resume --reply <file>` (`{"test", "reply"}`, the reply non-empty, the test one the run waits
+     on) appends `{test, reply_file, sha256, phase}` to state `replies`: at WAITING_BUILDER before
+     INIT, at an undecided BLOCKED before the next round, and at a waiting FIX- or IMPROVE- phase it
+     also sets that fix's `reply: {text, file}`, which `cc_contract.md` renders as the round-8
+     direction, until the next fix round opens (round 8 only). A refused reply writes nothing.
+   - FIX- and IMPROVE- phases are handed to deploy-testing-forces' repair-one-test step.
+   - The measured copy runs under `coverage_measured.rc` (coverage.rc plus `patch = subprocess`) with
+     `scripts/ptm_startup` on PYTHONPATH, so a Python subprocess it starts is measured under the
+     test's context; its parts are combined into the staging file before the checks. INIT refuses an
+     interpreter whose coverage is older than 7.10, which ignores `patch = subprocess`.
++- **D26. Audited tests in the full batches.** the owner, 2026-12-26: after an audit, mutation tests that
++  share a resource can run in the full batches. This changes design §4 ("mutant-parallel-safe only when ...
++  `resources` is empty") and, with it, §2.2 and "Running tests" ("a test's own copies never overlap") for a
++  test whose `forces.parallel.cross_process` (testing-forces' schema, `PARALLEL`) is `[]`.
++  - Such a test is mutant-parallel-safe when its setting is determined, `serial_with` is empty and its
++    isolation is not `own_process`. A test with resources and no answer stays in a one-worker group;
++    MUTATION and FINAL print its id and `report.json` lists it in `unanswered_parallel`.
++  - **The pair.** The claim is proven on the real code before any mutant runs: copy 3 of such a test is
++    `ptm_meet.py`, two pytest processes of the test in one runner item. Each waits for the other before every
++    case's setup and before its teardown, so what one holds through its fixtures the other meets, and both
++    bodies start within a fraction of a millisecond. Its report is the first process's when both passed, else
++    the failing one's; without a meeting at every case there is no report: an environment failure, never a
++    green. The pair uses one process more than its slot, whatever `PTM_WORKERS` says.
++  - **One `--basetemp` for every process** (read at INIT from pytest's own resolved options, state `basetemp`):
++    Gremlins 1.15.1's parallel mutants would empty each other's folder, so each resource of a judged test
++    counts as reachable there: the test stays serial, and INIT names it.
++  - **`PTM_WORKERS`**, an environment variable, is the most test processes at once in every pool (unset: one
++    per CPU). Three rules may still pass a very low value: D22's floor, D16's waves and the pair.
++  - **The project's pytest-timeout never makes a kill**, for a crowded machine alone can pass its limit. In a
++    mutant's process no timer is set where it would end the process: Gremlins' own limit ends the hang, as
++    `timeout`. Where it only fails the test (method `signal`), the kill log gives that failure the phase
++    `timeout`, which §2.4 "whatever the exception type" would have called a kill: alone it makes the mutant
++    `invalid`, and another test's real failure still kills. A mutant's old kill log is deleted when its
++    process starts, so a process that dies is refused (D10), never judged by the older log.
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py b/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py
+index dbe5489c..90362968 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_baseline.py
+@@ -84,21 +84,21 @@ from ptm_gremlins import (
+     base_node,
+     group_key,
+     judged_in_process,
+     randomly_loaded,
+ )
+ from ptm_load import LOAD_UNMEASURED, cpu_reading
+ from ptm_loop import fail
+ from tf_code_checks import RED_TIMEOUT, pytest_node_command, run_pytest_node
+ from tf_formats import PYTEST_FILE
+ from tf_loop import sha256_file
+-from tf_tests_phase import available_memory, size_workers, worker_limit
++from tf_tests_phase import available_memory, size_workers
+ 
+ if TYPE_CHECKING:
+     from ptm_run import Run
+ 
+ REPEATS = 3  # green runs per test
+ MEASURED_COPY = 1  # the copy run under coverage (schema D23); plain seconds come from the others
+ SUITE_NODES = "PTM_SUITE_NODES"  # the suite's node list (ptm_contexts): set for suite processes only
+ MEMORY_FLOOR = 200 * 2**20  # twice the largest pytest process sampled in a 4-worker session (F23)
+ SUITE_TIMEOUT = 1800  # floor, in seconds, of the single-process suite checkpoint's limit
+ # pytest exit codes that mean the session did not run its tests: interrupted, internal error,
+@@ -412,25 +412,24 @@ def checkpoint_timeout(run: Run) -> int:
+     timed-out suite leaves no suite.xml to measure, so the limit is raised, never lowered."""
+     measured = suite_seconds(run, run.tests())
+     limit = max(SUITE_TIMEOUT, math.ceil(TIMEOUT_FACTOR * measured)) if measured else SUITE_TIMEOUT
+     hit = run.state.get("suite_limit_hit")
+     return max(limit, math.ceil(TIMEOUT_FACTOR * hit)) if hit else limit
+ 
+ 
+ def batch_count(parallel_safe: int, memory_per_worker: int, free_memory: int | None, cpus: int,
+                 busy: float | None, cap: int | None = None) -> int:
+     """N suite batches: one per parallel-safe test, idle CPU and worker's worth of free memory, at most `cap`,
+-    never under 2 when two or more tests are parallel-safe and the worker limit allows it (schema D22, so above
+-    a cap of 1); from CPUs, jobs and memory alone when the load is unknown (busy None)."""
++    never under 2 when two or more tests are parallel-safe (schema D22, so above a cap of 1); from CPUs, jobs and memory alone when the load is unknown (busy None)."""
+     idle = cpus if busy is None else max(1, round(cpus - busy))
+     sized = min(size_workers(parallel_safe, memory_per_worker, free_memory), idle, cap or idle)
+-    return max(min(2, parallel_safe, worker_limit()) or 1, sized)
++    return max(min(2, parallel_safe) or 1, sized)
+ 
+ 
+ def suite_plan(run: Run, tests: list[dict], cap: int | None = None) -> dict:
+     """The suite's batches, read from the machine now: the parallel-safe tests (ptm_gremlins.group_key)
+     round-robin in contract order over N batches (at most `cap`, never under D22's floor) and the serial tests, which run alone after
+     them; N = 1 is one batch of every test. `inputs` is what N was sized from (state `suite_batches`)."""
+     safe = [t["id"] for t in tests if group_key(t).startswith("safe")]
+     serial = [t["id"] for t in tests if t["id"] not in safe]
+     try:
+         (cpus, busy), free = cpu_reading(), available_memory()
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py b/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py
+index 4716497d..2dc0182f 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_concurrent.py
+@@ -2,22 +2,22 @@
+ 
+ INTENT: Start every group's session at the same time within the machine's worker budget, without
+     two sessions sharing a report file or a cache, and without two groups whose tests may conflict
+     running together.
+ OWNS: The session root of a group (the project for the run's project group, pinned in state the
+     first time a root is asked for; for every other group a
+     mirror of the project under `gremlins/mirror/<group>`, re-copied before each session, because
+     pytest-gremlins 1.15.1 writes its JSON report to `<rootdir>/coverage/gremlins/gremlins.json`
+     (plugin.py `_write_json_report`) and its cache to `<rootdir>/.gremlins_cache`, so two sessions in
+     one root overwrite each other); splitting the budget (a group that is not mutant-parallel-safe
+-    gets 1 worker, the safe groups share all the rest); the waves (never more sessions than workers, at
+-    most one serial group each); running one wave's sessions concurrently, launched in group order; the
++    gets 1 worker, the safe groups share all the rest); the waves (every safe group and at most one
++    serial group per wave); running one wave's sessions concurrently, launched in group order; the
+     id a mutation has in another root (`gremlin_id_at`). Secrets (`.env*`, `*.env`) are never mirrored.
+     On Windows a mirror is built and emptied through extended-length paths (`\\\\?\\`), so a project
+     file within MAX_PATH is mirrored even when its mirror path is not (WC-2, 2026-12-16); which of a
+     session's own files its mirror puts beyond MAX_PATH while the machine's long paths are off
+     (`beyond_max_path`), since the session's interpreter opens them through ordinary paths.
+ INPUTS: The run's groups; the budget W; one callable per session that runs it to its end.
+ OUTPUTS: Roots, worker counts, waves, and each session's result in launch order.
+ INVARIANTS: The project group always runs in the project, every other group always in its own
+     mirror, so each root keeps its own cache from session to session; a mirror's rows are reported
+     under the project's ids. No mirror is used when the project's code is importable from the
+@@ -145,31 +145,27 @@ def mirrors_isolated(python: str, project: Path, cwd: Path) -> bool:
+ 
+ 
+ def split_budget(total: int, keys: list[str]) -> dict[str, int]:
+     """1 worker per serial group; the safe groups share all that is left, at least 1 each."""
+     serial = [k for k in keys if not is_safe(k)]
+     safe = [k for k in keys if is_safe(k)]
+     share, extra = divmod(max(total - len(serial), len(safe)), len(safe)) if safe else (0, 0)
+     return {k: 1 for k in serial} | {k: share + (n < extra) for n, k in enumerate(safe)}
+ 
+ 
+-def waves(keys: list[str], total: int) -> list[list[str]]:
+-    """Each group in the first wave with room: at most `total` sessions, for each needs a worker, and at
+-    most one serial group: two may share a resource their isolation does not cover."""
+-    planned: list[list[str]] = []
+-    for key in sorted(keys, key=GROUP_ORDER.index):
+-        room = (w for w in planned if len(w) < total and (is_safe(key) or all(map(is_safe, w))))
+-        if (wave := next(room, None)) is None:
+-            planned.append([key])
+-        else:
+-            wave.append(key)
+-    return planned
++def waves(keys: list[str]) -> list[list[str]]:
++    """Every safe group in the first wave with the first serial group; each further serial group
++    in a wave of its own: two serial groups may share a resource their isolation does not cover."""
++    ordered = sorted(keys, key=GROUP_ORDER.index)
++    serial = [k for k in ordered if not is_safe(k)]
++    first = [k for k in ordered if is_safe(k)] + serial[:1]
++    return [w for w in [first] + [[k] for k in serial[1:]] if w]
+ 
+ 
+ def run_wave(jobs: list[Callable[[], Result]]) -> list[Result]:
+     """Run the jobs at once, launched in order LAUNCH_GAP apart; a lone job on this thread."""
+     if len(jobs) == 1:
+         return [jobs[0]()]
+     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+         futures = []
+         for index, job in enumerate(jobs):
+             if index:
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_contexts.py b/.claude/skills/execute-testing-forces/scripts/ptm_contexts.py
+index 8c62f0a5..eb6fcab8 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_contexts.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_contexts.py
+@@ -47,21 +47,21 @@ def _switch(nodeid: str) -> None:
+ 
+ def pytest_configure(config) -> None:
+     out = os.environ.get("PTM_CONFIG_FILE")
+     if not out:
+         return
+     root = Path(str(config.rootpath)).resolve()
+     found = {Path(p).resolve() for pattern in config.getini("testpaths")
+              for p in glob.iglob(str(root / pattern), recursive=True)}
+     roots = sorted(p.relative_to(root).as_posix() for p in found if p.is_relative_to(root))
+     with open(out, "w", encoding="utf-8") as handle:
+-        json.dump({"rootdir": root.as_posix(), "testpaths": roots}, handle)
++        json.dump({"rootdir": root.as_posix(), "testpaths": roots, "basetemp": bool(config.option.basetemp)}, handle)
+ 
+ 
+ PARAMS = re.compile(r"\[.*\]$")  # the same rule as ptm_gremlins.base_node; this plugin is stdlib-only
+ 
+ 
+ def pytest_collection_modifyitems(config, items) -> None:
+     listed = os.environ.get("PTM_SUITE_NODES")
+     if not listed:
+         return
+     with open(listed, encoding="utf-8") as handle:
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_copies.py b/.claude/skills/execute-testing-forces/scripts/ptm_copies.py
+index 8bb91f8b..4d3f01c2 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_copies.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_copies.py
+@@ -68,37 +68,39 @@ from ptm_baseline import (
+     copy_seed,
+     digest_of,
+     failure_text,
+     measured_command,
+     node_outcome,
+     order_args,
+     outcome_of,
+     plugin_env,
+     production_files,
+     repeat_copies,
++    state_free,
+     worker_count,
+     write_coverage_rc,
+ )
+ from ptm_child_coverage import clear_measurement, collect_parts, measured_env
+ from ptm_depmap import file_digests, publish_artifact, staging_path
+ from ptm_gremlins import SessionKillFailure
+ from ptm_loop import next_action
+ from tf_code_checks import RED_TIMEOUT, pytest_node_command
+ from tf_evidence import log_run, write_json_atomic
+ from tf_loop import GateError, block
+ from tf_tests_phase import _may_overlap, support_files
+ 
+ if TYPE_CHECKING:
+     from ptm_run import Run
+ 
+ COPIES = "runs/copies"  # relative to the run folder
+ REQUEST = "request.json"
++MEET = Path(__file__).with_name("ptm_meet.py")
+ 
+ 
+ @dataclass(frozen=True)
+ class Copy:
+     """One run of one test: its runner item, its junit report, and its coverage data when measured."""
+ 
+     test: dict
+     item: Item
+     report: Path
+     measure: Path | None
+@@ -147,20 +149,22 @@ def _copies(run: Run, tests: list[dict]) -> list[Copy]:
+ 
+ def _copy(run: Run, test: dict, number: int, conflicts: frozenset[str]) -> Copy:
+     report = run.folder / COPIES / f"{test['id']}-{number}.xml"
+     options = ("--rootdir", str(run.project), *order_args(run, number))
+     if number == MEASURED_COPY:  # its subprocesses measured too, each into a part combined when judged
+         measure = staging_path(run.folder, test)
+         command, env = measured_command(run, test, measure, report, options), measured_env(plugin_env())
+     else:
+         node = f"{test['test_file']}::{test['test_name']}"
+         measure, command, env = None, pytest_node_command(run.state["python"], node, report, options), {}
++        if number == REPEATS and state_free(test) and test["forces"]["parallel"].get("resources"):
++            command = [run.state["python"], str(MEET), *command]  # its judgement is proven, not trusted (D26)
+     item = Item(id=f"{test['id']}#{number}", kind="test", argv=tuple(command), seed=copy_seed(run, number),
+                 env=env | {SUITE_NODES: None}, timeout_s=RED_TIMEOUT, conflicts=conflicts)
+     return Copy(test, item, report, measure)
+ 
+ 
+ def _digests_by_test(run: Run, tests: list[dict]) -> dict[str, dict[str, str | None]]:
+     """Per test, the digests now of the files its measurement is evidence of: its file, conftests, support
+     modules and recorded dependency files, and the production code. Each file is read once."""
+     production = [path.relative_to(run.project).as_posix() for path in production_files(run)]
+     deps = run.state.get("deps", {})
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_final.py b/.claude/skills/execute-testing-forces/scripts/ptm_final.py
+index 0b3253cd..427657bb 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_final.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_final.py
+@@ -65,21 +65,21 @@ from ptm_baseline import code_digest, production_files, reached_lines
+ from ptm_checkpoint import run_checkpoint, stale_tests
+ from ptm_compare import (
+     compare,
+     improvement_scope,
+     out_of_scope_survivors,
+     statement_starts,
+     statements_of,
+ )
+ from ptm_depmap import measured, read_depmap, test_digests
+ from ptm_diagnosis import start_diagnosis
+-from ptm_gremlins import Group, groups_of, id_order, merge_groups, targets_of
++from ptm_gremlins import Group, groups_of, id_order, merge_groups, targets_of, unanswered
+ from ptm_improve import NO_TEST, back_to_spec_gaps
+ from ptm_loop import DEFECTS, count_refusal, fail, next_action
+ from ptm_mutation import (
+     Launch,
+     launch_sessions,
+     refuse_interrupted,
+     session_rows,
+     store_of,
+     targeted_launch,
+ )
+@@ -299,20 +299,21 @@ def report_of(run: Run, final: list[dict], regressed: list[str]) -> dict:
+         "defects": defects, "test_fixes": sorted(run.state.get("fixes", {})),
+         "mutation": mutation_counts(final, frozenset(i.partition("@")[0] for i, r in improvement.items()
+                                                      if r["verdict"] == "permitted_by_spec")),
+         "comparison": compare(run, final),
+         "unmutated_lines": unmutated_lines(run, final),
+         "unmeasured_tests": unmeasured_tests(reached_lines(run, run.state["code_sha256"])),
+         "improvement_scope": improvement_scope(run),
+         "left_out": run.state.get("left_out", []),  # built-pieces mode: tests of unbuilt stubs (§3.6.3 item 1)
+         "out_of_scope_survivors": out_of_scope_survivors(run, final),
+         "tests_without_kills": tests_without_kills(run, final),
++        "unanswered_parallel": unanswered(run.tests()),  # serial only because nobody judged them (D26)
+         "improvements": [{"item": i, "verdict": r["verdict"], "test": r["test"],
+                           "proof": f"gremlins/session-{r['proof']['session']}.json"}
+                          for i, r in improvement.items() if r.get("verdict_after") == "accepted"],
+         "closed": closed,
+         "closed_unspecified": [c for c in closed if c["verdict"] == "unspecified"],
+         "closed_permitted_by_spec": permitted_closures(improvement, final),
+         "spec_amendments": run.state.get("spec_amendments", []),
+         "adjudications": run.state.get("adjudications", []),
+         "unresolved": unresolved + [{"item": g, "why": "regressed"} for g in regressed
+                                     if g not in {u["item"] for u in unresolved}],
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py b/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py
+index c37fb060..ae870054 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_gremlins.py
+@@ -123,20 +123,47 @@ def group_key(test: dict) -> str:
+             and (not parallel.get("resources") or judged_in_process(parallel)))
+     return f"{'safe' if safe else 'serial'}-{'in' if test.get('in_process', True) else 'out'}"
+ 
+ 
+ def judged_in_process(parallel: dict) -> bool:
+     """An evaluator judged that no listed resource reaches another process (`cross_process: []`) and that the
+     test restores what it changes in its own, which `own_process` denies; absent, nobody judged it."""
+     return parallel.get("cross_process") == [] and parallel.get("isolation") != "own_process"
+ 
+ 
++def held_apart(tests: list[dict], one_basetemp: bool) -> list[dict]:
++    """The tests as a run may schedule them. With one `--basetemp` for every process, one process empties the folder
++    another uses (Gremlins 1.15.1), so each resource of a judged test counts as reachable through it."""
++    if not one_basetemp:
++        return tests
++    return [_answered(t, t["forces"]["parallel"]["resources"])
++            if judged_in_process(t.get("forces", {}).get("parallel") or {}) else t for t in tests]
++
++
++def tell_unanswered(tests: list[dict]) -> None:
++    """Name the tests of these that run one at a time only because nobody judged their resources."""
++    if named := unanswered(tests):
++        print(f"Notice: {len(named)} tests may not join the full batches because nobody answered "
++              f"`cross_process`: {', '.join(named)}", flush=True)
++
++
++def unanswered(tests: list[dict]) -> list[str]:
++    """The tests an audited `cross_process: []` could make mutant-parallel-safe, and that have no answer."""
++    return [test["id"] for test in tests if "cross_process" not in test.get("forces", {}).get("parallel", {})
++            and group_key(test).startswith("serial") and group_key(_answered(test, [])).startswith("safe")]
++
++
++def _answered(test: dict, cross_process: list[str]) -> dict:
++    forces = test.get("forces", {})
++    return dict(test, forces=dict(forces, parallel=dict(forces.get("parallel", {}), cross_process=cross_process)))
++
++
+ def _parallel_determined(test: dict, parallel: dict) -> bool:
+     """Whether someone established the test's parallel setting. deploy-testing-forces fills every
+     row's setting with parallel-safe defaults, so a test of a `lean-tests/1` contract (its entries
+     carry the lean schema's `rules`; tests this run added carry `added_by`) counts only when the
+     lean evaluation determined it (`determined_by`). testing-forces/1 tests and ptm-added tests
+     were determined and audited by their own evaluators. SOURCE_OF_TRUTH: ISSUES R4; WP-lean
+     spec_1 §6 hand-off."""
+     from_lean_contract = "rules" in test and "added_by" not in test
+     return not from_lean_contract or bool(parallel.get("determined_by"))
+ 
+@@ -229,22 +256,20 @@ def classify_session(report: dict, store: Path, project: Path, group: Group) ->
+         valid = log_is_valid(log, project, group, row)
+         if status == "pardoned":
+             mutant["class"] = "pardoned"
+         elif status == "timeout":
+             mutant["class"] = "timeout"
+         elif status == "error" or row.get("killing_test") == "<collection>":
+             mutant["class"] = "invalid"
+         elif status not in ("zapped", "survived"):
+             out.errors.append(f"{row['gremlin_id']}: unknown Gremlins status {status!r}")
+             continue
+-        elif log is not None and log.get("ended") is False:
+-            mutant["class"] = "invalid"  # its process died before pytest's end (ptm_kill_guard): no kill evidence
+         elif not valid and fresh:
+             out.errors.append(f"{row['gremlin_id']}: a fresh {status} row has no valid kill log; "
+                               "the kill guard did not load")
+             continue
+         elif not valid:
+             out.repair.append(row["gremlin_id"])
+             continue
+         else:
+             mutant["class"], mutant["killed_by"], mutant["infra_in"] = _class_from_log(status, log, group)
+         mutant["covering"] = _covering(row, log if valid else None, group)
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_init.py b/.claude/skills/execute-testing-forces/scripts/ptm_init.py
+index 3e9d8625..18e62207 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_init.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_init.py
+@@ -172,20 +172,25 @@ def measure_project(run: Run) -> None:
+         env = plugin_env(PTM_PEAK_FILE=str(peak), PTM_CONFIG_FILE=str(config))
+         try:
+             run_once(run, run.tests()[0], ("-p", "ptm_contexts"), env)
+         except EnvironmentFailure as exc:
+             fail(run, f"the INIT measurement could not run: {exc}")
+         if not peak.is_file() or not config.is_file():
+             fail(run, "the INIT measurement wrote nothing; ptm_contexts did not load")
+         resolved = json.loads(config.read_text(encoding="utf-8"))
+         run.state["memory_per_worker"] = max(MEMORY_FLOOR, 2 * int(peak.read_text(encoding="utf-8")))
+         run.state["testpaths"] = resolved["testpaths"]
++        run.state["basetemp"] = resolved["basetemp"]
++    apart = [t["id"] for t in run.tests() if t.get("forces", {}).get("parallel", {}).get("cross_process")]
++    if run.state["basetemp"] and apart:
++        print(f"Notice: the project sets --basetemp, one folder for every pytest process, so these tests run one at a "
++              f"time: {', '.join(apart)}", flush=True)
+ 
+ 
+ def init_gate(run: Run) -> None:
+     """Stubs real and unchanged, else WAITING_BUILDER; then memory and the code digest; BASELINE.
+     In built-pieces mode the tests of unbuilt stubs are left out first (state `left_out`, §3.6.3 item 1),
+     so only a built piece's defect waits for the builder."""
+     if run.state.get("built_pieces"):
+         run.state["left_out"] = unbuilt_tests(run.project, run.all_tests())
+         if not run.tests():
+             block(run, "built-pieces mode: no test has every stub built yet, so there is nothing to prove")
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py b/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py
+index e0c8cd21..98bb752b 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_kill_guard.py
+@@ -4,39 +4,45 @@ INTENT: Make the kill evidence of a mutant the record of the run itself, never G
+     so an infrastructure failure can never be counted as a kill (ruling 7).
+ OWNS: Inside a gremlin subprocess only (`ACTIVE_GREMLIN` set): lifting pytest's `-x` so every
+     selected test runs (`maxfail = 0`); writing `<PTM_KILL_LOG>/<gremlin id>.json` with the node
+     ids the subprocess selected, the project-relative path and sha256 of every test file it ran,
+     and each failing test with its phase; exit code 3 when every failure is outside `call`. In
+     every process of a session (`PTM_KILL_LOG` set: the Gremlins parent, pre-scan shards, gremlin
+     subprocesses, unmutated runs): touching `<PTM_KILL_LOG>/.heartbeat` when the session starts and
+     after each test phase, the progress signal that decides the idle cut (ptm_gremlins.py).
+ INPUTS: The environment variables `ACTIVE_GREMLIN` (set by Gremlins) and `PTM_KILL_LOG` (the
+     group's kill-log store, set by ptm_gremlins.py); the pytest session.
+-OUTPUTS: One JSON file per gremlin execution: `{"ended": false}` from its start, which replaces the gremlin's
+-    earlier log, then the kill log; a process that died (pytest-timeout's `os._exit`) leaves the first.
++OUTPUTS: One JSON file per gremlin execution. The gremlin's earlier log is deleted before anything of the project
++    is loaded, so a process that dies leaves none and ptm refuses its row (schema D10).
+ INVARIANTS: Outside a gremlin subprocess the plugin changes nothing but the heartbeat's mtime,
+     and only while `PTM_KILL_LOG` is set. A setup- or teardown-only failure makes the subprocess
+-    exit 3, which Gremlins records as `error`, never `zapped`.
++    exit 3, which Gremlins records as `error`, never `zapped`. The project's pytest-timeout never
++    makes a kill, for a crowded machine alone can pass its limit: where it would end the process it sets no timer
++    and Gremlins' own limit ends the hang; where it fails the test, that failure is logged under phase `timeout`.
+ EXCLUDES: Classifying a mutant from its log, validating a log against the current files, and
+     choosing the store (ptm_gremlins.py); any write outside the gremlin subprocess but the heartbeat.
+ DEPENDS_ON: pytest and the standard library only: it runs in the target project's interpreter.
+ SOURCE_OF_TRUTH: design §2.4 "Kill-log store" with owner decision C1 (one store per group, the
+     selected node ids recorded); §5.1 facts 1, 2 and 4; ISSUES 2026-12-14 R2 (WP-mut spec_1 M3.2).
+ """
+ 
+ from __future__ import annotations
+ 
+ import hashlib
+ import json
+ import os
++import re
++import threading
+ from pathlib import Path
+ 
++import pytest
++
+ ALL_FAILURES_OUTSIDE_CALL = 3  # any exit but 0, 1 and 71 is `error` to Gremlins (§5.1 fact 3)
+ HEARTBEAT = ".heartbeat"  # in the store: its mtime is the session's latest sign of progress
+ 
+ _selected: list[str] = []
+ _test_files: dict[str, str] = {}
+ _failed: list[dict] = []
+ 
+ 
+ def _active() -> bool:
+     return bool(os.environ.get("ACTIVE_GREMLIN"))
+@@ -52,22 +58,33 @@ def _beat() -> None:
+     if not store:
+         return
+     try:
+         Path(store, HEARTBEAT).touch()
+     except OSError:  # a missed beat can only make the session look idle sooner; no verdict changes
+         pass
+ 
+ 
+ def pytest_sessionstart(session) -> None:
+     _beat()
++
++
++@pytest.hookimpl(tryfirst=True)
++def pytest_load_initial_conftests() -> None:
+     if _active() and os.environ.get("PTM_KILL_LOG"):
+-        _log_path().write_text(json.dumps({"ended": False}), encoding="utf-8")
++        _log_path().unlink(missing_ok=True)
++
++
++@pytest.hookimpl(optionalhook=True, tryfirst=True)
++def pytest_timeout_set_timer(item, settings) -> bool | None:
++    """The first answer wins, and True says a timer is set; None leaves it to pytest-timeout."""
++    fails_the_test = settings.method == "signal" and threading.current_thread() is threading.main_thread()
++    return None if fails_the_test or not _active() else True
+ 
+ 
+ def pytest_configure(config) -> None:
+     if _active():
+         config.option.maxfail = 0  # overrides the subprocess's -x: the full kill matrix (§5.1 fact 4)
+ 
+ 
+ def _project_path(path: Path, root: Path) -> str:
+     return path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()
+ 
+@@ -78,21 +95,27 @@ def pytest_collection_finish(session) -> None:
+     root = Path(str(session.config.rootpath)).resolve()
+     for item in session.items:
+         _selected.append(item.nodeid)
+         path = Path(str(item.path)).resolve()
+         _test_files[_project_path(path, root)] = hashlib.sha256(path.read_bytes()).hexdigest()
+ 
+ 
+ def pytest_runtest_logreport(report) -> None:
+     _beat()
+     if _active() and report.failed:
+-        _failed.append({"test": report.nodeid, "phase": report.when})
++        _failed.append({"test": report.nodeid, "phase": "timeout" if _timed_out(report) else report.when})
++
++
++def _timed_out(report) -> bool:
++    """Whether pytest-timeout's signal method raised this failure (its `PYTEST_FAILURE_MESSAGE`)."""
++    message = getattr(getattr(report.longrepr, "reprcrash", None), "message", "")
++    return re.fullmatch(r"(Failed: )?Timeout \(>[^)]*s\) from pytest-timeout\.", message) is not None
+ 
+ 
+ def pytest_sessionfinish(session, exitstatus) -> None:
+     if not _active():
+         return
+     store = os.environ.get("PTM_KILL_LOG")
+     if store:
+         log = {"selected": _selected, "test_files": _test_files, "failed": _failed}
+         _log_path().write_text(json.dumps(log), encoding="utf-8")
+     outside_call_only = _failed and all(f["phase"] != "call" for f in _failed)
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py b/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py
+index 7905c322..451979ee 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_mutation.py
+@@ -75,30 +75,32 @@ from ptm_concurrent import (
+ from ptm_depmap import test_digests
+ from ptm_gremlins import (
+     MAX_GREMLINS_TIMEOUT,
+     TIMEOUT_FACTOR,
+     Group,
+     OrderProbeFailure,
+     Session,
+     SessionKillFailure,
+     classify_session,
+     forget_gremlins,
++    group_key,
+     groups_of,
+     id_order,
+     merge_groups,
+     prescan_of,
+     purge_errors,
+     randomly_loaded,
+     run_session,
+     session_command,
+     session_idle_limit,
+     targets_of,
++    tell_unanswered,
+ )
+ from ptm_loop import count_refusal, fail, next_action
+ from tf_evidence import log_run
+ from tf_loop import GateError, block, read_json
+ from tf_run import write_json
+ from tf_tests_phase import worker_limit
+ 
+ if TYPE_CHECKING:
+     from ptm_run import Run
+ 
+@@ -273,34 +275,35 @@ def launch_sessions(run: Run, launches: list[Launch]) -> list[tuple[int, dict |
+     """Run the sessions under one marker, each wave's sessions at once on a split worker budget; the
+     cache is cleared only before the run's first cached session, and `error` entries are purged
+     after an interruption. Per launch: its number and report ({} when Gremlins skipped mutation,
+     None when the session was interrupted)."""
+     recover_marker(run)
+     refuse_unmeasured(run, launches)
+     if "test_order" not in run.state:  # a run folder made before the order was pinned
+         record_test_order(run)
+     limits = {launch.group.key: session_limits(run, launch) for launch in launches}
+     keys = [launch.group.key for launch in launches]
++    tell_unanswered([test for test in run.tests() if group_key(test) in keys])
+     roots = {key: root_of(run, key) for key in keys}  # also decides once whether mirrors are safe
+     if run.state.get("purge_pending"):
+         for root in {run.project, *roots.values()}:
+             purge_errors(root)
+     clear = not run.state["cache_cleared"]
+     if any(launch.cache for launch in launches):
+         run.state["cache_cleared"] = True  # set before the first session starts: a retry never clears
+     numbers = {key: run.state["session"] + n for n, key in enumerate(keys, start=1)}
+     run.state["session"] += len(keys)
+     run.state["session_running"] = {"group": ",".join(keys), "session": numbers[keys[0]]}
+     run.save()
+     by_key = {launch.group.key: launch for launch in launches}
+     sessions = {}
+-    for wave in waves(keys, full_batch(run)) if run.state.get("mirrors") else [[key] for key in keys]:
++    for wave in waves(keys) if run.state.get("mirrors") else [[key] for key in keys]:
+         total = full_batch(run)  # read again before each wave: a pass lasts hours
+         budget = split_budget(total, wave)
+         jobs = [partial(_run_one, run, by_key[key], numbers[key], budget[key], clear, limits[key],
+                         "memory" if total < worker_limit() else "processors") for key in wave]
+         sessions |= dict(zip(wave, _run_wave_or_block(run, jobs)))
+     run.state.pop("session_running", None)
+     run.state["purge_pending"] = any(s.report is None and not s.skipped for s in sessions.values())
+     run.save()
+     return [_record_session(run, numbers[key], sessions[key]) for key in keys]
+ 
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_run.py b/.claude/skills/execute-testing-forces/scripts/ptm_run.py
+index f8b43608..549c1caf 100644
+--- a/.claude/skills/execute-testing-forces/scripts/ptm_run.py
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_run.py
+@@ -72,20 +72,21 @@ from ptm_compare import SCOPES, advance_comparison, bindings_errors  # noqa: E40
+ from ptm_continue import (  # noqa: E402
+     read_reply,
+     record_reply,
+     reply_errors,
+     resume_paused,
+     undecided_test,
+ )
+ from ptm_diagnosis import advance_diagnosis, green_check, hand_to_builder, start_diagnosis  # noqa: E402
+ from ptm_final import advance_final  # noqa: E402
+ from ptm_formats import CHECK_KINDS, check_agent_file, check_design  # noqa: E402
++from ptm_gremlins import held_apart  # noqa: E402
+ from ptm_improve import advance_improvement, improve_check, prove, proving_test  # noqa: E402
+ from ptm_init import (  # noqa: E402
+     advance_init,
+     contract_errors,
+     dependency_errors,
+     init_gate,
+     require_built,
+     require_tools,
+ )
+ from ptm_loop import DEFECTS, next_action, restart_rounds  # noqa: E402
+@@ -119,21 +120,21 @@ class Run:
+     @property
+     def contract(self) -> dict:
+         return read_json(self.folder / CONTRACT)
+ 
+     def save_contract(self, contract: dict) -> None:
+         write_json(self.folder / CONTRACT, contract)
+ 
+     def all_tests(self) -> list[dict]:
+         """The pass-1 contract's tests, then the tests this run added, in order."""
+         contract = self.contract
+-        return contract["tests"] + contract["added_tests"]
++        return held_apart(contract["tests"] + contract["added_tests"], self.state.get("basetemp", False))
+ 
+     def tests(self) -> list[dict]:
+         """The tests this run proves: every test but those built-pieces mode left out (state `left_out`)."""
+         left_out = set(self.state.get("left_out", []))
+         return [t for t in self.all_tests() if t["id"] not in left_out]
+ 
+     def contract_tests(self) -> list[dict]:
+         """The pass-1 contract's tests this run proves (no added test, none left out), in order."""
+         left_out = set(self.state.get("left_out", []))
+         return [t for t in self.contract["tests"] if t["id"] not in left_out]
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py b/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py
+index 0a1cf1fd..e934d8df 100644
+--- a/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_concurrent.py
+@@ -20,22 +20,21 @@ from conftest import ptm_cli, ptm_state
+ from test_ptm_affected import final_ready, finish
+ from test_ptm_mutation import mutation_run
+ from test_ptm_run import ADULT, TESTS, TOTAL, run_folder
+ 
+ TIMED = ("import os, time\n\n\ndef _log(session, what):\n"
+          "    if getattr(session.config.option, 'gremlins', False) and not os.environ.get('ACTIVE_GREMLIN'):\n"
+          "        with open(os.path.join(os.path.dirname(__file__), 'sessions.log'), 'a') as log:\n"
+          "            log.write(f'{what} {time.time()} {os.getcwd()}\\n')\n\n\n"
+          "def pytest_sessionstart(session):\n    _log(session, 'start')\n\n\n"
+          "def pytest_sessionfinish(session):\n    _log(session, 'end')\n")
+-SERIAL = dict(TOTAL, in_process=False, forces={"PARALLEL": {"resources": ["a database"], "isolation": "tmp_dir",
+-                                                             "cross_process": ["a database"]}})
++SERIAL = dict(TOTAL, in_process=False, forces={"PARALLEL": {"resources": ["a database"], "isolation": "tmp_dir"}})
+ 
+ 
+ def windows(project: Path) -> list[tuple[float, float]]:
+     """Each Gremlins main session's (start, end), in start order, from the project and its mirrors."""
+     logs = [project / "sessions.log", *(run_folder(project) / "gremlins" / "mirror").glob("*/sessions.log")]
+     starts, ends = [], []
+     lines = {line for log in logs if log.is_file() for line in log.read_text(encoding="utf-8").splitlines()}
+     for line in lines:  # a mirror copies the project's log as it was: the same line twice is one event
+         what, stamp = line.split()[:2]
+         (starts if what == "start" else ends).append(float(stamp))
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py b/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py
+index be3e3654..fcd649ab 100644
+--- a/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_full_batches.py
+@@ -1,21 +1,23 @@
+ """Which tests share the full-width Gremlins session, and that no wave starts more workers than it may.
+ 
+ The sessions are real pytest-gremlins sessions on a small project; the group a test lands in is read from what the
+ run recorded, never from the grouping function alone."""
+ 
+ from __future__ import annotations
+ 
+-import json
++import signal
++from types import SimpleNamespace
+ 
+ import ptm_baseline
+ import ptm_concurrent
++import ptm_kill_guard
+ import pytest
+ from conftest import kill_logs, make_project, ptm_cli, ptm_state, run_gremlins, runs_log
+ from ptm_gremlins import Group, classify_session, group_key
+ from test_ptm_mutation import mutation_run
+ from test_ptm_run import ADULT, TOTAL
+ 
+ HOOK, PORT = "an audit hook in the test's own process", "port 9"
+ 
+ 
+ def parallel(**fields) -> dict:
+@@ -60,52 +62,78 @@ def test_judged_tests_share_one_session_that_takes_the_whole_limit(tmp_path, mon
+ 
+ def test_a_test_another_process_can_disturb_runs_beside_the_others_within_the_limit(tmp_path, monkeypatch):
+     monkeypatch.setenv("PTM_WORKERS", "2")
+     project = mutation_run(tmp_path, monkeypatch, {}, tests=(ADULT, judged(TOTAL, [HOOK])))
+     assert ptm_cli("advance")[0] == 0
+     assert ptm_state(project)["mutation"]["done"] == ["safe-in", "serial-in"]  # one advance, both at once
+     assert {s["group"]: s["workers"] for s in runs_log(project) if s["kind"] == "session"} == {
+         "safe-in": 1, "serial-in": 1}
+ 
+ 
+-@pytest.mark.parametrize("limit", [1, 2, 3, 4])
+-def test_no_wave_starts_more_workers_than_the_limit(limit):
+-    groups = ["safe-in", "safe-out", "serial-in", "serial-out"]
+-    waves = ptm_concurrent.waves(groups, limit)
+-    assert sorted(key for wave in waves for key in wave) == sorted(groups)
+-    for wave in waves:
+-        workers = sum(ptm_concurrent.split_budget(limit, wave).values())
+-        assert workers == limit if any(key.startswith("safe") for key in wave) else workers == 1
+-        assert sum(key.startswith("serial") for key in wave) <= 1
++@pytest.mark.parametrize("limit", [4, 5, 6, 7, 16])
++def test_a_wave_uses_every_worker_of_the_limit_and_no_more(limit):
++    groups = ["serial-out", "safe-out", "serial-in", "safe-in"]
++    first, second = ptm_concurrent.waves(groups)
++    assert (sorted(first), second) == (["safe-in", "safe-out", "serial-in"], ["serial-out"])  # schema D16
++    budget = ptm_concurrent.split_budget(limit, first)
++    assert sum(budget.values()) == limit and budget["serial-in"] == 1
++    assert abs(budget["safe-in"] - budget["safe-out"]) <= 1
+ 
+ 
+ def test_a_session_memory_makes_smaller_says_so_in_the_run_log(tmp_path, monkeypatch):
+     monkeypatch.setenv("PTM_WORKERS", "2")
+     project = mutation_run(tmp_path, monkeypatch, {}, tests=(ADULT, TOTAL))
+     monkeypatch.setattr(ptm_baseline, "available_memory", lambda: ptm_state(project)["memory_per_worker"])
+     assert ptm_cli("advance")[0] == 0
+     [session] = [line for line in runs_log(project) if line["kind"] == "session"]
+     assert (session["workers"], session["limit_workers"], session["limited_by"]) == (1, 2, "memory")
+ 
+ 
+-DIES = ("import os\nfrom calc.core import double\n\n\ndef test_double():\n"
+-        "    if double(2) != 4 and os.path.exists('die'):\n        os._exit(1)\n    assert double(2) == 4\n")
+-
+-
+-def test_a_mutant_whose_process_dies_is_invalid_and_never_judged_by_its_older_log(tmp_path):
+-    """pytest-timeout ends a process with os._exit(1), which Gremlins reports as a kill."""
+-    project = make_project(tmp_path / "p", {"src/calc/__init__.py": "", "tests/test_double.py": DIES,
+-                                            "src/calc/core.py": "def double(x):\n    return x * 2\n"})
+-    store = tmp_path / "store"
+-    store.mkdir()
+-    nodes = ["tests/test_double.py::test_double"]
+-    group = Group("safe-in", {nodes[0]: "T1"})
+-    first = run_gremlins(project, nodes, "src/calc/core.py", store, extra=("--gremlin-workers=1",))
+-    classes = {r["id"]: r["class"] for r in classify_session(first, store, project, group).rows}
+-    before = {p.stem for p in store.glob("*.json") if json.loads(p.read_text(encoding="utf-8"))["failed"]}
+-    assert before and before == {m for m, found in classes.items() if found == "killed"}
+-    (project / "die").write_text("", encoding="utf-8")
+-    again = classify_session(run_gremlins(project, nodes, "src/calc/core.py", store,
+-                                          extra=("--gremlin-workers=1",)), store, project, group)
+-    assert again.errors == [] and again.repair == []
+-    assert {r["id"] for r in again.rows if r["class"] == "invalid"} == before
+-    assert not [r["id"] for r in again.rows if r["class"] == "killed"]
++def mutate(project, store, body: str, *extra: str):
++    """One session over `double`, whose one test has this body: its classes and its errors."""
++    files = {"src/calc/__init__.py": "", "src/calc/core.py": "def double(x):\n    return x * 2\n",
++             "tests/test_double.py": f"import os, time\nfrom calc.core import double\n\n\ndef test_double():\n{body}"}
++    project = project if project.exists() else make_project(project, files)
++    store.mkdir(exist_ok=True)
++    node = "tests/test_double.py::test_double"
++    report = run_gremlins(project, [node], "src/calc/core.py", store, extra=("--gremlin-workers=1", *extra))
++    done = classify_session(report, store, project, Group("safe-in", {node: "T1"}))
++    return {row["id"]: row["class"] for row in done.rows}, done.errors
++
++
++def test_a_mutant_that_ends_its_process_is_refused_and_never_judged_by_its_older_log(tmp_path):
++    body = ("    if double(2) != 4 and os.path.exists('die'):\n        os._exit(1)\n    assert double(2) == 4\n")
++    classes, errors = mutate(tmp_path / "p", tmp_path / "store", body)
++    killed = {mutant for mutant, found in classes.items() if found == "killed"}
++    assert killed and not errors
++    (tmp_path / "p" / "die").write_text("", encoding="utf-8")
++    classes, errors = mutate(tmp_path / "p", tmp_path / "store", body)
++    assert not killed & {mutant for mutant, found in classes.items() if found == "killed"}
++    assert all(any(mutant in error for error in errors) for mutant in killed)  # schema D10
++
++
++@pytest.mark.parametrize("method", ["thread", "signal"])
++def test_a_mutant_that_hangs_past_the_projects_own_limit_is_a_timeout_not_a_kill(tmp_path, method):
++    """pytest-timeout would end the process (thread) or fails the test (signal): Gremlins reads both as a kill."""
++    if method == "signal" and not hasattr(signal, "SIGALRM"):
++        pytest.skip("this system has no SIGALRM, so pytest-timeout has no signal method here")
++    body = "    while double(2) != 4:\n        time.sleep(0.05)\n"
++    classes, errors = mutate(tmp_path / "p", tmp_path / "store", body, "--timeout=2", f"--timeout-method={method}",
++                             "--gremlin-mutant-timeout=6")
++    assert errors == [] and "killed" not in classes.values()
++    assert {"thread": "timeout", "signal": "invalid"}[method] in classes.values()
++
++
++@pytest.mark.parametrize("active, answer", [("g1", True), ("", None)])
++def test_only_a_mutants_process_goes_without_the_timer_that_would_end_it(monkeypatch, active, answer):
++    monkeypatch.setenv("ACTIVE_GREMLIN", active)
++    assert ptm_kill_guard.pytest_timeout_set_timer(None, SimpleNamespace(method="thread")) is answer
++    assert ptm_kill_guard.pytest_timeout_set_timer(None, SimpleNamespace(method="signal")) is None
++
++
++def test_a_test_nobody_judged_runs_alone_and_says_so(tmp_path, monkeypatch):
++    unanswered = dict(TOTAL, forces={"PARALLEL": {"resources": [HOOK], "isolation": "none"}})
++    project = mutation_run(tmp_path, monkeypatch, {}, tests=(ADULT, unanswered))
++    code, out = ptm_cli("advance")
++    assert code == 0, out
++    assert ptm_state(project)["mutation"]["done"] == ["safe-in", "serial-in"]
++    assert "1 tests may not join the full batches because nobody answered `cross_process`: T2" in out
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py b/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py
+index 40bed7d1..2dc81194 100644
+--- a/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_worker_limit.py
+@@ -39,28 +39,28 @@ def machine(monkeypatch):
+     (16, "16", 16),
+     (4, "9", 4),  # never more than the machine has
+     (96, "64", 64),
+ ])
+ def test_every_pool_stays_within_the_limit(machine, cpus, limit, workers):
+     machine(cpus, 1024 * GIB, limit)
+     run = SimpleNamespace(state={"memory_per_worker": GIB})
+     assert tf_tests_phase.red_workers(200) == workers
+     assert ptm_baseline.worker_count(200, GIB) == workers
+     assert ptm_mutation.workers_for(run, Group("safe-in", {})) == workers
+-    assert ptm_baseline.batch_count(200, GIB, 1024 * GIB, cpus, 0.0) == workers
++    assert ptm_baseline.batch_count(200, GIB, 1024 * GIB, cpus, 0.0) == max(2, workers)  # schema D22's floor
+ 
+ 
+-def test_the_floor_of_two_suite_batches_never_passes_the_limit(machine):
+-    machine(16, 1024 * GIB, "1")
+-    assert ptm_baseline.batch_count(8, GIB, 1024 * GIB, 16, 16.0) == 1
+-    machine(16, 1024 * GIB, "2")
+-    assert ptm_baseline.batch_count(8, GIB, 1024 * GIB, 16, 16.0) == 2
++@pytest.mark.parametrize("limit", ["1", "2", "5"])
++def test_a_busy_machine_still_gets_two_suite_batches_whatever_the_limit(machine, limit):
++    machine(16, 1024 * GIB, limit)
++    assert ptm_baseline.batch_count(8, GIB, 1024 * GIB, 16, 16.0) == 2  # schema D22
++    assert ptm_baseline.batch_count(1, GIB, 1024 * GIB, 16, 16.0) == 1
+ 
+ 
+ @pytest.mark.parametrize("limit", ["0", "-2", "2.5", "all", " ", ""])
+ def test_a_limit_that_is_no_positive_whole_number_is_refused(machine, limit):
+     machine(16, 1024 * GIB, limit)
+     with pytest.raises(GateError, match="PTM_WORKERS"):
+         ptm_baseline.worker_count(200, GIB)
+ 
+ 
+ @pytest.mark.parametrize("free, jobs, workers, told", [
+diff --git a/.claude/skills/testing-forces/references/schema.md b/.claude/skills/testing-forces/references/schema.md
+index b0846c6e..039af68a 100644
+--- a/.claude/skills/testing-forces/references/schema.md
++++ b/.claude/skills/testing-forces/references/schema.md
+@@ -76,23 +76,33 @@ for the second pass, whose targets are the stub files; nothing installs or runs
+ One item per diagram box, in this order. Each lists every test id of the contract exactly once,
+ with the item's fields. These are determinations recorded for the second pass; `MUTATION` is also
+ read in this pass by the design check (`expected_kills`), and `PARALLEL` by the final gate ("The red
+ check").
+ 
+ | Item | Fields per test |
+ |---|---|
+ | `INCREMENTAL` | `tier`: `every_change` (cheap, runs on every change) or `checkpoint` (slow or integration, runs at integration checkpoints); `impact_note`: a dependency the stubs will not show (a config file, a data file, an env-driven branch), may be absent or empty |
+ | `MUTATION` | `mutation`: `required` or `not_required` (pure wiring, class-only); `reason` |
+ | `IMPROVEMENT` | `improvement`: `watch` (its kills look weak or fragile: an assertion on a derived value, a loose comparison, an out-of-process seam) or `none`; `reason`. No survivors exist yet, so no pardons |
+-| `PARALLEL` | `resources`: what it touches that another test may also touch (a database, a file path, a port, an env var, global state), may be empty; `isolation`: `none`, `tmp_dir` (its own temporary directory) or `own_process`; `serial_with`: the tests it must not run beside, may be empty |
++| `PARALLEL` | `resources`: what it touches that another test may also touch (a database, a file path, a port, an env var, global state), may be empty; `isolation`: `none`, `tmp_dir` (its own temporary directory) or `own_process`; `serial_with`: the tests it must not run beside, may be empty; `cross_process`: see below |
+ 
+ `serial_with` names only other tests of the contract, and is symmetric: if T1 lists T2, T2 lists T1.
++`cross_process` lists those of the test's `resources` that one pytest process running this contract's
++tests could change, hold or observe while another one runs in the same project folder, as the same
++user, at the same time. A default place the code falls back to when it is wrong (a home folder, a fixed
++port) counts, unless the test points that default itself into its own folder. `[]` is an audited claim,
++and it claims two more things, for such a test then shares its process with more tests: the test or its
++fixtures, never the code under test, undo or neutralise every change of process state, even when that
++code fails; and no time limit inside the test can end it merely because every processor is busy. With
++`[]` a test with resources runs beside others, and in the full mutation batches. The field may be
++absent, as in every older contract: the test then runs as if it could disturb others, and the schedule
++names it. (Owner's rule, 2026-12-26: after an audit, mutation tests that share a resource can run in the full batches.)
+ `tf_run.py` merges each item into the contract as `tests[].forces.<item in lower case>`.
+ 
+ ## Behaviour (`behaviours/B<k>/r<n>.json`)
+ 
+ ```json
+ {
+   "round": 1,
+   "behaviour": "B1",
+   "tests": [{
+     "title": "two lines sum",
+@@ -239,24 +249,25 @@ Every red check that runs writes `evidence/red/T<k>.json`:
+ A record holds while every digest it names equals the digest now. Then `red-check`, `advance` and
+ the final gate read it instead of running pytest again, a failing record (`outcome` `not_red`)
+ included, so code-commander's focused verification and completion audit re-execute the exit gate
+ without a second run. A run that could not execute (a timeout, no report) is never recorded.
+ Every run and every reuse is a line of `evidence/runs.jsonl` (`kind`, `item`, `ran`, `why`), and
+ the final gate writes `evidence/final-gate.json` (`selected`: the tests it ran, `reused`,
+ `workers`, `memory_measured`, `seconds`). `tf_run.py --full <command>` reuses no record.
+ 
+ The final gate runs the stub check first, then the stale tests' red checks concurrently, each still its own
+ pytest subprocess with its own report file and timeout, on one worker per CPU, fewer when
+-available memory is below 200 MiB per worker (`red_workers`, `tf_tests_phase.py`). Where the platform
++available memory is below 200 MiB per worker, and never above the setting `PTM_WORKERS` (the most test
++processes at once) when the environment holds one (`red_workers`, `tf_tests_phase.py`). Where the platform
+ cannot measure free memory (macOS), the workers follow the CPUs alone: the gate prints a notice and
+ records `memory_measured` false. It reads
+ each test's `forces.parallel`:
+ - two tests where either lists the other in `serial_with` never run at the same time;
+-- a test with isolation `none` and a non-empty `resources` runs alone: nothing keeps what it
+-  touches apart from another test. `tmp_dir` and `own_process` tests run beside others (each red
++- a test with isolation `none` and a non-empty `resources` runs alone, unless `cross_process` is `[]`:
++  nothing keeps what it touches apart from another test. `tmp_dir` and `own_process` tests run beside others (each red
+   check is already its own process); a resource their isolation does not cover is the evaluator's
+   `serial_with`, as in the example above;
+ - a test without `forces.parallel` (a contract older than FORCES) runs alone.
+ 
+ Its errors are reported in contract order, whatever order the runs finish in, so the gate's output
+ and its BLOCKED reason stay the same from run to run. `advance`'s red check of the current test is
+ one run, as before.
+diff --git a/.claude/skills/testing-forces/scripts/tf_formats.py b/.claude/skills/testing-forces/scripts/tf_formats.py
+index 2ae90496..52d3593e 100644
+--- a/.claude/skills/testing-forces/scripts/tf_formats.py
++++ b/.claude/skills/testing-forces/scripts/tf_formats.py
+@@ -215,26 +215,23 @@ def _forces_entry(entry: dict, where: str, item: str) -> list[str]:
+     for name, allowed in choices.items():
+         if isinstance(entry.get(name), str) and entry[name] and entry[name] not in allowed:
+             errors.append(f"{where}.{name}: one of {', '.join(allowed)}")
+     for name in ("resources", "serial_with", "cross_process"):
+         if isinstance(entry.get(name), list):
+             errors += _strings(entry[name], f"{where}.{name}")
+     return errors + (cross_process_errors(entry, where) if item == "PARALLEL" else [])
+ 
+ 
+ def cross_process_errors(parallel: dict, where: str) -> list[str]:
+-    """Which listed resources another pytest process can reach: required once a resource is listed, and
+-    naming only listed ones, so no test is kept apart, or let beside others, without a judgement."""
++    """Which listed resources another pytest process can reach: only listed ones. No answer is valid, for contracts
++    are older than the question: the test then runs apart, and every schedule says so."""
+     resources, reachable = parallel.get("resources") or [], parallel.get("cross_process")
+-    if reachable is None:
+-        return [f"{where}: missing field 'cross_process' (the resources another process can reach; [] if none)"
+-                ] if resources else []
+     if not isinstance(resources, list) or not isinstance(reachable, list):
+         return []  # the type error is already reported
+     return [f"{where}.cross_process: {name!r} is not one of its resources" for name in reachable
+             if name not in resources]
+ 
+ 
+ def _serial_conflicts(entries: dict[str, dict], test_ids: list[str]) -> list[str]:
+     """`serial_with` names real other tests, and a conflict is listed by both of its tests."""
+     errors = []
+     for test_id, entry in entries.items():
+diff --git a/.claude/skills/deploy-testing-forces/tests/test_lt_amend_answers.py b/.claude/skills/deploy-testing-forces/tests/test_lt_amend_answers.py
+new file mode 100644
+index 00000000..b584fbc2
+--- /dev/null
++++ b/.claude/skills/deploy-testing-forces/tests/test_lt_amend_answers.py
+@@ -0,0 +1,161 @@
++"""`cross_process`, the audited answer that lets a test with shared resources into pass 2's full batches:
++a row may carry it, and a finished contract gains it through `amend-parallel` without a test, a red
++check or an earlier copy of the contract changing."""
++
++from __future__ import annotations
++
++import json
++
++import pytest
++from conftest import SEAM, amendment, finding, split_evaluation, split_write, state_of, widen_stubs
++from test_lt_amend import BEFORE, cli, contract_bytes, contract_of, reach_done, submit
++from test_lt_amend import run as run  # noqa: PLC0414  the fixture
++from test_lt_scope import (
++    done_project as done_project,  # noqa: PLC0414
++)
++from test_lt_scope import parent as parent  # noqa: PLC0414
++from test_lt_scope import rows, scoped, t5_added, to_done
++
++LEDGER = "ledger file"
++
++
++def finished(folder, *, answers: dict[str, list[str]] | None = None):
++    """A DONE run whose T2 reaches a shared file through its own row."""
++    write = split_write()
++    write["tests"][1]["resources"] = [LEDGER]
++    for row in write["tests"]:
++        if row["id"] in (answers or {}):
++            row["cross_process"] = answers[row["id"]]
++    reach_done(folder, split_evaluation(), write)
++    return folder
++
++
++def answered(folder, answers: dict[str, object], round_no: int = 1) -> dict:
++    doc = amendment(folder, tests={"T2": [LEDGER]}, round_no=round_no)
++    for test in doc["tests"]:
++        if test["id"] in answers:
++            test["cross_process"] = answers[test["id"]]
++    return doc
++
++
++def parallel(folder, test_id: str = "T2") -> dict:
++    return next(t for t in contract_of(folder)["tests"] if t["id"] == test_id)["forces"]["parallel"]
++
++
++def group(folder, test_id: str = "T2") -> str:
++    from ptm_gremlins import group_key
++
++    return group_key(next(t for t in contract_of(folder)["tests"] if t["id"] == test_id))
++
++
++@pytest.mark.parametrize(("answers", "expected", "pass_2"), [
++    ({}, None, "serial-in"), ({"T2": []}, [], "safe-in"), ({"T2": [LEDGER]}, [LEDGER], "serial-in")])
++def test_a_rows_answer_reaches_the_contract_and_a_missing_one_stays_missing(run, answers, expected, pass_2):
++    finished(run, answers=answers)
++    assert (parallel(run).get("cross_process"), group(run)) == (expected, pass_2)
++    assert "cross_process" not in parallel(run, "T1")
++    assert ("cross_process` for T2," in cli(run, "status")[1]) == (not answers)
++
++
++def test_a_row_answering_about_a_resource_it_does_not_reach_is_refused(run):
++    with pytest.raises(AssertionError, match="T2.cross_process names a port, not among"):
++        finished(run, answers={"T2": ["a port"]})
++
++
++def test_a_finished_contract_gains_the_answer_and_nothing_else(run):
++    finished(run)
++    old = json.loads(contract_bytes(run))
++    assert cli(run, "amend-parallel")[0] == 0
++    code, out = submit(run, answered(run, {"T2": []}))
++    assert code == 0 and group(run) == "safe-in", out
++    new = contract_of(run)
++    assert parallel(run).pop("cross_process") == []
++    del new["tests"][1]["forces"]["parallel"]["cross_process"]
++    assert new == old
++    assert cli(run, "amend-parallel")[0] == 1  # every test is answered now
++
++
++@pytest.mark.parametrize(("answer", "why"), [
++    (["a port"], "names a port, not among"), ("none", "cross_process: must be a list"), ([1], "cross_process")])
++def test_an_amendment_with_a_wrong_answer_is_refused_and_the_contract_kept(run, answer, why):
++    finished(run)
++    old = contract_bytes(run)
++    cli(run, "amend-parallel")
++    code, out = submit(run, answered(run, {"T2": answer}))
++    assert code == 1 and why in out and state_of(run)["phase"] == "AMEND"
++    assert contract_bytes(run) == old
++
++
++def test_an_answer_may_name_a_resource_only_a_widened_stub_reaches(run):
++    """The contract on disk decides what a test reaches, as the rebuild does."""
++    second = {"name": "billing.cache.round_cents", "path": "src/billing/cache.py", "symbol": "round_cents",
++              "signature": "def round_cents(value)", "resources": ["cache"]}
++    evaluation = split_evaluation()
++    evaluation["seams"].append(second)
++    write = split_write()
++    write["tests"][1]["resources"] = [LEDGER]
++    reach_done(run, evaluation, write)
++    widen_stubs(run, {"T2": [{k: second[k] for k in ("path", "symbol", "signature")}]})
++    cli(run, "amend-parallel")
++    doc = answered(run, {"T2": ["cache"]})
++    next(s for s in doc["seams"] if s["name"] == second["name"])["resources"] = ["cache"]
++    code, out = submit(run, doc)
++    assert code == 0 and parallel(run)["cross_process"] == ["cache"], out
++
++
++def test_a_second_amendment_keeps_the_first_copy_and_has_rounds_of_its_own(run):
++    finished(run)
++    first = contract_bytes(run)
++    cli(run, "amend-parallel")
++    submit(run, answered(run, {}), [finding("F1", "major")])
++    assert submit(run, answered(run, {}, 2), round_no=2)[0] == 0  # accepted, T2 still unanswered
++    between, record = contract_bytes(run), state_of(run)["amendment"]
++    assert cli(run, "amend-parallel")[0] == 0 and state_of(run)["amendment"]["round"] == 3
++    for n in range(3, 12):
++        submit(run, answered(run, {"T2": []}, n), [finding("F1", "major")], round_no=n)
++    code, out = submit(run, answered(run, {"T2": []}, 12), round_no=12)  # its tenth round
++    assert code == 0 and group(run) == "safe-in", out
++    assert (run / BEFORE).read_bytes() == first
++    assert (run / "amend" / "test_contract.before-12.json").read_bytes() == between
++    state = state_of(run)
++    assert state["amendments"] == [record] and state["amendment"]["before"] == "amend/test_contract.before-12.json"
++
++
++def test_a_second_amendment_is_blocked_after_ten_rounds_of_its_own(run):
++    finished(run)
++    cli(run, "amend-parallel")
++    submit(run, answered(run, {}))
++    cli(run, "amend-parallel")
++    for n in range(2, 12):
++        assert state_of(run)["phase"] == "AMEND"
++        submit(run, answered(run, {"T2": []}, n), [finding("F1", "major")], round_no=n)
++    assert "10 rounds" in state_of(run)["amendment"]["blocked"]
++
++
++def test_a_contract_with_a_merged_scoped_entry_can_be_amended(parent):
++    row = dict(t5_added(), resources=[LEDGER])
++    folder = scoped(parent, "T5")
++    code, out = cli(parent, "amend-parallel")
++    assert code == 1  # nothing is unanswered yet
++    assert to_done(folder, [row])[0] == 0
++    before = contract_of(parent)
++    assert parallel(parent, "T5")["resources"] == [LEDGER]
++    code, out = cli(parent, "amend-parallel")
++    assert code == 0, out
++    doc = answered(parent, {})
++    doc["tests"].append({"id": "T5", "resources": [LEDGER], "cross_process": [], "evidence": "its test file"})
++    code, out = submit(parent, doc)
++    assert code == 0 and parallel(parent, "T5")["cross_process"] == [], out
++    after = contract_of(parent)
++    assert (after["component"], after["test_deps"]) == (before["component"], before["test_deps"])
++    assert [t["id"] for t in after["tests"]] == [t["id"] for t in before["tests"]]
++
++
++def test_no_amendment_opens_while_a_scoped_run_would_still_merge(run):
++    finished(run)
++    folder = scoped(run, "T4")
++    code, out = cli(run, "amend-parallel")
++    assert code == 1 and f"the scoped run {folder.name} is unfinished" in out
++    assert to_done(folder, rows("T4"))[0] == 0
++    assert cli(run, "amend-parallel")[0] == 0
++    assert SEAM["name"]
+diff --git a/.claude/skills/execute-testing-forces/scripts/ptm_meet.py b/.claude/skills/execute-testing-forces/scripts/ptm_meet.py
+new file mode 100644
+index 00000000..274cd9be
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/scripts/ptm_meet.py
+@@ -0,0 +1,114 @@
++"""Two copies of one test that really meet: the proof behind an audited `cross_process: []`.
++
++INTENT: Show on the real code that a second copy of a test disturbs nothing the first holds. Processes that merely
++    overlap prove little: their test bodies may last a millisecond and never meet.
++OWNS: As a command, starting two pytest processes of one test and making their two results one; as a pytest plugin in
++    each of them, waiting for the other before each case's setup and again before its teardown, so that what one
++    holds during a case exists while the other runs it.
++INPUTS: `python ptm_meet.py <pytest command>`, the command naming its report as `--junitxml=<path>`; for the plugin,
++    `PTM_MEET` (a folder of the pair) and `PTM_MEET_AS` (`0` or `1`).
++OUTPUTS: The report at that path: the first copy's when both passed, else the failing one's; none, with the reason
++    printed, when a copy wrote none or the two did not meet at every case. Exit 0 only when both passed and met.
++INVARIANTS: Without `PTM_MEET` the plugin does nothing. A copy never waits for one that has ended, nor again after a
++    wait ran out.
++EXCLUDES: Which tests need this and what a missing report means (ptm_copies.py); ending the pair (ptm_backend.py).
++DEPENDS_ON: pytest and the standard library only: it runs in the target project's interpreter.
++SOURCE_OF_TRUTH: the owner, 2026-12-26: after an audit, mutation tests that share a resource can run in the full batches, on
++    the condition of a first run of a test's copies together on the real code; references/schema.md D26.
++"""
++
++from __future__ import annotations
++
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++import pytest
++
++WAIT_S = 60.0  # for the other copy; they start together, so only a stopped or starved machine needs more
++SPIN_S = 1.0  # without pauses this long, so both go on within a fraction of a millisecond
++REPORT = "--junitxml="
++APART, ENDED = "apart", "ended"
++_case = 0
++
++
++def _arrive_and_wait(gate: str) -> None:
++    """Say this copy is at `gate` and return once the other is there too, or has ended, or the wait ran out."""
++    if not (folder := os.environ.get("PTM_MEET")):
++        return
++    pair, me = Path(folder), os.environ["PTM_MEET_AS"]
++    other = "1" if me == "0" else "0"
++    (pair / f"{gate}-{me}").touch()
++    began = time.monotonic()
++    while not ((pair / f"{gate}-{other}").exists() or (pair / f"{ENDED}-{other}").exists() or (pair / APART).exists()):
++        waited = time.monotonic() - began
++        if waited > WAIT_S:
++            (pair / APART).touch()
++        time.sleep(0 if waited < SPIN_S else 0.01)
++
++
++@pytest.hookimpl(tryfirst=True)
++def pytest_runtestloop(session) -> None:
++    _arrive_and_wait("loop")  # takes up the difference in start-up, before any case's own time limit counts
++
++
++@pytest.hookimpl(tryfirst=True)
++def pytest_runtest_setup(item) -> None:
++    global _case
++    _case += 1
++    _arrive_and_wait(f"setup{_case}")
++
++
++@pytest.hookimpl(tryfirst=True)
++def pytest_runtest_teardown(item) -> None:
++    _arrive_and_wait(f"teardown{_case}")
++
++
++def pytest_unconfigure(config) -> None:
++    if folder := os.environ.get("PTM_MEET"):
++        Path(folder, f"{ENDED}-{os.environ['PTM_MEET_AS']}").touch()
++
++
++def _start(command: list[str], report: Path, pair: Path, me: int) -> subprocess.Popen:
++    argv = [f"{REPORT}{report}" if arg.startswith(REPORT) else arg for arg in command]
++    paths = filter(None, [str(Path(__file__).resolve().parent), os.environ.get("PYTHONPATH")])
++    env = os.environ | {"PTM_MEET": str(pair), "PTM_MEET_AS": str(me), "PYTHONPATH": os.pathsep.join(paths)}
++    return subprocess.Popen([*argv, "-p", "ptm_meet"], env=env, stdin=subprocess.DEVNULL)
++
++
++def _why_apart(pair: Path) -> str | None:
++    """Why the two copies, both green, did not meet at every case; None when they did."""
++    cases = [len(list(pair.glob(f"teardown*-{me}"))) for me in (0, 1)]
++    if (pair / APART).exists():
++        return f"one waited {WAIT_S:.0f}s for the other"
++    return None if cases[0] == cases[1] > 0 else f"they ran {cases[0]} and {cases[1]} cases"
++
++
++def main(command: list[str]) -> int:
++    report = Path(next(arg for arg in command if arg.startswith(REPORT)).removeprefix(REPORT))
++    pair = Path(tempfile.mkdtemp(prefix="ptm-meet-"))
++    try:
++        reports = [report, pair / "second.xml"]
++        copies = [_start(command, path, pair, me) for me, path in enumerate(reports)]
++        codes = [copy.wait() for copy in copies]
++        missing = [str(me + 1) for me, path in enumerate(reports) if not path.is_file()]
++        why = f"copy {' and '.join(missing)} wrote no report" if missing else None
++        if why is None and codes == [0, 0]:
++            why = _why_apart(pair)
++        if why:
++            report.unlink(missing_ok=True)
++            print(f"The two copies did not run together: {why} (exits {codes}).", flush=True)
++            return 1
++        if codes[0] == 0 and codes[1] != 0:
++            shutil.copyfile(reports[1], report)
++        return codes[0] or codes[1]
++    finally:
++        shutil.rmtree(pair, ignore_errors=True)
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/.claude/skills/execute-testing-forces/tests/test_ptm_meet.py b/.claude/skills/execute-testing-forces/tests/test_ptm_meet.py
+new file mode 100644
+index 00000000..24d0b215
+--- /dev/null
++++ b/.claude/skills/execute-testing-forces/tests/test_ptm_meet.py
+@@ -0,0 +1,102 @@
++"""A test judged free of other processes joins the full batch only after two of its copies really met on the real code.
++
++The runs are the skill's own BASELINE on real projects. With PTM_WORKERS=1 no two runner items overlap, so only the
++pair can show a wrong judgement; the same test left unjudged is the control that it passes by itself."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++
++import ptm_meet
++import pytest
++from conftest import SCRIPTS, make_project, ptm_cli, ptm_state
++from test_ptm_run import ADULT, TOTAL, init, project_with, run_folder
++
++HOLD = "HERE = pathlib.Path(__file__).parent / 'held'\n"
++TAKE, FREE = "os.close(os.open(HERE, os.O_CREAT | os.O_EXCL))", "os.unlink(HERE)"
++HEAD = f"import os, pathlib, time\nimport pytest\nfrom calc.core import total\n\n{HOLD}\n\n"
++IN_A_FIXTURE = (f"{HEAD}@pytest.fixture\ndef held():\n    {TAKE}\n    yield\n    {FREE}\n\n\n"
++                "def test_total(held):\n    assert total(2, 3) == 5\n")
++IN_THE_BODY = (f"{HEAD}def test_total():\n    {TAKE}\n    try:\n        time.sleep(0.1)\n"
++               f"        assert total(2, 3) == 5\n    finally:\n        {FREE}\n")
++HARMLESS = f"{HEAD}def test_total(monkeypatch):\n    monkeypatch.setenv('LANG', 'C')\n    assert total(2, 3) == 5\n"
++
++
++def with_resource(cross_process: list[str] | None) -> dict:
++    answer = {} if cross_process is None else {"cross_process": cross_process}
++    return dict(TOTAL, forces={"PARALLEL": {"resources": ["the file"], "isolation": "none", **answer}})
++
++
++def verdict(tmp_path, monkeypatch, body: str, cross_process: list[str] | None, files=None) -> str:
++    monkeypatch.setenv("PTM_WORKERS", "1")
++    files = {"tests/test_total.py": body, **(files or {})}
++    project, contract = project_with(tmp_path, files, [ADULT, with_resource(cross_process)], monkeypatch)
++    init(project, contract)
++    ptm_cli("advance")
++    record = run_folder(project) / "runs" / "checkpoint-1.json"
++    return json.loads(record.read_text(encoding="utf-8"))["tests"]["T2"]["verdict"] if record.is_file() else "none"
++
++
++@pytest.mark.parametrize("body", [IN_A_FIXTURE, IN_THE_BODY], ids=["a fixture holds it", "the body holds it"])
++def test_a_wrong_judgement_never_passes_baseline(tmp_path, monkeypatch, body):
++    assert verdict(tmp_path / "judged", monkeypatch, body, []) not in ("green", "none")
++    assert verdict(tmp_path / "unjudged", monkeypatch, body, None) == "green"
++    assert verdict(tmp_path / "reachable", monkeypatch, body, ["the file"]) == "green"
++
++
++def test_a_right_judgement_passes_baseline_at_a_limit_of_one(tmp_path, monkeypatch):
++    assert verdict(tmp_path, monkeypatch, HARMLESS, []) == "green"
++
++
++def test_a_pair_that_did_not_meet_is_no_verdict_and_no_green(tmp_path, monkeypatch):
++    second_dies = "import os\nif os.environ.get('PTM_MEET_AS') == '1':\n    os._exit(0)\n"
++    assert verdict(tmp_path, monkeypatch, HARMLESS, [], {"conftest.py": second_dies}) == "none"
++
++
++CASES = ("import os\nimport pytest\n\n\n@pytest.mark.parametrize('n', range(3))\ndef test_n(n):\n"
++         "    assert not (n == 1 and os.environ.get('PTM_MEET_AS') == os.environ.get('RED'))\n")
++SKEWED = ("import os\n\n\ndef pytest_collection_modifyitems(items):\n"
++          "    if os.environ['PTM_MEET_AS'] == os.environ.get('SHORT'):\n        del items[-1]\n")
++
++
++@pytest.mark.parametrize("setting, code, failed, said", [
++    ({}, 0, 0, ""), ({"RED": "0"}, 1, 1, ""), ({"RED": "1"}, 1, 1, ""),
++    ({"SHORT": "0"}, 1, None, "they ran 2 and 3 cases"), ({"SHORT": "1"}, 1, None, "they ran 3 and 2 cases")])
++def test_the_pair_gives_one_result(tmp_path, monkeypatch, setting, code, failed, said):
++    project = make_project(tmp_path / "p", {"tests/test_n.py": CASES, "conftest.py": SKEWED})
++    for name, value in setting.items():
++        monkeypatch.setenv(name, value)
++    report = tmp_path / "r.xml"
++    command = [sys.executable, "-m", "pytest", "tests/test_n.py", "-q", "-p", "no:cacheprovider", f"--junitxml={report}"]
++    done = subprocess.run([sys.executable, str(SCRIPTS / "ptm_meet.py"), *command], cwd=project, capture_output=True,
++                          text=True, timeout=300, check=False)
++    assert (done.returncode, said in done.stdout) == (code, True), done.stdout + done.stderr
++    assert report.is_file() == (failed is not None)
++    if failed is not None:
++        text = report.read_text(encoding="utf-8")
++        assert 'tests="3"' in text and f'failures="{failed}"' in text
++
++
++def test_a_copy_waits_a_limited_time_and_only_once(tmp_path, monkeypatch):
++    monkeypatch.setenv("PTM_MEET", str(tmp_path))
++    monkeypatch.setenv("PTM_MEET_AS", "0")
++    monkeypatch.setattr(ptm_meet, "WAIT_S", 0.2)
++    ptm_meet._arrive_and_wait("setup1")
++    assert (tmp_path / "apart").exists()
++    monkeypatch.setattr(ptm_meet, "WAIT_S", 10**6)
++    ptm_meet._arrive_and_wait("setup2")  # returns at once
++
++
++@pytest.mark.parametrize("options, group", [("", "safe-in"), ("addopts = '--basetemp=shared'\n", "serial-in")])
++def test_one_basetemp_for_every_process_keeps_judged_tests_apart(tmp_path, monkeypatch, options, group):
++    from ptm_gremlins import group_key
++    from ptm_run import Run
++
++    pyproject = '[tool.pytest.ini_options]\npythonpath = ["src"]\ntestpaths = ["tests"]\n' + options
++    project, contract = project_with(tmp_path, {"pyproject.toml": pyproject}, [ADULT, with_resource([])], monkeypatch)
++    code, out = init(project, contract)
++    assert code == 0, out
++    assert ("--basetemp" in out) == bool(options) == ptm_state(project)["basetemp"]
++    assert [group_key(test) for test in Run(run_folder(project)).tests()] == ["safe-in", group]

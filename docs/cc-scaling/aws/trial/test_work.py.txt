@@ -1,0 +1,70 @@
+"""work.py: which steps run, when they stop, what each one's line says and which exit code the VM sees."""
+import json, sys
+import pytest
+import work
+
+
+class Recorded:
+    """Stands for Steps: notes each step; `advance` moves the run through `phases`; a step named in `fail` returns 3."""
+    def __init__(self, home, phases=("BASELINE", "MUTATION", "COMPARISON"), mutants=True, fail=""):
+        self.run_folder, self.phases, self.mutants, self.fail = home / "project/.proving_tests/trial", list(phases), mutants, fail
+        self.names, self.commands = [], []
+
+    def run(self, name, command, cwd):
+        self.names.append(name), self.commands.append(command)
+        if name == self.fail:
+            return 3
+        if name == "init" or name.startswith("advance"):
+            self.run_folder.mkdir(parents=True, exist_ok=True)
+            (self.run_folder / "state.json").write_text(json.dumps({"phase": self.phases.pop(0) if len(self.phases) > 1 else self.phases[0]}))
+            if self.mutants and len(self.phases) == 1:
+                (self.run_folder / "mutants.json").write_text("{}")
+        return 0
+
+
+def test_it_ends_well_when_the_mutants_are_classified_and_the_next_phase_needs_an_agent(tmp_path):
+    steps = Recorded(tmp_path)
+    assert work.work(tmp_path, steps) == 0
+    assert steps.names == ["environment", "tools", "init", "advance-baseline", "advance-mutation"]
+    assert str(tmp_path / "project/contract.json") in steps.commands[2]
+
+
+@pytest.mark.parametrize("phases, mutants", [(["BASELINE", "DIAGNOSIS"], False), (["BASELINE", "BLOCKED"], False), (["BASELINE", "MUTATION", "BLOCKED"], False)])
+def test_a_phase_that_needs_an_agent_stops_it_and_without_mutants_it_failed(tmp_path, phases, mutants):
+    steps = Recorded(tmp_path, phases, mutants)
+    assert work.work(tmp_path, steps) == 1 and len(steps.names) == 3 + len(phases) - 1
+
+
+def test_a_mutation_that_never_ends_stops_after_the_most_advances_and_failed(tmp_path):
+    steps = Recorded(tmp_path, ["MUTATION"], mutants=True)
+    assert work.work(tmp_path, steps) == 1 and steps.names.count("advance-mutation") == work.MOST_ADVANCES
+
+
+@pytest.mark.parametrize("fail, ran", [("environment", 1), ("tools", 2), ("init", 3)])
+def test_a_failed_setup_step_gives_its_code_and_nothing_runs_after_it(tmp_path, fail, ran):
+    steps = Recorded(tmp_path, fail=fail)
+    assert work.work(tmp_path, steps) == 3 and len(steps.names) == ran
+
+
+def test_a_line_holds_the_steps_own_time_and_is_on_disk_before_the_next_step(tmp_path, monkeypatch, capsys):
+    used = iter([{"cpu": 10.0, "cpu_kernel": 1.0}, {"cpu": 12.5, "cpu_kernel": 1.25}, {"cpu": 12.5, "cpu_kernel": 1.25}, {"cpu": 13.0, "cpu_kernel": 1.5}])
+    monkeypatch.setattr(work, "processor_seconds", lambda: next(used))
+    steps = work.Steps(tmp_path)
+    assert steps.run("first", [sys.executable, "-c", "print('one'); raise SystemExit(4)"], tmp_path) == 4
+    copy = "import pathlib; print(pathlib.Path('steps.jsonl').read_text() + pathlib.Path('01-first.txt').read_text())"
+    assert steps.run("second", [sys.executable, "-c", copy], tmp_path) == 0
+    seen = (tmp_path / "02-second.txt").read_text()
+    assert '"step": "first"' in seen and "one" in seen
+    lines = [json.loads(line) for line in (tmp_path / "steps.jsonl").read_text().splitlines()]
+    assert [(x["step"], x["code"], x["cpu"], x["cpu_kernel"]) for x in lines] == [("first", 4, 2.5, 0.25), ("second", 0, 0.5, 0.25)]
+
+
+def test_the_processor_time_is_read_from_the_services_own_count(tmp_path, monkeypatch):
+    own = work.Path("/proc/self/cgroup")
+    if not own.is_file():
+        pytest.skip("Linux only")
+    folder = tmp_path / own.read_text().strip().rpartition(":")[2].lstrip("/")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "cpu.stat").write_text("usage_usec 2500000\nuser_usec 2000000\nsystem_usec 500000\n")
+    monkeypatch.setattr(work, "CGROUP", tmp_path)
+    assert work.processor_seconds() == {"cpu": 2.5, "cpu_kernel": 0.5}

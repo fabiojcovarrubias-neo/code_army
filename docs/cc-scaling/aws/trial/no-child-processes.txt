@@ -1,0 +1,6 @@
+Can a test of this trial start a mutated file with `python -m`, which pytest-gremlins 1.15.1 can't do correctly? No.
+1. By reading, 26 December 2026: the test files, their helpers and the four production files hold no call that starts a process.
+2. By running, 26 December 2026, 2:25 AM, on Linux: all 128 cases of T1 to T13 ran with an audit hook (sys.addaudithook) in their
+   pytest process that records every start of a process, by a library too (subprocess.Popen, os.system, os.exec, os.posix_spawn,
+   os.spawn, os.fork, os.forkpty, pty.spawn). 128 passed, 108,351 events seen, no start among them.
+   Control: a test that runs `python -m this` was recorded by the same hook.

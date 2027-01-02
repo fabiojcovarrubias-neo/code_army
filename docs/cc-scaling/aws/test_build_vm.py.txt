@@ -1,0 +1,155 @@
+"""The switch-off that build_vm.sh installs, and the order it works in, run as the script writes them. Only system paths move to a
+folder of the test, and the system commands are stand-ins that record how they were called."""
+import re, subprocess, sys
+from pathlib import Path
+import pytest
+
+SCRIPT = Path(__file__).with_name("build_vm.sh")
+TEXT = SCRIPT.read_text(encoding="utf-8")
+BASH = "C:/Program Files/Git/bin/bash.exe" if sys.platform == "win32" else "bash"
+WATCH = re.search(r"cat > /opt/ptm/bin/watch <<'WATCH'\n(.*?)\nWATCH\n", TEXT, re.S).group(1)
+NUMBERS = {name: int(value) for name, value in re.findall(r"^(idle_s|stuck_s|cpu_s|stop_s)=(\d+)", WATCH, re.M)}
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def read(path):
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def check(tmp, *, up, cpus=16, active=False, building=False, used_ms=0, **marks):
+    """One check at `up` seconds: (the reason it switched off, or "", the marks it left)."""
+    write(tmp / "watch", WATCH.replace("/proc/uptime", "uptime").replace("/run/ptm", "run"))
+    write(tmp / "uptime", f"{up}.17 1.0\n")
+    for name, value in marks.items():
+        write(tmp / "run" / name, f"{value}\n")
+    stubs = f"""
+systemctl() {{ case "$*" in
+  "--quiet is-active ptm-build.service") return {0 if building else 3};;
+  "--quiet is-active ptm-cmd-*.service") return {0 if active else 3};;
+  "show --property=CPUUsageNSec --value ptm-cmd-*.service") printf '[not set]\\n\\n{used_ms}000000\\n18446744073709551615\\n';;
+  poweroff) echo off >> did;; *) echo "unexpected $*" >> did;; esac; }}
+nproc() {{ echo {cpus}; }}
+logger() {{ echo "$*" >> log; }}
+"""
+    subprocess.run([BASH, "-c", stubs + "source ./watch"], cwd=tmp, timeout=60, check=False)
+    assert (read(tmp / "did"), bool(read(tmp / "log"))) in (("", False), ("off", True))
+    return read(tmp / "log"), {name: read(tmp / "run" / name) for name in ("busy", "moved", "used")}
+
+
+@pytest.mark.parametrize("cpus, life", [(4, 3450), (16, 3450), (32, 2350), (48, 1516), (64, 1100), (96, 683)])
+@pytest.mark.parametrize("late", [0, 1])
+def test_a_working_machine_is_off_after_an_hour_or_its_money(tmp_path, cpus, life, late):
+    why, _ = check(tmp_path, up=life + late, cpus=cpus, active=True, used_ms=9000, busy=life, moved=life, used=0)
+    assert ("lifetime" in why) == bool(late)
+
+
+def test_no_start_lasts_over_an_hour_or_costs_over_a_dollar():
+    timer = sum(int(x) for x in re.findall(r"^(?:OnUnitActiveSec|AccuracySec)=(\d+)", TEXT, re.M))
+    assert timer == 35 and NUMBERS["stop_s"] >= timer + 90 + 20  # a slow stop, and time billed before the clock starts
+    for cpus in range(2, 97, 2):
+        billed = min(3600, NUMBERS["cpu_s"] // cpus)
+        assert billed / 3600 * (cpus * 1.428 / 32 + 0.005) <= 1.0  # c7i in the chosen region, and the public address
+
+
+@pytest.mark.parametrize("busy, up, off", [(None, 300, False), (None, 301, True), (900, 1200, False), (900, 1201, True)])
+def test_it_is_off_five_minutes_after_the_last_command(tmp_path, busy, up, off):
+    why, _ = check(tmp_path, up=up, **({} if busy is None else {"busy": busy}))
+    assert ("idle" in why) == off and bool(why) == off
+
+
+@pytest.mark.parametrize("used_ms, up, off", [(10999, 1600, False), (10999, 1601, True), (11000, 1601, False), (40, 1601, False)])
+def test_a_running_command_is_stuck_after_ten_minutes_without_processor_time(tmp_path, used_ms, up, off):
+    why, marks = check(tmp_path, up=up, active=True, used_ms=used_ms, busy=up - 30, moved=1000, used=5000)
+    assert ("stuck" in why) == off and bool(why) == off
+    assert marks["busy"] == str(up) and marks["moved"] == ("1000" if used_ms == 10999 else str(up))
+
+
+@pytest.mark.parametrize("up, off", [(3000, False), (3451, True)])
+def test_a_build_may_wait_for_other_services_until_the_hour_is_over(tmp_path, up, off):
+    why, marks = check(tmp_path, up=up, building=True, active=True, used_ms=0, busy=100, moved=100, used=0)
+    assert ("lifetime" in why) == off == bool(why)
+    assert (marks["busy"], marks["moved"]) == (str(up), str(up))
+
+
+def test_slow_work_adds_up_between_checks(tmp_path):
+    _, marks = check(tmp_path, up=1030, active=True, used_ms=5200, busy=1000, moved=1000, used=5000)
+    assert marks == {"busy": "1030", "moved": "1000", "used": "5000"}
+
+
+def test_a_command_that_ends_still_leaves_five_minutes_to_save_its_results(tmp_path):
+    why, marks = check(tmp_path, up=1595, busy=1590, moved=1000, used=5000)
+    assert why == "" and marks["moved"] == "1595"
+
+
+@pytest.mark.parametrize("life, up, off", [("600", 601, True), ("600", 600, False), ("9999", 3451, True), ("9999", 3450, False),
+                                           ("", 700, False), ("abc", 700, False), ("-5", 700, False)])
+def test_a_run_may_shorten_the_lifetime_but_never_lengthen_it(tmp_path, life, up, off):
+    why, _ = check(tmp_path, up=up, active=True, used_ms=9000, busy=up, moved=up, used=0, life=life)
+    assert ("lifetime" in why) == off
+
+
+def build(tmp, *, root=True, code=0, up=1234, building=False, broken=False, cpus=4):
+    """Run the script itself with stand-ins: (its exit code, the system commands in order)."""
+    moved = TEXT
+    for path in ("/opt/ptm", "/run/ptm", "/etc/systemd", "/var/log"):
+        moved = moved.replace(path, f"sys{path}")
+    write(tmp / "build_vm.sh", moved.replace("/proc/uptime", "uptime").replace("EUID", "AS_USER"))
+    write(tmp / "uptime", f"{up}.5 1.0\n")
+    write(tmp / "sys/etc/systemd/system/x", ""); write(tmp / "sys/var/log/ptm-build.log", "built\n")
+    for name in ("systemctl", "systemd-run", "sudo", "nproc"):
+        answer = (f'[[ "$*" == "--quiet is-active ptm-build.service" ]] && exit {0 if building else 3}\n'
+                  f'[[ "$*" == "enable --now ptm-watch.timer" ]] && exit {int(broken)}\nexit 0') if name == "systemctl" else f"exit {code}" if name == "systemd-run" else 'export AS_USER=0; shift; exec "$@"' if name == "sudo" else f"echo {cpus}"
+        write(tmp / "bin" / name, f'#!/usr/bin/env bash\necho "{name} $* | busy=$(cat sys/run/ptm/busy 2>/dev/null)" >> calls\n{answer}\n')
+    done = subprocess.run([BASH, "-c", f'chmod +x bin/*; export AS_USER={0 if root else 1000}; PATH="$PWD/bin:$PATH"; bash ./build_vm.sh'],
+                          cwd=tmp, timeout=60, check=False, capture_output=True, text=True)
+    return done.returncode, read(tmp / "calls").splitlines(), done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("root", [True, False])
+@pytest.mark.parametrize("code", [0, 1, 143])
+def test_the_switch_off_is_on_and_kept_before_the_build_starts(tmp_path, root, code):
+    ended, calls, said = build(tmp_path, root=root, code=code)
+    names = [c.split(" |")[0] for c in calls if not c.startswith("sudo ")]
+    assert ended == code and said.strip().splitlines()[-1] == (f"NOT BUILT: exit code {code}" if code else "BUILT")
+    assert names[:2] == ["systemctl daemon-reload", "systemctl enable --now ptm-watch.timer"]  # also for the next boot
+    assert names[-1].startswith("systemd-run ") and "--unit=ptm-build " in names[-1] and "RuntimeMaxSec=1800" in names[-1]
+    assert names[-1].endswith("/bin/bash sys/opt/ptm/build_vm.sh build") and "systemctl poweroff" not in names
+    assert calls[-1].endswith("busy=1234")  # so the first check does not count the time before the script
+    assert read(tmp_path / "sys/opt/ptm/bin/watch").startswith("#!/usr/bin/env bash")
+
+
+@pytest.mark.parametrize("state, builds", [({"up": 1500}, True), ({"up": 1501}, False), ({"cpus": 16}, True), ({"cpus": 32}, False), ({"building": True}, False)])
+def test_a_build_that_cannot_finish_or_is_already_running_is_not_started(tmp_path, state, builds):
+    ended, calls, _ = build(tmp_path, **state)
+    assert (ended == 0) == builds == any(c.startswith("systemd-run ") for c in calls)
+    assert any(c.startswith("systemctl enable --now ptm-watch.timer") for c in calls)
+
+
+def test_a_switch_off_that_cannot_be_installed_switches_the_machine_off(tmp_path):
+    ended, calls, _ = build(tmp_path, broken=True)
+    assert ended != 0 and calls[-1].startswith("systemctl poweroff")
+
+
+@pytest.mark.parametrize("broken", ["", "x", "08", "9" * 30])
+def test_a_damaged_mark_never_stops_the_checks(tmp_path, broken):
+    assert "lifetime" in check(tmp_path, up=3451, active=True, used_ms=9000, busy=broken, moved=broken, used=broken)[0]
+
+
+def test_background_updates_are_ended_whole_then_kept_off_before_any_package_is_installed():
+    order = [TEXT.index(s) for s in ('systemctl stop "${updates[@]}"', 'systemctl mask "${updates[@]}"', "dpkg --configure -a",
+                                     "apt-get -o")]
+    assert order == sorted(order)
+
+
+def test_nothing_in_the_script_switches_the_timer_off_again():
+    assert not re.search(r"(stop|disable|mask)\s[^\n]*ptm-watch|shutdown", TEXT)
+
+
+def test_the_script_is_plain_linux_text():
+    raw = SCRIPT.read_bytes()
+    assert b"\r" not in raw and raw.isascii()
+    assert subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, timeout=60).returncode == 0

@@ -1,0 +1,119 @@
+"""trial.sh as it is written, with stand-ins for the system commands: whatever happens, something switches the VM off."""
+import io, os, re, subprocess, tarfile
+from pathlib import Path
+import pytest
+
+TEXT = Path(__file__).with_name("trial.sh").read_text(encoding="utf-8")
+SUM = "0" * 64
+
+
+def go(tmp, *args, up=100, cpus=4, root=True, timer=True, running="", fail=""):
+    """The commands the script gave, in order, and its exit code. `fail`: the stand-in that fails."""
+    script = TEXT.replace("(( EUID == 0 ))", "true" if root else "false").replace("PATH=$PATH:/snap/bin", "PATH=$PATH")
+    for real in ("/proc/uptime", "/run/ptm", "/work/", "/opt/ptm", "/etc/systemd/system"):
+        script = script.replace(real, f"{tmp}{real}")
+    for folder in ("proc", "run", "work", "opt/ptm/bin", "etc/systemd/system"):
+        (tmp / folder).mkdir(parents=True, exist_ok=True)
+    (tmp / "proc/uptime").write_text(f"{up}.12 1\n")
+    stubs = f"""
+did() {{ echo "$*" >> {tmp}/did; [[ -z "{fail}" || "$*" != *"{fail}"* ]]; }}
+systemctl() {{ case "$*" in "--quiet is-active ptm-watch.timer") return {0 if timer else 3};;
+  "--quiet is-active "*) [[ -n "{running}" && "$*" == *"{running}"* ]] && return 0; return 3;; esac; did systemctl "$@"; }}
+systemd-run() {{ did systemd-run "$@"; }}; aws() {{ did aws "$@"; }}; journalctl() {{ :; }}; nproc() {{ echo {cpus}; }}
+install() {{ mkdir -p "${{@: -1}}"; mkdir -p "${{@: -2:1}}"; }}; chown() {{ :; }}; sha256sum() {{ cat > /dev/null; did sha256sum; }}; tar() {{ did tar; }}
+"""
+    done = subprocess.run(["bash", "-c", stubs + script, "trial.sh", *args], capture_output=True, text=True, timeout=60, check=False)
+    did = (tmp / "did").read_text().splitlines() if (tmp / "did").exists() else []
+    return done.returncode, did, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("args, command", [(["stuck"], "/bin/sleep 7200"), (["life"], "while :; do :; done"), (["work", "a", SUM], "work.py")])
+def test_a_started_command_has_a_limit_and_the_vm_stays_on_for_it(tmp_path, args, command):
+    code, did, out = go(tmp_path, *args)
+    assert code == 0 and command in did[-1] and "--property=RuntimeMaxSec=" in did[-1] and "--uid=ptm" in did[-1], out
+    assert not [line for line in did if "poweroff" in line or "start" in line.split()]
+
+
+@pytest.mark.parametrize("args, cpus, limit", [(["work", "a", SUM], 4, 1800), (["work", "a", SUM], 16, 1200), (["work", "a", SUM], 8, 1200), (["work", "a", SUM], 2, 1200),
+                                               (["stuck"], 4, 1200), (["life"], 4, 1200), (["stuck"], 16, 1200), (["life"], 16, 1200)])
+def test_only_the_work_on_four_processors_gets_thirty_minutes(tmp_path, args, cpus, limit):
+    _, did, out = go(tmp_path, *args, cpus=cpus)
+    assert re.findall(r"--property=RuntimeMaxSec=(\S+)", did[-1]) == [str(limit)], out
+
+
+@pytest.mark.parametrize("cpus, last", [(4, 1169), (16, 1769)])
+def test_the_work_starts_only_while_its_whole_limit_still_fits(tmp_path, cpus, last):
+    code, did, out = go(tmp_path, "work", "a", SUM, cpus=cpus, up=last)
+    assert code == 0 and "work.py" in did[-1], out
+    (tmp_path / "did").unlink()
+    code, did, out = go(tmp_path, "work", "a", SUM, cpus=cpus, up=last + 1)
+    assert code != 0 and did == ["systemctl poweroff"], out
+
+
+def test_the_life_proof_shortens_the_life_by_three_minutes(tmp_path):
+    go(tmp_path, "life", up=100)
+    assert (tmp_path / "run/ptm/life").read_text().strip() == "280"
+
+
+@pytest.mark.parametrize("case", [dict(args=["stuck"], timer=False), dict(args=["stuck"], cpus=32), dict(args=[]), dict(args=["work", "a", "short"]),
+                                  dict(args=["work", "../a", SUM]), dict(args=["work", "a", SUM], up=1771), dict(args=["stuck"], fail="systemd-run")])
+def test_a_refusal_or_a_failure_before_the_work_switches_the_vm_off(tmp_path, case):
+    code, did, out = go(tmp_path, *case.pop("args"), **case)
+    assert code != 0 and did[-1] == "systemctl poweroff", out
+
+
+@pytest.mark.parametrize("fail", ["aws", "sha256sum", "tar", "systemd-run"])
+def test_a_failure_of_the_work_is_saved_and_the_saving_switches_off(tmp_path, fail):
+    code, did, out = go(tmp_path, "work", "a", SUM, fail=fail)
+    assert code != 0 and did[-1] == "systemctl start --no-block ptm-cmd-trial-save.service", out
+    unit = (tmp_path / "etc/systemd/system/ptm-cmd-trial-save.service").read_text()
+    assert "ExecStopPost=/usr/bin/systemctl --no-block poweroff" in unit and "RuntimeMaxSec=300" in unit
+
+
+@pytest.mark.parametrize("case", [dict(root=False), dict(running="ptm-cmd-"), dict(running="ptm-build.service")])
+def test_it_never_switches_off_under_another_command_or_without_rights(tmp_path, case):
+    code, did, _ = go(tmp_path, "stuck", **case)
+    assert code != 0 and did == []
+
+
+def test_the_work_ends_in_the_saving_service_either_way(tmp_path):
+    _, did, _ = go(tmp_path, "work", "a", SUM)
+    assert all(f"--property={end}=ptm-cmd-trial-save.service" in did[-1] for end in ("OnSuccess", "OnFailure"))
+    save = (tmp_path / "opt/ptm/bin/trial-save").read_text()
+    assert re.search(r"until aws s3 cp .*ptm-trial\.tar\.gz \"s3://BUCKET/out/trial-a\.tar\.gz\"; do", save)
+    unit = (tmp_path / "etc/systemd/system/ptm-cmd-trial-save.service").read_text()
+    assert "\nIPAddressAllow=169.254.169.254\n" in unit and "\nExecStopPost=/usr/bin/systemctl --no-block poweroff\n" in unit
+
+
+@pytest.mark.parametrize("args", [["stuck"], ["life"], ["work", "a", SUM]])
+def test_no_command_may_reach_the_vms_aws_permissions(tmp_path, args):
+    _, did, out = go(tmp_path, *args)
+    assert "--property=IPAddressDeny=169.254.169.254 fd00:ec2::254" in did[-1], out
+
+
+def saved(tmp):
+    """Runs the saving script that `trial.sh work` wrote; what it sent to the bucket."""
+    (tmp / "bin").mkdir()
+    (tmp / "bin/aws").write_text(f'#!/bin/bash\n[[ $5 == s3://*/out/trial-a.tar.gz ]] && cp "$4" {tmp}/sent.tar.gz\n')
+    (tmp / "bin/aws").chmod(0o755)
+    script = tmp / "opt/ptm/bin/trial-save"
+    subprocess.run(["bash", str(script)], env={**os.environ, "PATH": f"{tmp}/bin:{os.environ['PATH']}"}, timeout=30, check=False)
+    with tarfile.open(fileobj=io.BytesIO((tmp / "sent.tar.gz").read_bytes())) as tar:
+        return {entry.name for entry in tar.getmembers() if entry.isfile()}
+
+
+def test_a_work_cut_off_by_its_limit_still_sends_every_finished_mutant(tmp_path):
+    go(tmp_path, "work", "a", SUM)
+    home = tmp_path / "work/trial-a"
+    run = home / "project/.proving_tests/trial"
+    for name in ("gremlins/killlog/safe-in/g001.json", "gremlins/session-1.out", "state.json", "mutants.json", "gremlins/mirror/serial-in/a.py", "measure/big"):
+        (run / name).parent.mkdir(parents=True, exist_ok=True), (run / name).write_text("x")
+    (home / "results/steps.jsonl").write_text("{}")
+    names, base = saved(tmp_path), "project/.proving_tests/trial/"
+    assert names == {"results/start.txt", "results/steps.jsonl", *(base + n for n in ("gremlins/killlog/safe-in/g001.json", "gremlins/session-1.out", "state.json", "mutants.json"))}
+
+
+def test_without_a_run_folder_the_steps_are_still_sent(tmp_path):
+    go(tmp_path, "work", "a", SUM)
+    (tmp_path / "work/trial-a/results/steps.jsonl").write_text("{}")
+    assert "results/steps.jsonl" in saved(tmp_path)
