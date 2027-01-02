@@ -1,91 +1,38 @@
-"""Behaviour of the informed-recommendation run state, gate hook and session digest (ir_run.py).
-
-Every test drives the real CLI entry point `ir_run.main`, with hook events shaped as Claude Code
-sends them (session_id, transcript_path, cwd, hook_event_name, tool_name, tool_input) on stdin.
-"""
+"""Behaviour of the informed-recommendation run state, gate hook and closing rules (ir_run.py)."""
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
-import sys
 from pathlib import Path
 
 import pytest
+from ir_harness import (
+    HUMAN,
+    OTHER_SESSION,
+    SESSION,
+    as_session,
+    awaiting_reply,
+    cli,
+    denied,
+    hook,
+    minutes_from_now,
+    open_transcript,
+    pointer,
+    prompt_from,
+    receive,
+    report_file,
+    started,
+    state,
+    write_call,
+)
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-
-import ir_run  # noqa: E402
-
-SESSION = "session-a"
-OTHER_SESSION = "session-b"
-
-
-@pytest.fixture
-def project(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
-    return tmp_path
-
-
-def pointer(project: Path, session: str = SESSION) -> Path:
-    return project / ".informed_recommendation" / "active" / f"{session}.json"
-
-
-def as_session(monkeypatch, session: str) -> None:
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
-
-
-def cli(*args: str, stdin: str = "") -> tuple[int, str]:
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        old_stdin = sys.stdin
-        sys.stdin = io.StringIO(stdin)
-        try:
-            code = ir_run.main(list(args))
-        finally:
-            sys.stdin = old_stdin
-    return code, out.getvalue()
-
-
-def hook(project: Path, event: str, session: str = SESSION, transcript: Path | None = None,
-         **fields) -> tuple[int, dict | None]:
-    payload = {"session_id": session, "hook_event_name": event, "cwd": str(project),
-               "transcript_path": str(transcript or project / "t.jsonl"), **fields}
-    code, out = cli("hook", stdin=json.dumps(payload))
-    return code, (json.loads(out) if out.strip() else None)
-
-
-def write_call(project: Path, path: str, session: str = SESSION, tool: str = "Write"):
-    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
-    return hook(project, "PreToolUse", session=session, tool_name=tool,
-                tool_input={key: path, "content": "x"})
-
-
-def denied(decision: dict | None) -> bool:
-    if not decision:
-        return False
-    output = decision["hookSpecificOutput"]
-    return output["hookEventName"] == "PreToolUse" and output["permissionDecision"] == "deny"
-
-
-def state(project: Path) -> dict:
-    active = json.loads(pointer(project).read_text())
-    return json.loads((Path(active["run_dir"]) / "state.json").read_text())
-
-
-def started(project: Path) -> Path:
-    code, out = cli("init")
-    assert code == 0, out
-    hook(project, "UserPromptSubmit", prompt="")  # records SESSION's transcript path
-    return Path(json.loads(pointer(project).read_text())["run_dir"])
-
-
-def report_file(project: Path, words: int) -> Path:
-    path = project / "draft.md"
-    path.write_text(" ".join(["word"] * words), encoding="utf-8")
-    return path
+NO_REPLY = "refused: no reply from the user"
+AUTOMATED_ORIGINS = {
+    "background task": {"kind": "task-notification", "producer": "session-task"},
+    "coordinator relay": {"kind": "task-notification", "subkind": "projects-relay"},
+    "subagent": {"kind": "peer", "from": "a1", "name": "general-purpose"},
+    "app event": None,
+}
 
 
 # ---------------------------------------------------------------- run lifecycle
@@ -146,13 +93,13 @@ def test_two_sessions_run_side_by_side_in_one_folder(project, monkeypatch):
     as_session(monkeypatch, OTHER_SESSION)
     code, out = cli("init")
     assert code == 0, out
-    hook(project, "UserPromptSubmit", session=OTHER_SESSION, prompt="")
+    open_transcript(project, OTHER_SESSION, "other.jsonl")
     second = Path(json.loads(pointer(project, OTHER_SESSION).read_text())["run_dir"])
     assert second != first
     cli("report", str(report_file(project, 20)), "--branch", "drift")
-    hook(project, "UserPromptSubmit", session=SESSION, prompt="yes")  # not OTHER_SESSION's reply
-    assert cli("close", "--outcome", "approved")[0] != 0
-    hook(project, "UserPromptSubmit", session=OTHER_SESSION, prompt="yes")
+    receive(project, prompt_from(HUMAN))  # not OTHER_SESSION's reply
+    assert cli("close", "--outcome", "approved")[1].startswith(NO_REPLY)
+    receive(project, prompt_from(HUMAN), session=OTHER_SESSION, transcript="other.jsonl")
     assert cli("close", "--outcome", "approved")[0] == 0
     assert not denied(write_call(project, str(project / "src.py"), session=OTHER_SESSION)[1])
     assert denied(write_call(project, str(project / "src.py"), session=SESSION)[1])
@@ -219,143 +166,59 @@ def test_drift_report_waits_for_the_users_reply(project):
     assert (run_dir / "report.md").is_file()
 
 
-def test_advice_report_closes_the_run_and_lifts_the_gate(project):
-    run_dir = started(project)
-    assert cli("report", str(report_file(project, 30)), "--branch", "advice")[0] == 0
-    assert not pointer(project).exists()
-    assert json.loads((run_dir / "state.json").read_text())["phase"] == "closed"
-    assert not denied(write_call(project, str(project / "src.py"))[1])
-
-
 @pytest.mark.parametrize("outcome", ["approved", "other_plan", "wait"])
 def test_close_before_the_user_replied_is_refused(project, outcome):
     started(project)
     cli("report", str(report_file(project, 20)), "--branch", "drift")
-    code, _ = cli("close", "--outcome", outcome)
-    assert code != 0
+    code, out = cli("close", "--outcome", outcome)
+    assert code == 1 and out.startswith(NO_REPLY)
     assert denied(write_call(project, str(project / "src.py"))[1])
 
 
 def test_prompt_before_the_report_does_not_count_as_a_reply(project):
     started(project)
-    hook(project, "UserPromptSubmit", prompt="the objective is X")
+    receive(project, prompt_from(HUMAN), minutes=-1)
     cli("report", str(report_file(project, 20)), "--branch", "drift")
-    assert cli("close", "--outcome", "approved")[0] != 0
+    assert cli("close", "--outcome", "approved")[1].startswith(NO_REPLY)
+
+
+def test_message_sent_before_the_report_and_delivered_after_it_is_not_a_reply(project):
+    awaiting_reply(project)
+    sent_at_ms = int(minutes_from_now(-1).timestamp() * 1000)
+    receive(project, prompt_from(HUMAN, sentAtMs=sent_at_ms))
+    assert cli("close", "--outcome", "approved")[1].startswith(NO_REPLY)
+
+
+@pytest.mark.parametrize("origin", AUTOMATED_ORIGINS.values(), ids=AUTOMATED_ORIGINS.keys())
+def test_automated_message_is_not_a_reply(project, origin):
+    awaiting_reply(project)
+    receive(project, prompt_from(origin))
+    code, out = cli("close", "--outcome", "approved")
+    assert code == 1 and out.startswith(NO_REPLY)
+    assert denied(write_call(project, str(project / "src.py"))[1])
 
 
 @pytest.mark.parametrize("outcome", ["approved", "other_plan", "wait"])
 def test_close_after_the_users_reply_lifts_the_gate(project, outcome):
-    run_dir = started(project)
-    cli("report", str(report_file(project, 20)), "--branch", "drift")
-    hook(project, "UserPromptSubmit", prompt="yes")
+    run_dir = awaiting_reply(project)
+    receive(project, prompt_from(HUMAN))
     assert cli("close", "--outcome", outcome)[0] == 0
     closed = json.loads((run_dir / "state.json").read_text())
     assert (closed["phase"], closed["outcome"]) == ("closed", outcome)
     assert not denied(write_call(project, str(project / "src.py"))[1])
 
 
+def test_message_the_user_sends_while_claude_works_is_a_reply(project):
+    awaiting_reply(project)
+    receive(project, {"type": "attachment", "attachment": {
+        "type": "queued_command", "prompt": "yes", "origin": HUMAN}})
+    assert cli("close", "--outcome", "approved")[0] == 0
+
+
 def test_reply_from_another_session_does_not_count(project):
-    started(project)
-    cli("report", str(report_file(project, 20)), "--branch", "drift")
-    hook(project, "UserPromptSubmit", session=OTHER_SESSION, prompt="yes")
-    assert cli("close", "--outcome", "approved")[0] != 0
-
-
-# ---------------------------------------------------------------- session digest
-
-
-def entry(kind: str, content, **flags) -> dict:
-    """One transcript line in the shape Claude Code writes (keys seen in real transcripts)."""
-    return {"type": kind, "sessionId": SESSION, "uuid": "u", "parentUuid": None,
-            "timestamp": "2026-12-07T10:00:00Z", "isSidechain": False,
-            "message": {"role": kind, "content": content}, **flags}
-
-
-TRANSCRIPT = [
-    {"type": "attachment", "sessionId": SESSION, "attachment": {"x": 1}},
-    entry("user", "Build the booking API<system-reminder>hidden context</system-reminder>"),
-    entry("user", [{"type": "text", "text": "meta note"}], isMeta=True),
-    entry("assistant", [{"type": "thinking", "thinking": "private reasoning"}]),
-    entry("assistant", [{"type": "text", "text": "I will start with the schema."}]),
-    entry("assistant", [{"type": "tool_use", "id": "t1", "name": "Edit",
-                         "input": {"file_path": "src/schema.py", "old_string": "a",
-                                   "new_string": "b"}}]),
-    entry("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
-    entry("assistant", [{"type": "tool_use", "id": "t2", "name": "Bash",
-                         "input": {"command": "pytest -q", "description": "Run tests"}}]),
-    entry("user", [{"type": "tool_result", "tool_use_id": "t2", "is_error": True,
-                    "content": [{"type": "text", "text": "3 failed"}]}]),
-    entry("assistant", [{"type": "text", "text": "side quest"}], isSidechain=True),
-    entry("user", "Summary of the earlier conversation", isCompactSummary=True),
-    entry("assistant", [{"type": "tool_use", "id": "t3", "name": "AskUserQuestion",
-                         "input": {"questions": [{"question": "Which API?"}]}}]),
-    entry("user", [{"type": "tool_result", "tool_use_id": "t3",
-                    "content": "User answered: the public REST API"}]),
-]
-
-
-def bound_run_with(project: Path, lines: list[dict]) -> tuple[Path, Path]:
-    transcript = project / "session.jsonl"
-    transcript.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
-    cli("init")
-    hook(project, "PreToolUse", transcript=transcript, tool_name="Bash",
-         tool_input={"command": "ir_run.py digest"})
-    return transcript, Path(json.loads(pointer(project).read_text())["run_dir"])
-
-
-def digest_text(project: Path, lines: list[dict]) -> str:
-    _, run_dir = bound_run_with(project, lines)
-    code, out = cli("digest")
-    assert code == 0, out
-    return (run_dir / "session_digest.md").read_text(encoding="utf-8")
-
-
-def test_digest_is_refused_before_the_run_is_bound(project):
-    cli("init")
-    code, out = cli("digest")
-    assert code != 0
-    assert "transcript" in out
-
-
-def test_digest_keeps_what_the_session_said_and_did(project):
-    text = digest_text(project, TRANSCRIPT)
-    assert "Build the booking API" in text
-    assert "I will start with the schema." in text
-    assert "Edit" in text and "src/schema.py" in text
-    assert "pytest -q" in text
-    assert "3 failed" in text
-    assert "Summary of the earlier conversation" in text
-    assert "USER ANSWER: User answered: the public REST API" in text
-
-
-def test_digest_leaves_out_noise(project):
-    text = digest_text(project, TRANSCRIPT)
-    for absent in ("hidden context", "meta note", "private reasoning", "side quest",
-                   "new_string"):
-        assert absent not in text, absent
-    assert "\nok" not in text  # a successful tool result is not repeated
-
-
-def test_digest_entries_are_numbered_in_order(project):
-    text = digest_text(project, TRANSCRIPT)
-    numbers = [int(line[1:line.index("]")]) for line in text.splitlines() if line.startswith("[")]
-    assert numbers == list(range(1, len(numbers) + 1))
-    assert len(numbers) == 8
-
-
-def test_digest_truncates_a_long_entry(project):
-    long_text = "x" * (ir_run.ENTRY_MAX_CHARS + 500)
-    text = digest_text(project, [entry("user", long_text)])
-    assert "x" * ir_run.ENTRY_MAX_CHARS in text
-    assert "x" * (ir_run.ENTRY_MAX_CHARS + 1) not in text
-    assert "truncated 500" in text
-
-
-def test_digest_never_changes_the_transcript(project):
-    transcript, _ = bound_run_with(project, TRANSCRIPT)
-    before = transcript.read_bytes()
-    cli("digest")
-    assert transcript.read_bytes() == before
+    awaiting_reply(project)
+    receive(project, prompt_from(HUMAN), session=OTHER_SESSION, transcript="other.jsonl")
+    assert cli("close", "--outcome", "approved")[1].startswith(NO_REPLY)
 
 
 # ---------------------------------------------------------------- audit fixes (CP1 findings)
@@ -372,10 +235,9 @@ def test_gate_holds_after_the_session_changes_directory(project):
 
 
 def test_reply_counts_after_the_session_changes_directory(project, monkeypatch):
-    started(project)
-    cli("report", str(report_file(project, 20)), "--branch", "drift")
+    awaiting_reply(project)
     (project / "src").mkdir()
-    hook(project / "src", "UserPromptSubmit", prompt="yes")
+    receive(project, prompt_from(HUMAN))
     monkeypatch.chdir(project / "src")
     assert cli("close", "--outcome", "approved")[0] == 0
 
@@ -428,12 +290,3 @@ def test_tools_that_do_not_edit_files_are_not_gated(project, tool, tool_input):
     started(project)
     _, decision = hook(project, "PreToolUse", tool_name=tool, tool_input=tool_input)
     assert not denied(decision)
-
-
-def test_digest_refuses_an_unreadable_transcript_line(project):
-    bound_run_with(project, [entry("user", "hello")])
-    transcript = project / "session.jsonl"
-    transcript.write_text(transcript.read_text(encoding="utf-8") + '{"type": "us',
-                          encoding="utf-8")
-    code, out = cli("digest")
-    assert code == 1 and out.startswith("refused:")

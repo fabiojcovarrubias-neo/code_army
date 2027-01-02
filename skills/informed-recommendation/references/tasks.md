@@ -1,10 +1,12 @@
 # informed-recommendation tasks
 
-The five tasks a pair can be given, what the `ir-evaluator` writes for each, and what the
+The six tasks a pair can be given, what the `ir-evaluator` writes for each, and what the
 `ir-auditor` checks. Paths are relative to `RUN_DIR`.
 
 Every run folder holds `state.json` (its `objective` is the one the user stated or confirmed,
-or `null`) and `session_digest.md`: the session's user messages, the user's answers to
+or `null`; with `objective_assumed` true it is only the likeliest reading: judge it against the
+user's words like any other claim) and
+`session_digest.md`: the session's user messages, the user's answers to
 questions and plan approvals, assistant text, tool calls and tool errors, as numbered entries
 `[n]`. Cite evidence as `[n]` with a short quote. Claims about
 code or files are checked against the repository itself (read-only: `git status`, `git diff`,
@@ -40,12 +42,42 @@ severity follows the table; the damage claimed is in the repository.
 
 The course of action that puts the session back on its objective and, where the drift damaged
 code or architecture, leaves them clean. Number the steps; tie each to the drift it answers;
-name what to keep, what to undo and what to redo. Name every step that discards work as such:
-the user decides on it. Add nothing the objective does not need.
+name what to keep, what to undo and what to redo. Name every step that discards work as such,
+and say how the work can be restored. Add nothing the objective does not need.
+
+Begin the file with one line: `FIX: WITHIN_THE_CONTRACT` or `FIX: CHANGES_CONTRACT_OR_TRADEOFF`.
+It is the second when a step changes what a contract requires or the design it sets, or makes a
+critical trade-off (it gives up correctness, safety, data or performance the objective or a
+contract relies on). Name the contract clause or the trade-off then. When in doubt it is the
+second. The size of the fix does not matter, but every step names the test or check that will
+confirm it. Mark each step that needs an approval of its own (a merge nobody approved, a
+secret, a permission prompt, a step that cannot be undone, such as discarding work that nothing
+can restore): it is left out until the user gives it, and the rest must hold without it.
 
 **Audit:** every critical and major drift is answered; each step is concrete and feasible in
 this repository; nothing discards work silently; no new scope; the result would meet the
-objective.
+objective; the `FIX` line is true of every step, checked against the contracts themselves, since a
+fix within the contract may go ahead without the user; every step that needs its own approval is
+marked.
+
+## solution → `solution.md`
+
+Run when `correction.md` changes the contract or makes a critical trade-off, or when it or
+`drift.md` has a finding still open after its last round; that finding is in the
+`correction_audit_<n>.md` or `drift_audit_<n>.md` with the highest number, which both agents read. Look for the best solution in the relevant official
+documentation, relevant recent research publications and recent relevant discussions in
+developers' forums, with the sources and the privacy rule of `research` below. It is acceptable
+only when it answers the drift and the open findings and weakens neither the design the contract
+sets nor the performance.
+
+Begin the file with one line: `SOLUTION: FOUND`, followed by the course of action as in
+`correction` and why it keeps the contract and the performance; or `SOLUTION: NOT_FOUND`,
+followed by what was searched, the options and what each would weaken, and the question for the
+user.
+
+**Audit:** the checks of `correction` and of `research`; a `SOLUTION: FOUND` is checked against
+the contract clauses and the performance it claims to keep; a `SOLUTION: NOT_FOUND` missed no
+acceptable option its own sources show.
 
 ## next_step → `next_step.md`
 

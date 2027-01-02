@@ -706,6 +706,52 @@ def escalation_gaps(run: Path, phase: str) -> list[str]:
     return errors
 
 
+# ---------------------------------------------------------------- brief coverage
+
+
+def _served(item: dict) -> list:
+    serves = item.get("serves")
+    return serves if isinstance(serves, list) else []
+
+
+def uncarried(model: Model) -> list[tuple[str, str]]:
+    """(container, brief id) pairs a container serves and no component of it carries.
+
+    Container id order, then `serves` order; reads `serves` only, never coverage exceptions.
+    Called only by the integration gates and the container integrator's stop check, never by
+    check_model: JAAO calls check_model on reduced designs (c4_brief_coverage_spec)."""
+    carried: dict[str, list] = {}
+    for comp in model.components.values():
+        carried.setdefault(comp.get("container"), []).extend(_served(comp))
+    return [
+        (cid, ident)
+        for cid in sorted(model.containers)
+        for ident in _served(model.containers[cid])
+        if ident not in carried.get(cid, [])
+    ]
+
+
+def _coverage_route(run: Path, phase: str, cid: str) -> str:
+    """The task that repairs an uncarried id of `cid` now: its open review loop, else the
+    architect; in GLOBAL_INTEGRATION `fix-global` at the last reviewed round (spec Decision (i))."""
+    if phase == "GLOBAL_INTEGRATION":
+        stage = global_stage(run)
+        reviewed = [r for r in range(1, REVIEW_CAP + 1) if stage.review("global", r).is_file()]
+        return f"fix-global, round {max(reviewed, default=1)}"
+    if stage_gaps(run, integration_stage(run, cid)):
+        return "integrate-container / fix-container-integration"
+    return "resolve-escalations"
+
+
+def coverage_gaps(run: Path, phase: str, model: Model) -> list[str]:
+    """One gate line per uncarried id, naming the task that repairs it now in `phase`."""
+    return [
+        f"container {cid}: serves {ident} but no component of it carries it "
+        f"(task {_coverage_route(run, phase, cid)})"
+        for cid, ident in uncarried(model)
+    ]
+
+
 # ---------------------------------------------------------------- gates
 
 
@@ -732,14 +778,15 @@ def gate(run: Path, phase: str) -> list[str]:
             for comp in unclosed_components(run, cid, model)
         ] or escalation_gaps(run, phase)
     if phase == "CONTAINER_INTEGRATION":
-        return [
+        stages = [
             g
             for cid in sorted(model.containers)
             for g in stage_gaps(run, integration_stage(run, cid))
-        ] or escalation_gaps(run, phase)
+        ]
+        return (stages or escalation_gaps(run, phase)) + coverage_gaps(run, phase, model)
     if phase == "GLOBAL_INTEGRATION":
         errors, _ = check_model(run, "global")
-        return errors or stage_gaps(run, global_stage(run))
+        return errors or stage_gaps(run, global_stage(run)) + coverage_gaps(run, phase, model)
     return [f"phase {phase} has no exit"]
 
 
@@ -873,6 +920,29 @@ def _container_section(cid: str, model: Model) -> list[str]:
     return out + [""]
 
 
+def _coverage_table(brief: dict, exceptions: list, model: Model) -> list[str]:
+    """One row per brief id: the containers and components serving it, or its exception."""
+    reasons = {e.get("id"): str(e.get("reason", "")) for e in exceptions if isinstance(e, dict)}
+    comps = model.components.values()
+    ordered = [c for k in model.containers for c in comps if c.get("container") == k]
+    lines = [
+        "| Brief id | Kind | Containers | Components | Coverage exception |",
+        "|---|---|---|---|---|",
+    ]
+    for section in BRIEF_PREFIX:
+        for entry in brief.get(section, []):
+            ident = entry["id"]
+            kind = section[:-1] + (f" ({entry['kind']})" if entry.get("kind") else "")
+            containers = [k for k, c in model.containers.items() if ident in _served(c)]
+            components = [f"{c['container']}/{c['id']}" for c in ordered if ident in _served(c)]
+            reason = reasons.get(ident, "").replace("|", "/")
+            lines.append(
+                f"| {ident} | {kind} | {', '.join(containers) or '-'} | "
+                f"{', '.join(components) or '-'} | {reason} |"
+            )
+    return lines
+
+
 def render(run: Path) -> str:
     errors, model = check_model(run, "components")
     brief = load(run / "brief.json")
@@ -885,6 +955,8 @@ def render(run: Path) -> str:
         for section in BRIEF_PREFIX
         for e in brief.get(section, [])
     ]
+    exceptions = load(run / "model" / "containers.json").get("coverage_exceptions", [])
+    out += ["", "## Brief coverage", "", *_coverage_table(brief, exceptions, model)]
     out += [
         "",
         "## Containers",

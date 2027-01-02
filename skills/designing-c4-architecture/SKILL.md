@@ -49,8 +49,8 @@ the task lines below and nothing else.
 | CONTAINERS | pass 1: `c4-architect` with `design-containers`; a later pass: `c4-architect` with `rework-containers` (each starts its own container auditors) | containers valid, container review of the pass closed; in a later pass, the challenge findings decided |
 | CHALLENGE | `c4-challenge-evaluator`; then, when it has findings, `c4-challenge-auditor` | the proposals file is valid and every finding has a verdict |
 | COMPONENTS | one `c4-component-designer` per container, all in one message (each starts its own component auditors); then `c4-architect` for escalations | every component audited and closed; every escalation decided |
-| CONTAINER_INTEGRATION | one `c4-container-integrator` per container; then a designer fix for each container with findings; then `c4-architect` for escalations | each container's integration review closed; every escalation decided |
-| GLOBAL_INTEGRATION | `c4-global-integrator`; then `c4-architect` fix when it has findings | global review closed |
+| CONTAINER_INTEGRATION | one `c4-container-integrator` per container; then a designer fix for each container with findings; then `c4-architect` for escalations and coverage gaps | each container's integration review closed; every escalation decided; every id a container serves carried by a component of it |
+| GLOBAL_INTEGRATION | `c4-global-integrator`; then `c4-architect` fix when it has findings | global review closed; no coverage gap |
 | DONE | none | `architecture.md`, `architecture.html` and `architecture-model.json` are written |
 
 After each step run `status`; when it says the gate holds, run `advance`.
@@ -71,6 +71,13 @@ Designers escalate findings they cannot fix (container text, interfaces, other c
 the architect. When every designer of the phase has reported back and `status` lists waiting
 escalations, start `c4-architect` with task `resolve-escalations` (target `escalations`, no
 round). It decides each one and makes the changes before the phase ends.
+
+`status` also lists coverage gaps in the integration phases: a container serving a brief id no
+component of it carries, with the task that repairs it now. In CONTAINER_INTEGRATION start the
+task each line names; start `resolve-escalations` for coverage lines even when no escalation
+waits, but only when no designer or integrator of the phase is running, and start none of them
+while it runs. In GLOBAL_INTEGRATION follow the global review while it is open, then start
+`fix-global` with the round the line names.
 
 While agents work in the background you may end your turn; their completion wakes you.
 
@@ -109,7 +116,9 @@ id, with round), `integrate-global` and `fix-global` (target `global`, with roun
 
 The `advance` into DONE writes the run's two views and its model file:
 
-- `architecture.md`: the brief, Mermaid diagrams and the "Review decisions" table.
+- `architecture.md`: the brief, the "Brief coverage" table (each brief id with the containers
+  and components serving it, or its coverage exception), Mermaid diagrams and the "Review
+  decisions" table.
 - `architecture.html`: the interactive diagram. Each container is a section holding its
   component cards, with the people and external systems above. Hovering a card draws its
   calls; a call between containers is labelled with its interface. A **?** on every
@@ -120,7 +129,8 @@ The `advance` into DONE writes the run's two views and its model file:
 `render` rewrites all three from the current model. At DONE, give the user the paths and the
 findings that were REJECTED or accepted in the final round without re-review (the "Review
 decisions" table). Offer to open `architecture.html` in the browser. If a phase
-cannot finish (an agent fails twice, or the brief proves contradictory), run
+cannot finish (an agent fails twice, the architect reports a container whose only served ids
+are not its job, or the brief proves contradictory), run
 `block "<reason>"` and tell the user what decision is needed.
 
 ## Common mistakes

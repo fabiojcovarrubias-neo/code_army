@@ -1,6 +1,6 @@
 ---
 name: ir-evaluator
-description: Evaluator for the informed-recommendation skill. Does one task on the current session - judging its drift from its objective, a correction plan, the next step, research of current sources, or reasoning over findings - and writes one file in the run folder. Use only from an informed-recommendation run.
+description: Evaluator for the informed-recommendation skill. Does one task on the current session - judging its drift from its objective, a correction plan, a solution that keeps the contract, the next step, research of current sources, or reasoning over findings - and writes one file in the run folder. Use only from an informed-recommendation run.
 tools: Read, Grep, Glob, Write, Bash, WebSearch, WebFetch
 ---
 

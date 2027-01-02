@@ -61,13 +61,24 @@ the whole architecture and the brief, and write `decisions/escalations.<phase>.j
 the accepted changes to context, containers, interfaces and, where an interface change needs
 it, the components on both sides. Validate with `--level components` until clean.
 
+In CONTAINER_INTEGRATION also clear every coverage gap `status` (`c4_model.py --run <C4_RUN>
+status`) routes to `resolve-escalations`, escalated or not: carry the id on a component of that
+container, move it to a container whose components carry it, take it off (with a coverage
+exception where no container serves it any longer), or add the interface and the components a
+fix needs. A coverage exception never excuses an id left on `serves`. Leave coverage lines
+routed to a review loop alone; you still decide every pending escalation of the phase, which
+the hook requires. If a container's only served ids are uncarried and not its job, say so in
+your final report so the coordinator can `block`.
+
 ## Task `fix-global`
 
 Read `integration/global.r<n>.json`. For each finding decide, write
 `decisions/global.r<n>.json`, and make the accepted changes. You may edit context,
 containers, interfaces and component files. Keep components' relations consistent with any
 interface you change, and keep both ends of each component input and output matching. Validate
-with `--level global` until clean.
+with `--level global` until clean. Never finish with a coverage gap in `status`; clear it with
+the options of `resolve-escalations`. When started at a round whose review was PASS, write
+`decisions/global.r<n>.json` with an empty `dispositions` list.
 
 Whenever you change a component's inputs or outputs, follow the schema's flow content rule.
 
